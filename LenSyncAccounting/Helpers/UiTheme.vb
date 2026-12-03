@@ -1,0 +1,82 @@
+''' <summary>
+''' Every color and font the app uses (navy / white / gold theme from CLAUDE.md).
+''' Forms and controls read from here; no hard-coded colors anywhere else.
+''' </summary>
+Public NotInheritable Class UiTheme
+
+    Private Sub New()
+    End Sub
+
+#Region "Colors"
+
+    ''' <summary>Sidebar, header bars, primary buttons, main chart series.</summary>
+    Public Shared ReadOnly Navy As Color = ColorTranslator.FromHtml("#0B1F3A")
+    ''' <summary>Borders and dividers drawn on navy surfaces.</summary>
+    Public Shared ReadOnly NavyBorder As Color = ColorTranslator.FromHtml("#1E3558")
+    ''' <summary>Secondary blue.</summary>
+    Public Shared ReadOnly SecondaryBlue As Color = ColorTranslator.FromHtml("#3B5B8C")
+
+    ''' <summary>Active menu item, highlights, accent lines, second chart series, icons on navy.</summary>
+    Public Shared ReadOnly Gold As Color = ColorTranslator.FromHtml("#C9A227")
+    ''' <summary>Gold TEXT on white (plain gold text on white is unreadable).</summary>
+    Public Shared ReadOnly DarkGold As Color = ColorTranslator.FromHtml("#8A6A12")
+    ''' <summary>Warning / highlighted tiles.</summary>
+    Public Shared ReadOnly LightGold As Color = ColorTranslator.FromHtml("#FBF3DC")
+
+    ''' <summary>Cards and inputs.</summary>
+    Public Shared ReadOnly White As Color = ColorTranslator.FromHtml("#FFFFFF")
+    ''' <summary>Page (window) background behind the cards.</summary>
+    Public Shared ReadOnly PageBackground As Color = ColorTranslator.FromHtml("#F2F4F8")
+
+    Public Shared ReadOnly TextPrimary As Color = ColorTranslator.FromHtml("#1B2A41")
+    Public Shared ReadOnly TextMuted As Color = ColorTranslator.FromHtml("#5B6B82")
+    Public Shared ReadOnly CardBorder As Color = ColorTranslator.FromHtml("#E3E8F0")
+
+    ''' <summary>Paid, income, connected.</summary>
+    Public Shared ReadOnly Success As Color = ColorTranslator.FromHtml("#1F7A4D")
+    ''' <summary>Unpaid, expense, errors.</summary>
+    Public Shared ReadOnly Danger As Color = ColorTranslator.FromHtml("#B4442E")
+
+    ''' <summary>Text drawn on navy surfaces.</summary>
+    Public Shared ReadOnly TextOnNavy As Color = White
+
+#End Region
+
+#Region "Fonts"
+    ' Shared for the life of the app: never Dispose these.
+
+    Public Const FontFamilyName As String = "Segoe UI"
+    Public Const FontFamilySemibold As String = "Segoe UI Semibold"
+
+    ''' <summary>Default text in forms, grids and inputs.</summary>
+    Public Shared ReadOnly FontBody As New Font(FontFamilyName, 10.0F, FontStyle.Regular)
+    ''' <summary>Captions, hints, small labels.</summary>
+    Public Shared ReadOnly FontSmall As New Font(FontFamilyName, 9.0F, FontStyle.Regular)
+    ''' <summary>Field captions above inputs.</summary>
+    Public Shared ReadOnly FontLabel As New Font(FontFamilySemibold, 9.5F, FontStyle.Regular)
+    ''' <summary>Button text.</summary>
+    Public Shared ReadOnly FontButton As New Font(FontFamilySemibold, 10.0F, FontStyle.Regular)
+    ''' <summary>Card / section headings.</summary>
+    Public Shared ReadOnly FontHeading As New Font(FontFamilySemibold, 14.0F, FontStyle.Regular)
+    ''' <summary>Screen titles.</summary>
+    Public Shared ReadOnly FontTitle As New Font(FontFamilyName, 20.0F, FontStyle.Bold)
+    ''' <summary>App name in the window header.</summary>
+    Public Shared ReadOnly FontBrand As New Font(FontFamilyName, 15.0F, FontStyle.Bold)
+    ''' <summary>Big ₱ amounts on KPI tiles.</summary>
+    Public Shared ReadOnly FontAmountLarge As New Font(FontFamilyName, 26.0F, FontStyle.Bold)
+
+#End Region
+
+#Region "Shape"
+    ' Logical pixels at 100% scaling; controls pass them through UiHelper.Dpi().
+
+    ''' <summary>Rounded corner radius of tiles and cards (spec: 16-20 px).</summary>
+    Public Const RadiusTile As Integer = 18
+    ''' <summary>Rounded corner radius of inputs and buttons (spec: 10-12 px).</summary>
+    Public Const RadiusInput As Integer = 10
+    ''' <summary>Gap between dashboard tiles.</summary>
+    Public Const TileGap As Integer = 16
+
+#End Region
+
+End Class

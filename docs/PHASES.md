@@ -1,0 +1,162 @@
+# LenSync Accounting — Build Phases
+
+Work one phase at a time. Each phase ends with something you can run and demo.
+Tick `[x]` as items finish. Field lists and buttons for each screen are in `SPEC.md`.
+Theme, window and layout rules are in `CLAUDE.md` › Theme and layout.
+
+**Chosen design:** navy blue / white / gold theme, all main windows maximized,
+login matching the other LenSync project, dashboard = **Option B, Bento Grid**.
+
+---
+
+## Phase 0 — Project setup
+Goal: empty app opens and connects to MySQL.
+- [ ] Install XAMPP, start Apache + MySQL, open phpMyAdmin
+      _(XAMPP is installed and MySQL (MariaDB 10.4.32) answers on 3306; Apache/phpMyAdmin was
+      not responding at http://localhost/phpmyadmin, so start Apache in XAMPP and tick this)_
+- [x] Visual Studio 2022: new **Windows Forms App (.NET Framework)**, VB, framework 4.8,
+      name `LenSyncAccounting`, location = this folder
+      _(made from VS 2022's own VB "Windows Forms App (.NET Framework)" template; Option Strict On)_
+- [x] Create folders: Forms/(Auth, Main, Revenue, Expenses, Reports, Users, Settings), Models, Data, Services, Helpers
+      _(plus `Controls/` for the rounded controls and `Forms/Shared/` for base forms + frmMessage)_
+- [x] NuGet: MySql.Data, BCrypt.Net-Next _(8.4.0 and 4.2.0, PackageReference)_
+- [x] Connection string in App.config; `Data/Db.vb` with `GetConnection()` + `TestConnection()`
+- [x] `Helpers/UiTheme.vb`: navy/white/gold color constants and fonts from CLAUDE.md
+- [x] Reusable controls: `RoundedPanel`, `RoundedButton`, rounded TextBox wrapper (double-buffered)
+- [x] Base form setup: main windows open Maximized and resize cleanly; dialogs FixedDialog, centered
+      _(`frmBaseWindow`, `frmBaseDialog`, themed `frmMessage` instead of MessageBox)_
+- [x] Init git, add .gitignore for VS (bin/, obj/, .vs/) _(branch `main`, nothing committed yet)_
+
+## Phase 1 — Database
+Goal: `database/schema.sql` + `seed.sql` create the whole DB in one run.
+- [ ] Users & security: `users`, `login_history`, `password_resets` (OTP), `user_sessions`
+- [ ] Settings: `studio_settings` (name, logo, address, currency, date/time format, SMTP,
+      accounting method, fiscal year, auto-logout minutes, notification toggles), `accounting_periods`
+- [ ] Lookups: `services`, `packages`, `revenue_categories`, `expense_categories`, `payment_methods`, `suppliers`, `customers`
+- [ ] Staging (stand-ins for the other systems): `billing_payments`, `inventory_purchases`
+- [ ] Core: `revenue_transactions`, `expense_transactions` (source = Inventory / Operating,
+      verified flag, duplicate flag, attachment path, soft delete)
+- [ ] `journal_entries` + `journal_entry_lines` (date, ref, description, account/category,
+      debit, credit, status Draft/Posted, created_by, approved_by): adjustments and corrections
+      go through these so the books always balance
+- [ ] `expense_adjustments`, `report_history`, `backup_history`, `audit_log`, `notifications`
+- [ ] Seed: 1 admin (admin / change on first login), 2 staff, all categories from SPEC,
+      ~3 months of sample billing + inventory data so charts have something to show
+- [ ] Run both scripts in phpMyAdmin with no errors
+
+## Phase 2 — Authentication
+Goal: log in, sign up, reset password.
+- [ ] Open the other LenSync project's login form (path from the user, read only) and match its
+      layout, control order, sizes and wording; navy/white/gold colors; report differences
+- [ ] Login window maximized: full navy background, login card centered, stays centered on resize
+- [ ] frmLogin: username, password, show/hide, remember me (saves username only), clear,
+      error message, blocks Inactive/Pending/Suspended, locks after 5 failed tries
+- [ ] frmSignUp: full name, username (unique), email, password + confirm, strength meter,
+      terms checkbox → account saved as **Pending** until admin approves
+- [ ] frmForgotPassword: 3 steps (Account → Verify → Reset), 6-digit OTP by email, resend, 10-min expiry
+- [ ] EmailService (SMTP, Gmail app password from settings)
+- [ ] `Session` holds current user + role; record login/logout in `login_history`
+- [ ] Studio name/logo on login screen read from `studio_settings`
+
+## Phase 3 — Main shell + Dashboard (Option B: Bento Grid)
+Goal: role-based navigation and the home screen.
+- [ ] frmMain maximized: slim **88 px navy icon sidebar** (icon + small label under each;
+      active item = gold rounded background, navy text) + content panel that loads UserControls
+- [ ] Sidebar by role. Admin: Dashboard, Income, Expenses, Reports, Users, Settings, Logout.
+      Staff: Dashboard, Income, Expenses, My Account, Logout
+- [ ] Top of dashboard: dark-gold label "LENSYNC · <studio name>", greeting
+      "Good morning/afternoon/evening, <first name>", **period switch Today / Week / Month / Year**
+      (active = navy) that reloads every tile, search box
+- [ ] 4-column TableLayoutPanel of rounded white tiles, 16 px gaps:
+  - [ ] Rows 1–2: big **navy Net Income tile** (2 cols × 2 rows): gold label, large white amount,
+        % change vs previous period, gold area sparkline, Revenue / Expenses / Profit margin,
+        gold margin progress bar
+  - [ ] Beside it 4 small tiles: Total Revenue, Total Expenses, Receivables (light gold tile),
+        Payables, each with % change or count
+  - [ ] Row 3: **Income vs Expenses trend** (3 cols, Chart control SplineArea, navy revenue,
+        gold expenses, last 6 months) + **Top services** ranking bars
+  - [ ] Row 4: **Recent transactions** (2 cols: icon, name, ref · customer · date, signed amount
+        green/red), **Needs attention** (balances due, unpaid supplier bills, imports to verify,
+        journal entries awaiting posting; each opens the right screen), **Quick actions**
+        (Add operating expense, Refresh from Billing, Generate report = admin only)
+- [ ] Every number comes from the database for the selected period
+- [ ] Auto-logout after inactivity
+
+## Phase 4 — Income (Revenue) Monitoring
+- [ ] IntegrationService: import from Billing (staging table) on Refresh, skip already-imported
+- [ ] Grid: Transaction ID, Invoice No., Customer, Service/Package, Payment Date, Method, Total, Paid, Balance, Status
+- [ ] Summary cards: Total Revenue, Payments Received, Outstanding, Transactions, Average per Transaction
+- [ ] Daily / Weekly / Monthly / Annual totals
+- [ ] Search (customer, invoice) + filters (date, service, status, method)
+- [ ] View details, view invoice, verify, flag duplicates, history
+- [ ] Revenue by service / package / method / customer
+
+## Phase 5 — Expense Monitoring
+- [ ] Import from Inventory (staging table) on Refresh
+- [ ] Grid + tabs: All / Inventory / Operating
+- [ ] frmAddOperatingExpense (all fields in SPEC, receipt attachment copied to an app folder)
+- [ ] View, Edit, Delete (admin only, soft delete), Verify
+- [ ] Expense Adjustment creates a **journal entry** (Draft → admin Posts it); only Posted entries
+      affect reports; audit trail on every step
+- [ ] Journal Entries list (admin): view, post, reverse a posted entry (no editing posted entries)
+- [ ] Summary cards + period totals + highest category
+- [ ] Search + filters
+
+## Phase 6 — Exports & printing (shared)
+- [ ] NuGet: ClosedXML, PDFsharp-MigraDoc
+- [ ] ExportService: any DataGridView → Excel / PDF with studio header
+- [ ] Print via PrintDocument
+- [ ] Wire Export/Print buttons on Revenue + Expense screens
+
+## Phase 7 — Financial Reports (Admin only)
+- [ ] Filters: report type (Income Statement), period (daily/monthly/quarterly/annual), start/end date
+- [ ] Generate: Revenue → Cost of Services → Gross Profit → Operating Expenses → Total → Net Income/Loss
+- [ ] Only verified, non-deleted transactions and **posted** journal entries count
+- [ ] Preview, Print, Export PDF/Excel, Clear, Back
+- [ ] Save each generated report to `report_history`; View Report History
+
+## Phase 8 — User Management (Admin only) + My Account (Staff)
+- [ ] User list + counts (Total / Active / Pending), search, filter by role/status
+- [ ] Add / Edit / View / Delete user
+- [ ] Approve, Activate, Deactivate, Suspend, Unlock, Reset Password
+- [ ] Login & security: last login, history, failed attempts, locked accounts, active sessions, end session
+- [ ] Activity log viewer (search by user, activity, date)
+- [ ] My Account: staff edits own profile and changes own password
+
+## Phase 9 — Settings (Admin only)
+- [ ] General: studio name, address, contact, logo, date/time format
+- [ ] Accounting: cash/accrual, fiscal year, revenue & expense categories, tax, close period
+- [ ] User & Access: password rules, auto-logout minutes
+- [ ] Notifications: toggles for each alert type
+- [ ] Backup & Restore: mysqldump/mysql from XAMPP path, schedule, history, last backup
+- [ ] Audit Trail viewer + export
+- [ ] System Information: LenSync version, DB status, last backup, About, Help
+
+## Accounting goals check (run after Phase 7, again in Phase 10)
+Purpose: prove the system actually does the accounting job, not just shows screens.
+Reference: the accounting module of the user's **POS Paint Store** project (path from the user;
+read only). Compare it with LenSync and list anything it does that LenSync is missing.
+- [ ] Every peso of income is traceable: Billing payment → revenue transaction → report line
+- [ ] Every peso of expense is traceable: Inventory purchase or operating expense → report line
+- [ ] Receivables = billed − paid per customer; Payables = owed − paid per supplier; both match the dashboard
+- [ ] Income Statement is correct: Revenue − Cost of Services = Gross Profit;
+      Gross Profit − Operating Expenses = Net Income/Loss (check by hand with seed data)
+- [ ] Corrections never overwrite history: adjustments are journal entries, posted entries are
+      reversed instead of edited, deletes are soft, everything is in the audit log
+- [ ] Only verified / posted records reach reports; unverified imports are flagged on the dashboard
+- [ ] Closed accounting periods cannot be changed by anyone
+- [ ] No duplicate imports; duplicates are flagged
+- [ ] Staff can record but cannot see Financial Reports, Users or Settings
+- [ ] Data can be backed up, restored and exported (Excel/PDF)
+- [ ] Gap list from the POS Paint Store comparison written to `docs/ACCOUNTING_GAPS.md`,
+      each gap marked: add now / later / not needed for a photo studio
+
+## Phase 10 — Testing & finishing
+- [ ] Test every screen as Admin and as Staff (staff must not reach admin screens)
+- [ ] Check report totals against hand-computed sample data
+- [ ] Input validation + friendly error messages everywhere; no crashes on DB offline
+- [ ] Fresh-install test: new studio name/logo, empty data, everything still works
+- [ ] Remove every "Skylar" (search whole solution)
+- [ ] Re-run the Accounting goals check above; every item ticked
+- [ ] All main windows maximized and usable at 1366×768
+- [ ] Installer (Setup project or Inno Setup) + user manual

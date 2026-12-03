@@ -1,0 +1,43 @@
+## Visual Studio / .NET Framework build output
+.vs/
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ll]og/
+packages/
+*.nupkg
+project.lock.json
+project.assets.json
+
+## User-specific files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+
+## Build / tooling leftovers
+*.cache
+*.pdb
+*.tmp
+*.log
+*.vspscc
+*.vssscc
+TestResults/
+_ReSharper*/
+*.DotSettings.user
+
+## Generated XML docs (from <DocumentationFile>)
+LenSyncAccounting/LenSyncAccounting.xml
+
+## OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+## Local secrets / machine-specific config overrides
+*.local.config
+appsettings.Local.json
