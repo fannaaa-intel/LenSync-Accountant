@@ -117,6 +117,10 @@ Public NotInheritable Class Db
                 Return "The LenSync database does not exist yet. Run database\schema.sql in phpMyAdmin."
             Case 1044
                 Return "The MySQL user has no access to the LenSync database."
+            Case 1644
+                ' Raised by the database's own rules (database\schema.sql triggers: closed periods,
+                ' posted journal entries, no hard deletes...). Their text is written for users.
+                Return ex.Message
             Case Else
                 If ex.Message.IndexOf("Unable to connect", StringComparison.OrdinalIgnoreCase) >= 0 Then
                     Return "Cannot reach the MySQL server. Open the XAMPP Control Panel and click Start next to MySQL, then try again."

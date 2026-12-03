@@ -29,20 +29,31 @@ Goal: empty app opens and connects to MySQL.
 
 ## Phase 1 — Database
 Goal: `database/schema.sql` + `seed.sql` create the whole DB in one run.
-- [ ] Users & security: `users`, `login_history`, `password_resets` (OTP), `user_sessions`
-- [ ] Settings: `studio_settings` (name, logo, address, currency, date/time format, SMTP,
+- [x] Users & security: `users`, `login_history`, `password_resets` (OTP), `user_sessions`
+- [x] Settings: `studio_settings` (name, logo, address, currency, date/time format, SMTP,
       accounting method, fiscal year, auto-logout minutes, notification toggles), `accounting_periods`
-- [ ] Lookups: `services`, `packages`, `revenue_categories`, `expense_categories`, `payment_methods`, `suppliers`, `customers`
-- [ ] Staging (stand-ins for the other systems): `billing_payments`, `inventory_purchases`
-- [ ] Core: `revenue_transactions`, `expense_transactions` (source = Inventory / Operating,
+- [x] Lookups: `services`, `packages`, `revenue_categories`, `expense_categories`, `payment_methods`, `suppliers`, `customers`
+- [x] Staging (stand-ins for the other systems): `billing_payments`, `inventory_purchases`
+- [x] Core: `revenue_transactions`, `expense_transactions` (source = Inventory / Operating,
       verified flag, duplicate flag, attachment path, soft delete)
-- [ ] `journal_entries` + `journal_entry_lines` (date, ref, description, account/category,
+- [x] `journal_entries` + `journal_entry_lines` (date, ref, description, account/category,
       debit, credit, status Draft/Posted, created_by, approved_by): adjustments and corrections
       go through these so the books always balance
-- [ ] `expense_adjustments`, `report_history`, `backup_history`, `audit_log`, `notifications`
-- [ ] Seed: 1 admin (admin / change on first login), 2 staff, all categories from SPEC,
+      _(lines point at `ledger_accounts`, a small chart of accounts; every revenue/expense category
+      maps to one account. Triggers: entries start as Draft, only balanced entries can be Posted,
+      Posted entries are frozen (reverse them instead))_
+- [x] `expense_adjustments`, `report_history`, `backup_history`, `audit_log`, `notifications`
+      _(plus `document_sequences` for REV-/EXP-/JE- numbers, views `v_invoice_balances` (receivables)
+      and `v_supplier_payables` (payables); triggers keep closed periods read-only, block hard
+      deletes of financial records and make `audit_log` append-only)_
+- [x] Seed: 1 admin (admin / change on first login), 2 staff, all categories from SPEC,
       ~3 months of sample billing + inventory data so charts have something to show
-- [ ] Run both scripts in phpMyAdmin with no errors
+      _(dates are relative to the day it runs; rows older than 7 days are already imported,
+      the last 7 days wait in staging for Refresh; oldest month is a Closed period;
+      JE-000001 Posted, JE-000002 Draft; one flagged duplicate payment and purchase)_
+- [x] Run both scripts in phpMyAdmin with no errors
+      _(run with XAMPP's `mysql.exe` (same server), twice, no errors; rule-breaking tests all
+      rejected. phpMyAdmin itself not tried: Apache wasn't running)_
 
 ## Phase 2 — Authentication
 Goal: log in, sign up, reset password.
