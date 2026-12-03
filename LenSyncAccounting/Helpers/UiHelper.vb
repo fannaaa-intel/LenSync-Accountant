@@ -94,6 +94,33 @@ Public NotInheritable Class UiHelper
         End If
     End Sub
 
+    ''' <summary>Width of text drawn with extra space between letters (see DrawSpaced).</summary>
+    Public Shared Function MeasureSpaced(g As Graphics, text As String, font As Font, tracking As Single) As Single
+        If String.IsNullOrEmpty(text) Then Return 0
+        Dim total As Single = 0
+        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.NoPrefix
+        For Each ch As Char In text
+            total += TextRenderer.MeasureText(g, ch.ToString(), font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width
+        Next
+        Return total + tracking * (text.Length - 1)
+    End Function
+
+    ''' <summary>
+    ''' Draws text letter by letter with extra spacing (tracking, in real pixels), like the small caps
+    ''' captions "LOG IN" and the LENSYNC wordmark. x is the left edge, or the center when centered = True.
+    ''' </summary>
+    Public Shared Sub DrawSpaced(g As Graphics, text As String, font As Font, color As Color,
+                                 x As Single, y As Single, tracking As Single, Optional centered As Boolean = False)
+        If String.IsNullOrEmpty(text) Then Return
+        Const flags As TextFormatFlags = TextFormatFlags.NoPadding Or TextFormatFlags.NoPrefix
+        Dim cursor As Single = If(centered, x - MeasureSpaced(g, text, font, tracking) / 2.0F, x)
+        For Each ch As Char In text
+            Dim s As String = ch.ToString()
+            TextRenderer.DrawText(g, s, font, New Point(CInt(Math.Round(cursor)), CInt(Math.Round(y))), color, flags)
+            cursor += TextRenderer.MeasureText(g, s, font, New Size(Integer.MaxValue, Integer.MaxValue), flags).Width + tracking
+        Next
+    End Sub
+
     ''' <summary>Puts a child control in the middle of its parent's client area.</summary>
     Public Shared Sub CenterInParent(child As Control)
         If child Is Nothing OrElse child.Parent Is Nothing Then Return

@@ -57,17 +57,35 @@ Goal: `database/schema.sql` + `seed.sql` create the whole DB in one run.
 
 ## Phase 2 — Authentication
 Goal: log in, sign up, reset password.
-- [ ] Open the other LenSync project's login form (path from the user, read only) and match its
+- [x] Open the other LenSync project's login form (path from the user, read only) and match its
       layout, control order, sizes and wording; navy/white/gold colors; report differences
-- [ ] Login window maximized: full navy background, login card centered, stays centered on resize
-- [ ] frmLogin: username, password, show/hide, remember me (saves username only), clear,
+      _(reference: `LenSync\src\LenSync\Forms\LoginForm.vb`, the billing app. Kept: 44% brand panel
+      (lens rings, viewfinder, motto + date, lens mark, LENSYNC wordmark, studio name/address),
+      360 px form, "LOG IN / Welcome back", Username, Password + Caps Lock hint, 42 px fields,
+      notice, 44 px Log in, Forgot password?, Enter-moves-to-password, shake on error.
+      Differences: right side is navy with a white rounded card (CLAUDE.md), extra Show password /
+      Remember me / Clear / Sign up (spec), accounting motto + tagline, studio logo, lock lasts until
+      unlocked (not 5 min), forgot password takes username OR email)_
+- [x] Login window maximized: full navy background, login card centered, stays centered on resize
+- [x] frmLogin: username, password, show/hide, remember me (saves username only), clear,
       error message, blocks Inactive/Pending/Suspended, locks after 5 failed tries
-- [ ] frmSignUp: full name, username (unique), email, password + confirm, strength meter,
+      _(limit from `studio_settings.max_failed_logins`; a locked account stays locked until an admin
+      unlocks it (Phase 8) or the user resets the password by emailed code, which also unlocks it.
+      "N tries left" shows on the last 2 tries. Accounts with `must_change_password` (seeded admin)
+      must set a new password (frmChangePassword) before the main window opens; backing out logs out)_
+- [x] frmSignUp: full name, username (unique), email, password + confirm, strength meter,
       terms checkbox → account saved as **Pending** until admin approves
-- [ ] frmForgotPassword: 3 steps (Account → Verify → Reset), 6-digit OTP by email, resend, 10-min expiry
-- [ ] EmailService (SMTP, Gmail app password from settings)
-- [ ] `Session` holds current user + role; record login/logout in `login_history`
-- [ ] Studio name/logo on login screen read from `studio_settings`
+      _(role Staff; audit_log "Sign Up" row and an admin notification "New account waiting for approval")_
+- [x] frmForgotPassword: 3 steps (Account → Verify → Reset), 6-digit OTP by email, resend, 10-min expiry
+      _(code BCrypt-hashed in `password_resets`, newest code only, 5 wrong tries, resend after 60 s,
+      single use, countdown on screen; expiry from `studio_settings.otp_expiry_minutes`)_
+- [x] EmailService (SMTP, Gmail app password from settings)
+      _(Phase 2: from `smtp.secret.config` (git-ignored; App.config `<appSettings file=...>`;
+      `smtp.secret.config.example` committed), TLS on 587. Empty SmtpPassword = DEV MODE: code shown in
+      a message box + logged, and a warning banner on the login screen)_
+- [x] `Session` holds current user + role; record login/logout in `login_history`
+      _(plus `user_sessions` rows: Logout / App Closed; failed, locked and blocked attempts logged too)_
+- [x] Studio name/logo on login screen read from `studio_settings`
 
 ## Phase 3 — Main shell + Dashboard (Option B: Bento Grid)
 Goal: role-based navigation and the home screen.
@@ -129,7 +147,13 @@ Goal: role-based navigation and the home screen.
 ## Phase 8 — User Management (Admin only) + My Account (Staff)
 - [ ] User list + counts (Total / Active / Pending), search, filter by role/status
 - [ ] Add / Edit / View / Delete user
+      **Note:** "Delete user" = deactivate / soft delete (`status = 'Inactive'` and/or `is_deleted = 1`
+      with `deleted_by` / `deleted_at`), **never** a hard `DELETE`: `audit_log`, `login_history`,
+      `user_sessions`, `password_resets` and every transaction reference `users.id`.
 - [ ] Approve, Activate, Deactivate, Suspend, Unlock, Reset Password
+      _(Approve = Pending accounts from Sign up; Phase 2 already adds a notification for each one.
+      Unlock clears `is_locked`, `locked_at`, `failed_login_attempts`. An admin reset should set a
+      temporary password with `must_change_password = 1`; the login already enforces it)_
 - [ ] Login & security: last login, history, failed attempts, locked accounts, active sessions, end session
 - [ ] Activity log viewer (search by user, activity, date)
 - [ ] My Account: staff edits own profile and changes own password
@@ -139,7 +163,15 @@ Goal: role-based navigation and the home screen.
 - [ ] Accounting: cash/accrual, fiscal year, revenue & expense categories, tax, close period
 - [ ] User & Access: password rules, auto-logout minutes
 - [ ] Notifications: toggles for each alert type
+- [ ] Email (SMTP): **move the SMTP settings here** (host, port, TLS, user, from name/email, app
+      password stored encrypted in `studio_settings.smtp_password_protected` via DPAPI) with a
+      "Send test email" button. `EmailService` then reads `studio_settings` first and keeps
+      `smtp.secret.config` only as a fallback; DEV MODE stays when no password is set anywhere.
 - [ ] Backup & Restore: mysqldump/mysql from XAMPP path, schedule, history, last backup
+      **Note:** back up with `mysqldump --routines --triggers` (plus `--single-transaction`) or the
+      schema's triggers (closed periods, posted journals, append-only audit log) are lost.
+      Restore must be **tested**: restore a backup into a fresh database and check row counts,
+      triggers and a login before ticking this.
 - [ ] Audit Trail viewer + export
 - [ ] System Information: LenSync version, DB status, last backup, About, Help
 

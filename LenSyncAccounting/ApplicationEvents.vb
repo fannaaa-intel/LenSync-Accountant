@@ -5,6 +5,16 @@ Namespace My
     ' UnhandledException: Raised if the application encounters an unhandled exception.
     Partial Friend Class MyApplication
 
+        Private Sub MyApplication_Startup(sender As Object, e As Microsoft.VisualBasic.ApplicationServices.StartupEventArgs) Handles Me.Startup
+            AppLog.Info($"{AppInfo.ProductTitle} v{AppInfo.Version} starting. Email: " &
+                        If(EmailService.IsConfigured, "configured", "NOT configured (DEV MODE)") & ".")
+        End Sub
+
+        ''' <summary>If the app ends while someone is still logged in, close their session in the database.</summary>
+        Private Sub MyApplication_Shutdown(sender As Object, e As EventArgs) Handles Me.Shutdown
+            AuthService.Logout(LogoutKind.AppClosed)
+        End Sub
+
         ''' <summary>
         ''' Last-resort handler: show a friendly message instead of crashing the app.
         ''' </summary>

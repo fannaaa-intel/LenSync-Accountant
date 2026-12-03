@@ -97,9 +97,32 @@
     <Compile Include="Controls\RoundedTextBox.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\NoticeBar.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\PasswordStrengthMeter.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\StepIndicator.vb">
+      <SubType>Component</SubType>
+    </Compile>
+
+    <!-- Models -->
+    <Compile Include="Models\AuthResults.vb" />
+    <Compile Include="Models\StudioSettings.vb" />
+    <Compile Include="Models\User.vb" />
 
     <!-- Data -->
     <Compile Include="Data\Db.vb" />
+    <Compile Include="Data\NotificationRepository.vb" />
+    <Compile Include="Data\SecurityRepository.vb" />
+    <Compile Include="Data\SettingsRepository.vb" />
+    <Compile Include="Data\UserRepository.vb" />
+
+    <!-- Services -->
+    <Compile Include="Services\AuditService.vb" />
+    <Compile Include="Services\AuthService.vb" />
+    <Compile Include="Services\EmailService.vb" />
 
     <!-- Base forms -->
     <Compile Include="Forms\Shared\frmBaseDialog.vb">
@@ -108,11 +131,28 @@
     <Compile Include="Forms\Shared\frmBaseWindow.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\Shared\frmCardDialog.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\Shared\frmMessage.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Shared\frmMessage.Designer.vb">
       <DependentUpon>frmMessage.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+
+    <!-- Authentication (Phase 2) -->
+    <Compile Include="Forms\Auth\frmLogin.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Auth\frmSignUp.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Auth\frmForgotPassword.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Auth\frmChangePassword.vb">
       <SubType>Form</SubType>
     </Compile>
 
@@ -127,8 +167,11 @@
 
     <!-- Helpers -->
     <Compile Include="Helpers\AppInfo.vb" />
+    <Compile Include="Helpers\AppLog.vb" />
+    <Compile Include="Helpers\Session.vb" />
     <Compile Include="Helpers\UiHelper.vb" />
     <Compile Include="Helpers\UiTheme.vb" />
+    <Compile Include="Helpers\Validators.vb" />
 
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
@@ -169,18 +212,21 @@
     </None>
     <None Include="App.config" />
     <None Include="app.manifest" />
+    <!-- SMTP settings: only the example is in Git. The real file (git-ignored) is copied next to
+         the exe when it exists; App.config loads it with <appSettings file="smtp.secret.config">. -->
+    <None Include="smtp.secret.config.example" />
+    <None Include="smtp.secret.config" Condition="Exists('smtp.secret.config')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Forms\Auth\" />
     <Folder Include="Forms\Expenses\" />
     <Folder Include="Forms\Reports\" />
     <Folder Include="Forms\Revenue\" />
     <Folder Include="Forms\Settings\" />
     <Folder Include="Forms\Users\" />
-    <Folder Include="Models\" />
     <Folder Include="Resources\" />
-    <Folder Include="Services\" />
   </ItemGroup>
 
   <Import Project="$(MSBuildToolsPath)\Microsoft.VisualBasic.targets" />

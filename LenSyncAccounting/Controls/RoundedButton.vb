@@ -11,6 +11,8 @@ Public Enum RoundedButtonStyle
     Secondary
     ''' <summary>Red fill, white text. Delete and other destructive actions.</summary>
     Danger
+    ''' <summary>No fill or border until hovered; navy text. Low-key links such as "Forgot password?".</summary>
+    Ghost
 End Enum
 
 ''' <summary>
@@ -77,6 +79,9 @@ Public Class RoundedButton
                 fill = UiTheme.White : fore = UiTheme.Navy : border = UiTheme.CardBorder
             Case RoundedButtonStyle.Danger
                 fill = UiTheme.Danger : fore = UiTheme.White : border = UiTheme.Danger
+            Case RoundedButtonStyle.Ghost
+                Dim behind As Color = UiHelper.EffectiveBackColor(Parent)
+                fill = behind : fore = UiTheme.Navy : border = behind
             Case Else
                 fill = UiTheme.Navy : fore = UiTheme.TextOnNavy : border = UiTheme.Navy
         End Select
@@ -86,14 +91,17 @@ Public Class RoundedButton
             fore = UiHelper.Blend(fore, UiTheme.PageBackground, 0.45F)
             border = UiHelper.Blend(border, UiTheme.PageBackground, 0.55F)
         ElseIf _pressed Then
-            If _style = RoundedButtonStyle.Secondary Then
+            If _style = RoundedButtonStyle.Secondary OrElse _style = RoundedButtonStyle.Ghost Then
                 fill = UiTheme.CardBorder
             Else
                 fill = UiHelper.Blend(fill, Color.Black, 0.18F)
             End If
             border = If(_style = RoundedButtonStyle.Secondary, UiTheme.Navy, fill)
         ElseIf _hover Then
-            If _style = RoundedButtonStyle.Secondary Then
+            If _style = RoundedButtonStyle.Ghost Then
+                fill = UiTheme.PageBackground
+                border = fill
+            ElseIf _style = RoundedButtonStyle.Secondary Then
                 fill = UiTheme.PageBackground
                 border = UiTheme.Navy
             Else

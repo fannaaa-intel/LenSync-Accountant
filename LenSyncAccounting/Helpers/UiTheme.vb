@@ -39,6 +39,13 @@ Public NotInheritable Class UiTheme
 
     ''' <summary>Text drawn on navy surfaces.</summary>
     Public Shared ReadOnly TextOnNavy As Color = White
+    ''' <summary>Secondary text on navy (captions, taglines): white mixed into navy.</summary>
+    Public Shared ReadOnly TextOnNavyMuted As Color = UiHelper.Blend(White, Navy, 0.38F)
+
+    ' Soft fills for inline notices (derived from the colors above, so the palette stays in one place).
+    Public Shared ReadOnly DangerSoft As Color = UiHelper.Blend(Danger, White, 0.9F)
+    Public Shared ReadOnly SuccessSoft As Color = UiHelper.Blend(Success, White, 0.9F)
+    Public Shared ReadOnly InfoSoft As Color = UiHelper.Blend(SecondaryBlue, White, 0.9F)
 
 #End Region
 
@@ -64,6 +71,12 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly FontBrand As New Font(FontFamilyName, 15.0F, FontStyle.Bold)
     ''' <summary>Big ₱ amounts on KPI tiles.</summary>
     Public Shared ReadOnly FontAmountLarge As New Font(FontFamilyName, 26.0F, FontStyle.Bold)
+    ''' <summary>Large page heading on the login / auth screens ("Welcome back").</summary>
+    Public Shared ReadOnly FontTitleLarge As New Font(FontFamilyName, 22.0F, FontStyle.Bold)
+    ''' <summary>Small letter-spaced captions ("LOG IN", "STEP 1 OF 3").</summary>
+    Public Shared ReadOnly FontCaption As New Font(FontFamilySemibold, 8.5F, FontStyle.Regular)
+    ''' <summary>Bold body text (studio name on the login brand panel).</summary>
+    Public Shared ReadOnly FontBodyBold As New Font(FontFamilySemibold, 10.5F, FontStyle.Regular)
 
 #End Region
 

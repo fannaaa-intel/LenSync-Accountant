@@ -1,15 +1,40 @@
-''' <summary>
-''' Main window. Phase 0: navy header + a "Setup check" card that tests the MySQL connection and
-''' shows the reusable rounded controls. Phase 3 turns this into the shell with the icon sidebar
-''' and a content panel that hosts the screens (UserControls).
+﻿''' <summary>
+''' Main window, opened by frmLogin after a successful log-in. Phase 0/2: navy header with the
+''' logged-in user and Log out, plus the "Setup check" card. Phase 3 turns this into the shell with the
+''' icon sidebar and a content panel that hosts the screens (UserControls).
 ''' </summary>
 Public Class frmMain
 
+    Private ReadOnly lblUser As New Label()
+    Private ReadOnly btnLogout As New RoundedButton()
+
+    ''' <summary>True when closed with Log out (frmLogin shows itself again); False = the app is closing.</summary>
+    Public Property LoggedOut As Boolean
+
     Public Sub New()
         InitializeComponent()
+        lblUser.AutoSize = True
+        btnLogout.Text = "Log out"
+        btnLogout.ButtonStyle = RoundedButtonStyle.Accent
+        pnlHeader.Controls.Add(lblUser)
+        pnlHeader.Controls.Add(btnLogout)
+        AddHandler btnLogout.Click, Sub(s, e) LogOut()
         ApplyTheme()
         UiHelper.SetDoubleBuffered(pnlContent)
         UiHelper.SetDoubleBuffered(pnlHeader)
+    End Sub
+
+    Private Sub LogOut()
+        If Not frmMessage.Confirm(Me, "Log out", "Log out of " & AppInfo.ProductName & "?", "Log out", "Cancel") Then Return
+        AuthService.Logout(LogoutKind.UserLogout)
+        LoggedOut = True
+        Close()
+    End Sub
+
+    Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        ' Closed with the X (or Windows shutting down) while still logged in: record the session end.
+        If Not LoggedOut Then AuthService.Logout(LogoutKind.AppClosed)
+        MyBase.OnFormClosed(e)
     End Sub
 
     Private Sub ApplyTheme()
@@ -28,6 +53,12 @@ Public Class frmMain
         lblVersion.Font = UiTheme.FontSmall
         lblVersion.ForeColor = UiTheme.Gold
         lblVersion.Text = "v" & AppInfo.Version
+        lblUser.Font = UiTheme.FontBody
+        lblUser.ForeColor = UiTheme.TextOnNavy
+        If Session.IsLoggedIn Then
+            lblUser.Text = $"{Session.CurrentUser.FullName}  ·  {Session.CurrentUser.Role}"
+        End If
+        lblCardHint.Text = "You're logged in. The dashboard and sidebar come in Phase 3."
 
         cardSetup.BackColor = UiTheme.White
         lblCardTitle.Font = UiTheme.FontHeading
@@ -51,8 +82,13 @@ Public Class frmMain
         ' Subtitle sits on the brand's text baseline area.
         lblBrandSubtitle.Location = New Point(lblBrand.Right + UiHelper.Dpi(8),
                                               lblBrand.Top + (lblBrand.Height - lblBrandSubtitle.Height) \ 2 + UiHelper.Dpi(2))
-        lblVersion.Location = New Point(pnlHeader.ClientSize.Width - lblVersion.Width - sidePad,
+        btnLogout.Size = New Size(UiHelper.Dpi(110), UiHelper.Dpi(36))
+        btnLogout.Location = New Point(pnlHeader.ClientSize.Width - btnLogout.Width - sidePad,
+                                       (h - btnLogout.Height) \ 2)
+        lblVersion.Location = New Point(btnLogout.Left - lblVersion.Width - UiHelper.Dpi(20),
                                         (h - lblVersion.Height) \ 2)
+        lblUser.Location = New Point(lblVersion.Left - lblUser.Width - UiHelper.Dpi(20),
+                                     (h - lblUser.Height) \ 2)
     End Sub
 
     Private Sub pnlContent_Layout(sender As Object, e As LayoutEventArgs) Handles pnlContent.Layout

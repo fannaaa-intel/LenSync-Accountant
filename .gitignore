@@ -41,3 +41,5 @@ Desktop.ini
 ## Local secrets / machine-specific config overrides
 *.local.config
 appsettings.Local.json
+# SMTP credentials (only smtp.secret.config.example is committed)
+smtp.secret.config

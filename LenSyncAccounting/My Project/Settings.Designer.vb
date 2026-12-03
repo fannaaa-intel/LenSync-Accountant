@@ -53,6 +53,19 @@ Namespace My
                 Return defaultInstance
             End Get
         End Property
+
+        '''<summary>Login screen "Remember me": the last username only (never the password).</summary>
+        <Global.System.Configuration.UserScopedSettingAttribute(),  _
+         Global.System.Diagnostics.DebuggerNonUserCodeAttribute(),  _
+         Global.System.Configuration.DefaultSettingValueAttribute("")>  _
+        Public Property RememberedUsername() As String
+            Get
+                Return CType(Me("RememberedUsername"),String)
+            End Get
+            Set
+                Me("RememberedUsername") = value
+            End Set
+        End Property
     End Class
 End Namespace
 
