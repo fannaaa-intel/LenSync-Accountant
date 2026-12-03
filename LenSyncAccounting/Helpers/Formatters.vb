@@ -1,0 +1,64 @@
+Imports System.Globalization
+
+''' <summary>Shared display formats: pesos (₱#,##0.00), percent changes, short dates.</summary>
+Public NotInheritable Class Formatters
+
+    Private Sub New()
+    End Sub
+
+    ''' <summary>Peso sign + Philippine number format, whatever the PC's regional settings are.</summary>
+    Public Shared ReadOnly Culture As CultureInfo = CultureInfo.GetCultureInfo("en-PH")
+    Public Const PesoFormat As String = "₱#,##0.00"
+
+    ''' <summary>₱12,345.00; negatives as −₱1,234.00.</summary>
+    Public Shared Function Peso(amount As Decimal) As String
+        If amount < 0 Then Return "−" & Math.Abs(amount).ToString(PesoFormat, Culture)
+        Return amount.ToString(PesoFormat, Culture)
+    End Function
+
+    ''' <summary>+₱1,234.00 / −₱1,234.00 (amounts in transaction lists).</summary>
+    Public Shared Function SignedPeso(amount As Decimal) As String
+        If amount < 0 Then Return "−" & Math.Abs(amount).ToString(PesoFormat, Culture)
+        Return "+" & amount.ToString(PesoFormat, Culture)
+    End Function
+
+    ''' <summary>
+    ''' Change from previous to current as a percentage, or Nothing when there is nothing to compare
+    ''' with (previous = 0). Uses |previous| so a loss turning into a smaller loss reads as an increase.
+    ''' </summary>
+    Public Shared Function PercentChange(current As Decimal, previous As Decimal) As Decimal?
+        If previous = 0D Then Return Nothing
+        Return (current - previous) / Math.Abs(previous) * 100D
+    End Function
+
+    ''' <summary>"▲ 12.4%", "▼ 3.0%", "0.0%", or "New" when there was nothing before.</summary>
+    Public Shared Function ChangeText(change As Decimal?, current As Decimal) As String
+        If Not change.HasValue Then Return If(current = 0D, "No change", "New")
+        Dim c As Decimal = Math.Round(change.Value, 1)
+        If c > 0D Then Return "▲ " & c.ToString("#,##0.0", Culture) & "%"
+        If c < 0D Then Return "▼ " & Math.Abs(c).ToString("#,##0.0", Culture) & "%"
+        Return "0.0%"
+    End Function
+
+    ''' <summary>"Dec 3", or "Dec 3, 2025" when not this year.</summary>
+    Public Shared Function ShortDate(d As Date) As String
+        If d.Year = Date.Today.Year Then Return d.ToString("MMM d", Culture)
+        Return d.ToString("MMM d, yyyy", Culture)
+    End Function
+
+    ''' <summary>"Dec 1 – 3", "Nov 28 – Dec 3", "Dec 3" (inclusive end).</summary>
+    Public Shared Function DateRange(first As Date, last As Date) As String
+        If first = last Then Return ShortDate(first)
+        If first.Year = last.Year AndAlso first.Month = last.Month Then
+            Return first.ToString("MMM d", Culture) & " – " & last.Day.ToString(Culture) &
+                   If(last.Year = Date.Today.Year, "", ", " & last.Year.ToString(Culture))
+        End If
+        Return ShortDate(first) & " – " & ShortDate(last)
+    End Function
+
+    ''' <summary>"1 invoice" / "3 invoices".</summary>
+    Public Shared Function Count(n As Integer, singular As String, plural As String) As String
+        Return n.ToString("#,##0", Culture) & " " & If(n = 1, singular, plural)
+    End Function
+
+End Class

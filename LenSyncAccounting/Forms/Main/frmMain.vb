@@ -1,165 +1,326 @@
-﻿''' <summary>
-''' Main window, opened by frmLogin after a successful log-in. Phase 0/2: navy header with the
-''' logged-in user and Log out, plus the "Setup check" card. Phase 3 turns this into the shell with the
-''' icon sidebar and a content panel that hosts the screens (UserControls).
+﻿Imports System.Drawing.Drawing2D
+
+''' <summary>
+''' Main window (maximized shell), opened by frmLogin after a successful log-in: a slim 88 px navy icon
+''' sidebar and a content panel that shows one screen (UserControl) at a time.
+''' Sidebar by role (CLAUDE.md): Admin = Dashboard, Income, Expenses, Reports, Users, Settings, Logout;
+''' Staff = Dashboard, Income, Expenses, My Account, Logout. Admin-only screens are hidden for Staff AND
+''' re-checked against Session when they open. Logs out on Logout or after the studio's inactivity limit.
 ''' </summary>
 Public Class frmMain
+    Inherits frmBaseWindow
 
-    Private ReadOnly lblUser As New Label()
-    Private ReadOnly btnLogout As New RoundedButton()
+    Private Const SidebarWidth96 As Integer = 88
 
-    ''' <summary>True when closed with Log out (frmLogin shows itself again); False = the app is closing.</summary>
+    Private ReadOnly pnlSidebar As New SidebarPanel()
+    Private ReadOnly pnlContent As New Panel()
+    Private ReadOnly navButtons As New Dictionary(Of AppScreen, SidebarButton)
+    Private ReadOnly navOrder As New List(Of SidebarButton)
+    Private ReadOnly btnLogout As New SidebarButton()
+    Private ReadOnly avatar As New AvatarBadge()
+    Private ReadOnly tips As New ToolTip()
+    Private ReadOnly idle As New IdleWatcher()
+
+    Private _dashboard As ucDashboard
+    Private _current As Control
+    Private _currentScreen As AppScreen = AppScreen.Dashboard
+    Private _studioName As String = ""
+    Private _loggingOut As Boolean
+
+    ''' <summary>True when closed by logging out (frmLogin shows itself again); False = the app is closing.</summary>
     Public Property LoggedOut As Boolean
+    ''' <summary>How the user was logged out (frmLogin words its message from it).</summary>
+    Public Property LogoutReason As LogoutKind = LogoutKind.UserLogout
+    ''' <summary>Inactivity limit in minutes, from studio_settings (0 = off).</summary>
+    Public ReadOnly Property AutoLogoutMinutes As Integer
+        Get
+            Return idle.Minutes
+        End Get
+    End Property
+
+    ''' <summary>The dashboard screen (created on first use).</summary>
+    Public ReadOnly Property Dashboard As ucDashboard
+        Get
+            Return _dashboard
+        End Get
+    End Property
 
     Public Sub New()
-        InitializeComponent()
-        lblUser.AutoSize = True
-        btnLogout.Text = "Log out"
-        btnLogout.ButtonStyle = RoundedButtonStyle.Accent
-        pnlHeader.Controls.Add(lblUser)
-        pnlHeader.Controls.Add(btnLogout)
-        AddHandler btnLogout.Click, Sub(s, e) LogOut()
-        ApplyTheme()
+        SuspendLayout()
+        AutoScaleMode = AutoScaleMode.None   ' every size below goes through UiHelper.Dpi
+        Text = AppInfo.ProductTitle
+        BuildSidebar()
+        pnlContent.Dock = DockStyle.Fill
+        pnlContent.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlContent)
-        UiHelper.SetDoubleBuffered(pnlHeader)
+        Controls.Add(pnlContent)
+        Controls.Add(pnlSidebar)
+        AddHandler idle.TimedOut, AddressOf OnIdleTimeout
+        ResumeLayout(False)
+        Navigate(AppScreen.Dashboard)
+    End Sub
+
+#Region "Sidebar"
+
+    Private Sub BuildSidebar()
+        pnlSidebar.Dock = DockStyle.Left
+        pnlSidebar.Width = UiHelper.Dpi(SidebarWidth96)
+        AddHandler pnlSidebar.Layout, Sub(s, e) LayoutSidebar()
+
+        AddNav(AppScreen.Dashboard, "Dashboard", Icons.Home)
+        AddNav(AppScreen.Income, "Income", Icons.Income)
+        AddNav(AppScreen.Expenses, "Expenses", Icons.Expenses)
+        If Session.IsAdmin Then
+            AddNav(AppScreen.Reports, "Reports", Icons.Reports)
+            AddNav(AppScreen.Users, "Users", Icons.Users)
+            AddNav(AppScreen.Settings, "Settings", Icons.Settings)
+        Else
+            AddNav(AppScreen.MyAccount, "My Account", Icons.Account)
+        End If
+
+        btnLogout.Text = "Logout"
+        btnLogout.Glyph = Icons.Logout
+        btnLogout.TabIndex = navOrder.Count + 1
+        tips.SetToolTip(btnLogout, "Log out of " & AppInfo.ProductName)
+        AddHandler btnLogout.Click, Sub(s, e) LogOut()
+        pnlSidebar.Controls.Add(btnLogout)
+
+        If Session.IsLoggedIn Then
+            avatar.SetUser(Session.CurrentUser.FullName)
+            tips.SetToolTip(avatar, $"{Session.CurrentUser.FullName}  ·  {Session.CurrentUser.Role}")
+        End If
+        pnlSidebar.Controls.Add(avatar)
+    End Sub
+
+    Private Sub AddNav(screen As AppScreen, label As String, glyph As String)
+        Dim b As New SidebarButton With {.Text = label, .Glyph = glyph, .TabIndex = navOrder.Count, .AccessibleName = AppScreens.Title(screen)}
+        tips.SetToolTip(b, AppScreens.Title(screen))
+        AddHandler b.Click, Sub(s, e) Navigate(screen)
+        navButtons(screen) = b
+        navOrder.Add(b)
+        pnlSidebar.Controls.Add(b)
+    End Sub
+
+    Private Sub LayoutSidebar()
+        Dim w As Integer = pnlSidebar.ClientSize.Width
+        Dim h As Integer = pnlSidebar.ClientSize.Height
+        Dim pad As Integer = UiHelper.Dpi(8)
+        Dim bw As Integer = w - pad * 2
+        Dim bh As Integer = UiHelper.Dpi(62)
+        Dim y As Integer = SidebarPanel.BrandHeight
+        For Each b In navOrder
+            b.Bounds = New Rectangle(pad, y, bw, bh)
+            y += bh + UiHelper.Dpi(6)
+        Next
+        btnLogout.Bounds = New Rectangle(pad, Math.Max(y + UiHelper.Dpi(56), h - pad - bh), bw, bh)
+        Dim a As Integer = UiHelper.Dpi(36)
+        avatar.Bounds = New Rectangle((w - a) \ 2, btnLogout.Top - UiHelper.Dpi(10) - a, a, a)
+    End Sub
+
+#End Region
+
+#Region "Navigation"
+
+    ''' <summary>
+    ''' Shows a screen. Admin-only screens are refused for Staff here too (not only hidden in the sidebar).
+    ''' Screens that later phases build show the placeholder for now.
+    ''' </summary>
+    Public Sub Navigate(screen As AppScreen, Optional context As String = Nothing)
+        If Not AppScreens.CanOpen(screen) Then
+            AppLog.Warn($"{If(Session.CurrentUser?.Username, "?")} was refused {AppScreens.Title(screen)} (administrators only).")
+            frmMessage.ShowWarning(Me, "Administrators only",
+                                   $"{AppScreens.Title(screen)} is available to the studio's administrator (owner) only.")
+            Return
+        End If
+
+        Dim view As Control
+        Dim returningToDashboard As Boolean = False
+        If screen = AppScreen.Dashboard Then
+            If _dashboard Is Nothing Then
+                _dashboard = New ucDashboard()
+                AddHandler _dashboard.NavigateRequested, Sub(target, ctx) Navigate(target, ctx)
+            Else
+                returningToDashboard = _current IsNot _dashboard
+            End If
+            view = _dashboard
+        Else
+            Dim placeholder As New ucPlaceholder(screen, context, _studioName)
+            AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            view = placeholder
+        End If
+
+        If _current IsNot view Then
+            pnlContent.SuspendLayout()
+            view.Dock = DockStyle.Fill
+            If view.Parent Is Nothing Then pnlContent.Controls.Add(view)
+            view.Visible = True
+            view.BringToFront()
+            Dim old As Control = _current
+            _current = view
+            If old IsNot Nothing Then
+                If old Is _dashboard Then
+                    old.Visible = False          ' kept: remembers the period and search
+                Else
+                    pnlContent.Controls.Remove(old)
+                    old.Dispose()
+                End If
+            End If
+            pnlContent.ResumeLayout()
+        End If
+
+        _currentScreen = screen
+        For Each kv In navButtons
+            kv.Value.IsActive = kv.Key = screen
+        Next
+        If returningToDashboard Then _dashboard.Reload()
+    End Sub
+
+#End Region
+
+#Region "Start-up, logout, auto-logout"
+
+    Protected Overrides Async Sub OnShown(e As EventArgs)
+        MyBase.OnShown(e)
+        idle.Start()
+        Dim s As StudioSettings = Await Task.Run(Function() AuthService.GetSettingsOrDefaults())
+        s.Logo?.Dispose()
+        If IsDisposed Then Return
+        _studioName = s.StudioName
+        If _studioName.Length > 0 Then Text = AppInfo.ProductTitle & "  ·  " & _studioName
+        idle.Minutes = s.AutoLogoutMinutes
+        AppLog.Info($"Auto-logout after {If(s.AutoLogoutMinutes > 0, s.AutoLogoutMinutes & " minutes", "never (off)")} of inactivity.")
     End Sub
 
     Private Sub LogOut()
+        If _loggingOut Then Return
         If Not frmMessage.Confirm(Me, "Log out", "Log out of " & AppInfo.ProductName & "?", "Log out", "Cancel") Then Return
-        AuthService.Logout(LogoutKind.UserLogout)
+        FinishLogout(LogoutKind.UserLogout)
+    End Sub
+
+    Private Sub OnIdleTimeout(sender As Object, e As EventArgs)
+        If _loggingOut OrElse LoggedOut Then Return
+        AppLog.Info($"No activity for {idle.Minutes} minutes: logging out.")
+        ' Close any dialog open on top of the main window first, then log out.
+        For Each f As Form In Application.OpenForms.Cast(Of Form)().ToList()
+            If f IsNot Me AndAlso f.Modal Then f.Close()
+        Next
+        BeginInvoke(New Action(Sub() FinishLogout(LogoutKind.AutoLogout)))
+    End Sub
+
+    ''' <summary>Records the logout (login_history + user_sessions) off the UI thread, then closes.</summary>
+    Private Async Sub FinishLogout(kind As LogoutKind)
+        If _loggingOut OrElse IsDisposed Then Return
+        _loggingOut = True
+        idle.Stop()
+        UseWaitCursor = True
+        Await Task.Run(Sub() AuthService.Logout(kind))
+        LogoutReason = kind
         LoggedOut = True
         Close()
     End Sub
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
+        idle.Stop()
         ' Closed with the X (or Windows shutting down) while still logged in: record the session end.
         If Not LoggedOut Then AuthService.Logout(LogoutKind.AppClosed)
         MyBase.OnFormClosed(e)
     End Sub
 
-    Private Sub ApplyTheme()
-        Text = AppInfo.ProductTitle
-
-        pnlHeader.BackColor = UiTheme.Navy
-        pnlAccent.BackColor = UiTheme.Gold
-        pnlContent.BackColor = UiTheme.PageBackground
-
-        lblBrand.Font = UiTheme.FontBrand
-        lblBrand.ForeColor = UiTheme.TextOnNavy
-        lblBrand.Text = AppInfo.ProductName
-        lblBrandSubtitle.Font = UiTheme.FontBody
-        lblBrandSubtitle.ForeColor = UiTheme.Gold
-        lblBrandSubtitle.Text = AppInfo.ProductSubtitle
-        lblVersion.Font = UiTheme.FontSmall
-        lblVersion.ForeColor = UiTheme.Gold
-        lblVersion.Text = "v" & AppInfo.Version
-        lblUser.Font = UiTheme.FontBody
-        lblUser.ForeColor = UiTheme.TextOnNavy
-        If Session.IsLoggedIn Then
-            lblUser.Text = $"{Session.CurrentUser.FullName}  ·  {Session.CurrentUser.Role}"
+    Protected Overrides Sub Dispose(disposing As Boolean)
+        If disposing Then
+            idle.Dispose()
+            tips.Dispose()
         End If
-        lblCardHint.Text = "You're logged in. The dashboard and sidebar come in Phase 3."
-
-        cardSetup.BackColor = UiTheme.White
-        lblCardTitle.Font = UiTheme.FontHeading
-        lblCardTitle.ForeColor = UiTheme.TextPrimary
-        lblCardHint.ForeColor = UiTheme.TextMuted
-        lblMessage.ForeColor = UiTheme.TextPrimary
-
-        For Each caption As Label In {lblServerCaption, lblDbCaption, lblConfigCaption, lblSampleCaption}
-            caption.Font = UiTheme.FontLabel
-            caption.ForeColor = UiTheme.TextMuted
-        Next
-    End Sub
-
-#Region "Layout"
-
-    ' Layout (not Resize) runs after DPI scaling, so positions are right at any scale.
-    Private Sub pnlHeader_Layout(sender As Object, e As LayoutEventArgs) Handles pnlHeader.Layout
-        Dim h As Integer = pnlHeader.ClientSize.Height
-        Dim sidePad As Integer = UiHelper.Dpi(24)
-        lblBrand.Location = New Point(sidePad, (h - lblBrand.Height) \ 2)
-        ' Subtitle sits on the brand's text baseline area.
-        lblBrandSubtitle.Location = New Point(lblBrand.Right + UiHelper.Dpi(8),
-                                              lblBrand.Top + (lblBrand.Height - lblBrandSubtitle.Height) \ 2 + UiHelper.Dpi(2))
-        btnLogout.Size = New Size(UiHelper.Dpi(110), UiHelper.Dpi(36))
-        btnLogout.Location = New Point(pnlHeader.ClientSize.Width - btnLogout.Width - sidePad,
-                                       (h - btnLogout.Height) \ 2)
-        lblVersion.Location = New Point(btnLogout.Left - lblVersion.Width - UiHelper.Dpi(20),
-                                        (h - lblVersion.Height) \ 2)
-        lblUser.Location = New Point(lblVersion.Left - lblUser.Width - UiHelper.Dpi(20),
-                                     (h - lblUser.Height) \ 2)
-    End Sub
-
-    Private Sub pnlContent_Layout(sender As Object, e As LayoutEventArgs) Handles pnlContent.Layout
-        UiHelper.CenterInParent(cardSetup)
+        MyBase.Dispose(disposing)
     End Sub
 
 #End Region
 
-#Region "Connection test"
+#Region "Sidebar drawing"
 
-    Private Sub frmMain_Shown(sender As Object, e As EventArgs) Handles Me.Shown
-        RunConnectionTest()
-    End Sub
+    ''' <summary>Navy sidebar with the LenSync lens mark at the top and a divider line on its right edge.</summary>
+    Private NotInheritable Class SidebarPanel
+        Inherits Panel
 
-    Private Sub btnTestConnection_Click(sender As Object, e As EventArgs) Handles btnTestConnection.Click
-        RunConnectionTest()
-    End Sub
+        Public Shared ReadOnly Property BrandHeight As Integer
+            Get
+                Return UiHelper.Dpi(80)
+            End Get
+        End Property
 
-    Private Async Sub RunConnectionTest()
-        btnTestConnection.Enabled = False
-        btnTestConnection.Text = "Checking…"
-        SetStatus(lblServerStatus, "Checking…", UiTheme.TextMuted)
-        SetStatus(lblDbStatus, "Checking…", UiTheme.TextMuted)
-        lblConfigValue.Text = "—"
-        lblMessage.Text = "Contacting MySQL…"
+        Public Sub New()
+            SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
+                     ControlStyles.OptimizedDoubleBuffer Or ControlStyles.ResizeRedraw, True)
+            BackColor = UiTheme.Navy
+        End Sub
 
-        ' Runs off the UI thread so the window never freezes while MySQL is slow or down.
-        Dim result As DbTestResult = Await Task.Run(Function() Db.TestConnection())
-        If IsDisposed Then Return
+        Protected Overrides Sub OnPaint(e As PaintEventArgs)
+            Dim g As Graphics = e.Graphics
+            g.Clear(UiTheme.Navy)
+            g.SmoothingMode = SmoothingMode.AntiAlias
+            Dim s As Single = UiHelper.Dpi(34.0F)
+            Dim r As New RectangleF((Width - s) / 2.0F, (BrandHeight - s) / 2.0F - UiHelper.Dpi(4.0F), s, s)
+            Dim stroke As Single = UiHelper.Dpi(1.8F)
+            ' Lens mark: gold viewfinder corners around two white rings (same mark as the login screen).
+            Dim arm As Single = r.Width * 0.28F
+            Using p As New Pen(UiTheme.Gold, stroke) With {.StartCap = LineCap.Square, .EndCap = LineCap.Square}
+                g.DrawLines(p, {New PointF(r.Left, r.Top + arm), New PointF(r.Left, r.Top), New PointF(r.Left + arm, r.Top)})
+                g.DrawLines(p, {New PointF(r.Right - arm, r.Top), New PointF(r.Right, r.Top), New PointF(r.Right, r.Top + arm)})
+                g.DrawLines(p, {New PointF(r.Right, r.Bottom - arm), New PointF(r.Right, r.Bottom), New PointF(r.Right - arm, r.Bottom)})
+                g.DrawLines(p, {New PointF(r.Left + arm, r.Bottom), New PointF(r.Left, r.Bottom), New PointF(r.Left, r.Bottom - arm)})
+            End Using
+            Using p As New Pen(UiTheme.White, stroke)
+                Dim cx As Single = r.X + r.Width / 2, cy As Single = r.Y + r.Height / 2
+                Dim d1 As Single = r.Width * 0.52F, d2 As Single = r.Width * 0.24F
+                g.DrawEllipse(p, cx - d1 / 2, cy - d1 / 2, d1, d1)
+                g.DrawEllipse(p, cx - d2 / 2, cy - d2 / 2, d2, d2)
+            End Using
+            Using p As New Pen(UiTheme.NavyBorder, 1.0F)
+                Dim lineY As Integer = BrandHeight - UiHelper.Dpi(8)
+                g.DrawLine(p, UiHelper.Dpi(20), lineY, Width - UiHelper.Dpi(20), lineY)
+                g.DrawLine(p, Width - 1, 0, Width - 1, Height)
+            End Using
+        End Sub
+    End Class
 
-        ShowResult(result)
-        btnTestConnection.Text = "Test connection"
-        btnTestConnection.Enabled = True
-    End Sub
+    ''' <summary>Round badge with the user's initials (tooltip: name and role).</summary>
+    Private NotInheritable Class AvatarBadge
+        Inherits Control
 
-    Private Sub ShowResult(result As DbTestResult)
-        lblConfigValue.Text = If(String.IsNullOrEmpty(result.ServerDisplay), "—", result.ServerDisplay)
-        lblConfigValue.ForeColor = UiTheme.TextPrimary
+        Private _initials As String = ""
 
-        If result.ServerReachable Then
-            SetStatus(lblServerStatus, "● Connected — " & result.ServerVersion, UiTheme.Success)
-        Else
-            SetStatus(lblServerStatus, "● Not reachable", UiTheme.Danger)
-        End If
+        Public Sub New()
+            SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
+                     ControlStyles.OptimizedDoubleBuffer Or ControlStyles.ResizeRedraw, True)
+            SetStyle(ControlStyles.Selectable, False)
+            BackColor = UiTheme.Navy
+        End Sub
 
-        If result.DatabaseExists Then
-            SetStatus(lblDbStatus, "● " & result.DatabaseName & " found", UiTheme.Success)
-        ElseIf result.ServerReachable Then
-            SetStatus(lblDbStatus, "● " & result.DatabaseName & " not created yet", UiTheme.DarkGold)
-        Else
-            SetStatus(lblDbStatus, "● Not checked", UiTheme.TextMuted)
-        End If
+        Public Sub SetUser(fullName As String)
+            ' First letters of the first and last names: "Liza Ramirez" → "LR".
+            Dim words As String() = If(fullName, "").Split({" "c}, StringSplitOptions.RemoveEmptyEntries)
+            _initials = ""
+            If words.Length > 0 Then _initials = Char.ToUpperInvariant(words(0)(0)).ToString()
+            If words.Length > 1 Then _initials &= Char.ToUpperInvariant(words(words.Length - 1)(0))
+            AccessibleName = fullName
+            Invalidate()
+        End Sub
 
-        lblMessage.Text = result.Message
-        lblMessage.ForeColor = If(result.ServerReachable, UiTheme.TextPrimary, UiTheme.Danger)
-    End Sub
-
-    Private Shared Sub SetStatus(target As Label, text As String, color As Color)
-        target.Text = text
-        target.ForeColor = color
-    End Sub
+        Protected Overrides Sub OnPaint(e As PaintEventArgs)
+            Dim g As Graphics = e.Graphics
+            g.Clear(UiTheme.Navy)
+            g.SmoothingMode = SmoothingMode.AntiAlias
+            Using b As New SolidBrush(UiTheme.NavyHover)
+                g.FillEllipse(b, 0, 0, Width - 1, Height - 1)
+            End Using
+            Using p As New Pen(UiTheme.Gold, 1.0F)
+                g.DrawEllipse(p, 0, 0, Width - 1, Height - 1)
+            End Using
+            TextRenderer.DrawText(g, _initials, UiTheme.FontLabel, ClientRectangle, UiTheme.White,
+                                  TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
+        End Sub
+    End Class
 
 #End Region
-
-    Private Sub btnSampleDialog_Click(sender As Object, e As EventArgs) Handles btnSampleDialog.Click
-        Dim typed As String = txtSample.Text.Trim()
-        Dim message As String =
-            "Pop-up windows like this one keep a fixed size and open centered on the main window. " &
-            "Press Enter or Esc to close." &
-            If(typed.Length > 0, Environment.NewLine & Environment.NewLine & "You typed: " & typed, "")
-        frmMessage.ShowInfo(Me, "Sample dialog", message)
-    End Sub
 
 End Class

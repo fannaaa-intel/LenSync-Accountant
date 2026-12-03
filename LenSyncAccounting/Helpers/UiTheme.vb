@@ -47,6 +47,23 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly SuccessSoft As Color = UiHelper.Blend(Success, White, 0.9F)
     Public Shared ReadOnly InfoSoft As Color = UiHelper.Blend(SecondaryBlue, White, 0.9F)
 
+    ' Dashboard (Bento grid) shades, all mixed from the palette above.
+    ''' <summary>Hover fill of sidebar items on navy.</summary>
+    Public Shared ReadOnly NavyHover As Color = UiHelper.Blend(Navy, White, 0.08F)
+    ''' <summary>Thin grid lines and empty bar tracks on white tiles.</summary>
+    Public Shared ReadOnly TrackOnWhite As Color = UiHelper.Blend(CardBorder, White, 0.35F)
+    ''' <summary>Empty progress track drawn on the navy Net Income tile.</summary>
+    Public Shared ReadOnly TrackOnNavy As Color = NavyBorder
+    ''' <summary>Row hover on white tiles.</summary>
+    Public Shared ReadOnly RowHover As Color = UiHelper.Blend(PageBackground, White, 0.35F)
+    ''' <summary>Border of the light gold (highlighted) tile.</summary>
+    Public Shared ReadOnly LightGoldBorder As Color = UiHelper.Blend(Gold, White, 0.7F)
+    ''' <summary>Readable green / red text on navy (plain Success / Danger are too dark there).</summary>
+    Public Shared ReadOnly SuccessOnNavy As Color = UiHelper.Blend(Success, White, 0.5F)
+    Public Shared ReadOnly DangerOnNavy As Color = UiHelper.Blend(Danger, White, 0.45F)
+    ''' <summary>Pill / chip fill on navy.</summary>
+    Public Shared ReadOnly ChipOnNavy As Color = UiHelper.Blend(Navy, White, 0.1F)
+
 #End Region
 
 #Region "Fonts"
@@ -77,6 +94,34 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly FontCaption As New Font(FontFamilySemibold, 8.5F, FontStyle.Regular)
     ''' <summary>Bold body text (studio name on the login brand panel).</summary>
     Public Shared ReadOnly FontBodyBold As New Font(FontFamilySemibold, 10.5F, FontStyle.Regular)
+
+    ' Dashboard
+    ''' <summary>The Net Income amount on the big navy tile.</summary>
+    Public Shared ReadOnly FontAmountHero As New Font(FontFamilyName, 30.0F, FontStyle.Bold)
+    ''' <summary>Amounts on the small KPI tiles.</summary>
+    Public Shared ReadOnly FontAmountTile As New Font(FontFamilyName, 17.0F, FontStyle.Bold)
+    ''' <summary>Tile titles ("Income vs Expenses", "Needs attention").</summary>
+    Public Shared ReadOnly FontTileTitle As New Font(FontFamilySemibold, 11.0F, FontStyle.Regular)
+    ''' <summary>Screen greeting ("Good morning, Liza").</summary>
+    Public Shared ReadOnly FontGreeting As New Font(FontFamilyName, 18.0F, FontStyle.Bold)
+    ''' <summary>Small labels under the sidebar icons.</summary>
+    Public Shared ReadOnly FontSidebar As New Font(FontFamilySemibold, 8.0F, FontStyle.Regular)
+
+    ''' <summary>Icon font: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets (Windows 10). Same code points.</summary>
+    Public Shared ReadOnly IconFontFamily As String = PickIconFont()
+    Public Shared ReadOnly FontIconLarge As New Font(IconFontFamily, 15.0F, FontStyle.Regular)
+    Public Shared ReadOnly FontIcon As New Font(IconFontFamily, 11.0F, FontStyle.Regular)
+    Public Shared ReadOnly FontIconSmall As New Font(IconFontFamily, 9.0F, FontStyle.Regular)
+
+    Private Shared Function PickIconFont() As String
+        Using fonts As New Drawing.Text.InstalledFontCollection()
+            Dim names As String() = fonts.Families.Select(Function(f) f.Name).ToArray()
+            For Each candidate In {"Segoe Fluent Icons", "Segoe MDL2 Assets"}
+                If names.Contains(candidate) Then Return candidate
+            Next
+        End Using
+        Return "Segoe UI Symbol"
+    End Function
 
 #End Region
 

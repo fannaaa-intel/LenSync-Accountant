@@ -11,6 +11,12 @@ Public Class StudioSettings
     ''' <summary>Studio logo, or Nothing when none has been uploaded. Owned by this object.</summary>
     Public Property Logo As Image
 
+    ' Accounting
+    ''' <summary>"Cash" or "Accrual" (see ReportRules).</summary>
+    Public Property AccountingMethod As String = "Cash"
+    Public Property FiscalYearStartMonth As Integer = 1
+    Public Property FiscalYearStartDay As Integer = 1
+
     ' User and access
     Public Property PasswordMinLength As Integer = 8
     Public Property PasswordRequireUppercase As Boolean = True

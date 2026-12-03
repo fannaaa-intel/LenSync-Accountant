@@ -89,27 +89,50 @@ Goal: log in, sign up, reset password.
 
 ## Phase 3 — Main shell + Dashboard (Option B: Bento Grid)
 Goal: role-based navigation and the home screen.
-- [ ] frmMain maximized: slim **88 px navy icon sidebar** (icon + small label under each;
+- [x] frmMain maximized: slim **88 px navy icon sidebar** (icon + small label under each;
       active item = gold rounded background, navy text) + content panel that loads UserControls
-- [ ] Sidebar by role. Admin: Dashboard, Income, Expenses, Reports, Users, Settings, Logout.
+      _(frmMain built in code, no Designer file. Screens not built yet open `ucPlaceholder`, which
+      names the phase that builds them and where they were opened from)_
+- [x] Sidebar by role. Admin: Dashboard, Income, Expenses, Reports, Users, Settings, Logout.
       Staff: Dashboard, Income, Expenses, My Account, Logout
-- [ ] Top of dashboard: dark-gold label "LENSYNC · <studio name>", greeting
+      _(rules in `Forms/Main/AppScreens.vb`. `frmMain.Navigate` and `ucPlaceholder` re-check
+      `Session.IsAdmin`; a refused screen shows a warning, is logged, and the Dashboard stays.
+      Logout runs off the UI thread, writes `login_history` / `user_sessions`, returns to login)_
+- [x] Top of dashboard: dark-gold label "LENSYNC · <studio name>", greeting
       "Good morning/afternoon/evening, <first name>", **period switch Today / Week / Month / Year**
       (active = navy) that reloads every tile, search box
-- [ ] 4-column TableLayoutPanel of rounded white tiles, 16 px gaps:
-  - [ ] Rows 1–2: big **navy Net Income tile** (2 cols × 2 rows): gold label, large white amount,
+      _(periods are calendar-to-date: weeks start Monday, Year = fiscal year from settings. The
+      comparison period has the same number of days, starting at the previous period's start.
+      Loads run on a worker thread; a newer load discards older results. F5 reloads,
+      Ctrl+F focuses search, Enter searches (no. / customer / supplier), Esc clears)_
+- [x] 4-column TableLayoutPanel of rounded white tiles, 16 px gaps:
+  - [x] Rows 1–2: big **navy Net Income tile** (2 cols × 2 rows): gold label, large white amount,
         % change vs previous period, gold area sparkline, Revenue / Expenses / Profit margin,
         gold margin progress bar
-  - [ ] Beside it 4 small tiles: Total Revenue, Total Expenses, Receivables (light gold tile),
+        _(sparkline: Today = last 14 days, Week = 12 weeks, Month = 12 months, Year = 5 fiscal years)_
+  - [x] Beside it 4 small tiles: Total Revenue, Total Expenses, Receivables (light gold tile),
         Payables, each with % change or count
-  - [ ] Row 3: **Income vs Expenses trend** (3 cols, Chart control SplineArea, navy revenue,
+        _(Receivables / Payables from `v_invoice_balances` / `v_supplier_payables`, all open items)_
+  - [x] Row 3: **Income vs Expenses trend** (3 cols, Chart control SplineArea, navy revenue,
         gold expenses, last 6 months) + **Top services** ranking bars
-  - [ ] Row 4: **Recent transactions** (2 cols: icon, name, ref · customer · date, signed amount
+  - [x] Row 4: **Recent transactions** (2 cols: icon, name, ref · customer · date, signed amount
         green/red), **Needs attention** (balances due, unpaid supplier bills, imports to verify,
         journal entries awaiting posting; each opens the right screen), **Quick actions**
         (Add operating expense, Refresh from Billing, Generate report = admin only)
-- [ ] Every number comes from the database for the selected period
-- [ ] Auto-logout after inactivity
+        _(Recent transactions follow the selected period. Needs attention shows ALL open items, not
+        only the selected period, and adds "Likely duplicates". Journal entries row is admin only)_
+- [x] Every number comes from the database for the selected period
+      _(`Data/ReportRules.vb` is the one definition shared with Financial Reports (Phase 7 must reuse it):
+      verified, non-deleted, non-duplicate transactions + POSTED journal entry lines. Cash basis:
+      revenue = amount_paid on payment_date, expenses = amount_paid on expense_date (expenses have no
+      separate payment date). Accrual: invoice_total on invoice_date, total_amount on expense_date.
+      Unverified items appear only as counts in Needs attention. Totals checked against independent SQL)_
+- [x] Auto-logout after inactivity
+      _(`Helpers/IdleWatcher.vb`, minutes from `studio_settings.auto_logout_minutes`; the login screen
+      then says why the user was logged out)_
+- [x] Layout checked as Admin and Staff at 1366×768 and 1920×1080
+      _(below ~740 px of grid height the page scrolls vertically instead of squashing tiles, so
+      at 1366×768 the bottom row is reached by scrolling)_
 
 ## Phase 4 — Income (Revenue) Monitoring
 - [ ] IntegrationService: import from Billing (staging table) on Refresh, skip already-imported

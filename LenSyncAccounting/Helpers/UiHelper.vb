@@ -94,6 +94,16 @@ Public NotInheritable Class UiHelper
         End If
     End Sub
 
+    ''' <summary>
+    ''' Width of one line of text as TextRenderer draws it with NoPadding. Measure WITHOUT EndEllipsis:
+    ''' with it (and no width limit) MeasureText comes back too narrow and the text gets cut off.
+    ''' </summary>
+    Public Shared Function TextWidth(g As Graphics, text As String, font As Font) As Integer
+        If String.IsNullOrEmpty(text) Then Return 0
+        Return TextRenderer.MeasureText(g, text, font, New Size(Integer.MaxValue, Integer.MaxValue),
+                                        TextFormatFlags.NoPadding Or TextFormatFlags.NoPrefix Or TextFormatFlags.SingleLine).Width
+    End Function
+
     ''' <summary>Width of text drawn with extra space between letters (see DrawSpaced).</summary>
     Public Shared Function MeasureSpaced(g As Graphics, text As String, font As Font, tracking As Single) As Single
         If String.IsNullOrEmpty(text) Then Return 0

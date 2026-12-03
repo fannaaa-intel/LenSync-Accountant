@@ -491,7 +491,12 @@ Public Class frmLogin
             Show()
             WindowState = FormWindowState.Maximized
             Activate()
-            ShowNotice(MessageKind.Info, "You have been logged out.")
+            If main.LogoutReason = LogoutKind.AutoLogout Then
+                ShowNotice(MessageKind.Warning,
+                           $"You were logged out after {main.AutoLogoutMinutes} minutes without activity. Log in again to continue.")
+            Else
+                ShowNotice(MessageKind.Info, "You have been logged out.")
+            End If
             FocusFirstEmpty()
             LoadStudio()
         Else

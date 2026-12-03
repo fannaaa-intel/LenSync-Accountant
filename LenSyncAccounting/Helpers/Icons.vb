@@ -1,0 +1,40 @@
+''' <summary>
+''' Icon glyphs from the Windows icon font (UiTheme.IconFontFamily: Segoe Fluent Icons / Segoe MDL2 Assets).
+''' Drawing them as text keeps them sharp at any DPI and needs no image files.
+''' </summary>
+Public NotInheritable Class Icons
+
+    Private Sub New()
+    End Sub
+
+    Public Const Home As String = ChrW(&HE80F)
+    Public Const Income As String = ChrW(&HE9D2)        ' AreaChart
+    Public Const Expenses As String = ChrW(&HE8C7)      ' PaymentCard
+    Public Const Reports As String = ChrW(&HE9F9)       ' ReportDocument
+    Public Const Users As String = ChrW(&HE716)         ' People
+    Public Const Settings As String = ChrW(&HE713)
+    Public Const Account As String = ChrW(&HE77B)       ' Contact
+    Public Const Logout As String = ChrW(&HE7E8)        ' PowerButton
+    Public Const Search As String = ChrW(&HE721)
+    Public Const Add As String = ChrW(&HE710)
+    Public Const Refresh As String = ChrW(&HE72C)
+    Public Const Document As String = ChrW(&HE8A5)
+    Public Const ArrowIn As String = ChrW(&HE74B)       ' Down arrow: money coming in
+    Public Const ArrowOut As String = ChrW(&HE74A)      ' Up arrow: money going out
+    Public Const Warning As String = ChrW(&HE7BA)
+    Public Const Bell As String = ChrW(&HEA8F)
+    Public Const CheckList As String = ChrW(&HE9D5)
+    Public Const Copy As String = ChrW(&HE8C8)
+    Public Const Journal As String = ChrW(&HE82D)       ' Dictionary / book
+    Public Const ChevronRight As String = ChrW(&HE76C)
+    Public Const Clear As String = ChrW(&HE711)         ' Cancel (X)
+    Public Const Construction As String = ChrW(&HE822)  ' Placeholder screens
+
+    ''' <summary>Draws a glyph centered in a rectangle.</summary>
+    Public Shared Sub Draw(g As Graphics, glyph As String, font As Font, color As Color, bounds As Rectangle)
+        TextRenderer.DrawText(g, glyph, font, bounds, color,
+                              TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or
+                              TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine)
+    End Sub
+
+End Class

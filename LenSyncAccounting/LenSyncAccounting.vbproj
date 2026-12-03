@@ -106,14 +106,38 @@
     <Compile Include="Controls\StepIndicator.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\SidebarButton.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\SegmentedSwitch.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\DashboardTile.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\NetIncomeTile.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\RankingBars.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\TransactionList.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\ActionRow.vb">
+      <SubType>Component</SubType>
+    </Compile>
 
     <!-- Models -->
     <Compile Include="Models\AuthResults.vb" />
+    <Compile Include="Models\DashboardData.vb" />
     <Compile Include="Models\StudioSettings.vb" />
     <Compile Include="Models\User.vb" />
 
     <!-- Data -->
+    <Compile Include="Data\DashboardRepository.vb" />
     <Compile Include="Data\Db.vb" />
+    <Compile Include="Data\ReportRules.vb" />
     <Compile Include="Data\NotificationRepository.vb" />
     <Compile Include="Data\SecurityRepository.vb" />
     <Compile Include="Data\SettingsRepository.vb" />
@@ -156,18 +180,24 @@
       <SubType>Form</SubType>
     </Compile>
 
-    <!-- Main shell (Phase 0 placeholder; Phase 3 adds the sidebar) -->
+    <!-- Main shell + dashboard (Phase 3) -->
+    <Compile Include="Forms\Main\AppScreens.vb" />
     <Compile Include="Forms\Main\frmMain.vb">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Forms\Main\frmMain.Designer.vb">
-      <DependentUpon>frmMain.vb</DependentUpon>
-      <SubType>Form</SubType>
+    <Compile Include="Forms\Main\ucDashboard.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Main\ucPlaceholder.vb">
+      <SubType>UserControl</SubType>
     </Compile>
 
     <!-- Helpers -->
     <Compile Include="Helpers\AppInfo.vb" />
     <Compile Include="Helpers\AppLog.vb" />
+    <Compile Include="Helpers\Formatters.vb" />
+    <Compile Include="Helpers\Icons.vb" />
+    <Compile Include="Helpers\IdleWatcher.vb" />
     <Compile Include="Helpers\Session.vb" />
     <Compile Include="Helpers\UiHelper.vb" />
     <Compile Include="Helpers\UiTheme.vb" />

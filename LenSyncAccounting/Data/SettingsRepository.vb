@@ -10,7 +10,8 @@ Public NotInheritable Class SettingsRepository
     ''' <summary>The studio's details and security rules. Falls back to schema defaults if the row is missing.</summary>
     Public Shared Function GetStudioSettings() As StudioSettings
         Const sql As String =
-            "SELECT studio_name, address, contact_no, email, logo, password_min_length, password_require_uppercase, " &
+            "SELECT studio_name, address, contact_no, email, logo, accounting_method, fiscal_year_start_month, " &
+            "fiscal_year_start_day, password_min_length, password_require_uppercase, " &
             "password_require_number, password_require_symbol, max_failed_logins, auto_logout_minutes, otp_expiry_minutes " &
             "FROM studio_settings WHERE id = 1"
         Using conn = Db.GetConnection()
@@ -22,6 +23,9 @@ Public NotInheritable Class SettingsRepository
                         .Address = TextOrEmpty(r, "address"),
                         .ContactNo = TextOrEmpty(r, "contact_no"),
                         .Email = TextOrEmpty(r, "email"),
+                        .AccountingMethod = TextOrEmpty(r, "accounting_method"),
+                        .FiscalYearStartMonth = Convert.ToInt32(r("fiscal_year_start_month")),
+                        .FiscalYearStartDay = Convert.ToInt32(r("fiscal_year_start_day")),
                         .PasswordMinLength = Convert.ToInt32(r("password_min_length")),
                         .PasswordRequireUppercase = Convert.ToBoolean(r("password_require_uppercase")),
                         .PasswordRequireNumber = Convert.ToBoolean(r("password_require_number")),
