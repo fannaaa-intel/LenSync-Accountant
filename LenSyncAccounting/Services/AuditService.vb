@@ -1,4 +1,4 @@
-Imports System.Globalization
+﻿Imports System.Globalization
 Imports System.Text
 Imports MySql.Data.MySqlClient
 
@@ -21,6 +21,11 @@ Public NotInheritable Class AuditService
         Public Const ChangePassword As String = "Change Password"
         Public Const ResetPassword As String = "Reset Password"
         Public Const Lock As String = "Lock"
+        Public Const Import As String = "Import"
+        Public Const Verify As String = "Verify"
+        Public Const FlagDuplicate As String = "Flag Duplicate"
+        Public Const UnflagDuplicate As String = "Unflag Duplicate"
+        Public Const Delete As String = "Delete"
     End Class
 
     ''' <summary>
@@ -34,24 +39,66 @@ Public NotInheritable Class AuditService
         If Not actorId.HasValue AndAlso Session.IsLoggedIn Then actorId = Session.CurrentUser.Id
         If actorName Is Nothing AndAlso Session.IsLoggedIn Then actorName = Session.CurrentUser.Username
 
+        Using conn = Db.GetConnection()
+            Log(conn, Nothing, action, tableName, recordId, oldValues, newValues, description, actorId, actorName)
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' Same as Log, on the caller's connection and transaction, so the change and its audit row are
+    ''' committed (or rolled back) together. tx may be Nothing.
+    ''' </summary>
+    Public Shared Sub Log(conn As MySqlConnection, tx As MySqlTransaction, action As String, tableName As String, recordId As Long?,
+                          oldValues As IDictionary(Of String, Object), newValues As IDictionary(Of String, Object),
+                          description As String,
+                          Optional actorId As Integer? = Nothing, Optional actorName As String = Nothing)
+        If Not actorId.HasValue AndAlso Session.IsLoggedIn Then actorId = Session.CurrentUser.Id
+        If actorName Is Nothing AndAlso Session.IsLoggedIn Then actorName = Session.CurrentUser.Username
+
         Const sql As String =
             "INSERT INTO audit_log (user_id, username, action, table_name, record_id, old_values, new_values, description, machine_name) " &
             "VALUES (@uid, @u, @a, @t, @rid, @old, @new, @d, @m)"
-        Using conn = Db.GetConnection()
-            Using cmd As New MySqlCommand(sql, conn)
-                cmd.Parameters.AddWithValue("@uid", If(actorId.HasValue, CObj(actorId.Value), DBNull.Value))
-                cmd.Parameters.AddWithValue("@u", If(actorName Is Nothing, DBNull.Value, CObj(actorName)))
-                cmd.Parameters.AddWithValue("@a", action)
-                cmd.Parameters.AddWithValue("@t", If(tableName Is Nothing, DBNull.Value, CObj(tableName)))
-                cmd.Parameters.AddWithValue("@rid", If(recordId.HasValue, CObj(recordId.Value), DBNull.Value))
-                cmd.Parameters.AddWithValue("@old", If(oldValues Is Nothing, DBNull.Value, CObj(ToJson(oldValues))))
-                cmd.Parameters.AddWithValue("@new", If(newValues Is Nothing, DBNull.Value, CObj(ToJson(newValues))))
-                cmd.Parameters.AddWithValue("@d", If(description Is Nothing, DBNull.Value, CObj(Truncate(description, 500))))
-                cmd.Parameters.AddWithValue("@m", Truncate(Environment.MachineName, 100))
-                cmd.ExecuteNonQuery()
-            End Using
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@uid", If(actorId.HasValue, CObj(actorId.Value), DBNull.Value))
+            cmd.Parameters.AddWithValue("@u", If(actorName Is Nothing, DBNull.Value, CObj(actorName)))
+            cmd.Parameters.AddWithValue("@a", action)
+            cmd.Parameters.AddWithValue("@t", If(tableName Is Nothing, DBNull.Value, CObj(tableName)))
+            cmd.Parameters.AddWithValue("@rid", If(recordId.HasValue, CObj(recordId.Value), DBNull.Value))
+            cmd.Parameters.AddWithValue("@old", If(oldValues Is Nothing, DBNull.Value, CObj(ToJson(oldValues))))
+            cmd.Parameters.AddWithValue("@new", If(newValues Is Nothing, DBNull.Value, CObj(ToJson(newValues))))
+            cmd.Parameters.AddWithValue("@d", If(description Is Nothing, DBNull.Value, CObj(Truncate(description, 500))))
+            cmd.Parameters.AddWithValue("@m", Truncate(Environment.MachineName, 100))
+            cmd.ExecuteNonQuery()
         End Using
     End Sub
+
+    ''' <summary>Every audit_log row about one record, oldest first (History).</summary>
+    Public Shared Function GetHistory(tableName As String, recordId As Long) As List(Of AuditEntry)
+        Const sql As String =
+            "SELECT id, created_at, COALESCE(username, '') AS username, action, COALESCE(description, '') AS description, " &
+            "       COALESCE(old_values, '') AS old_values, COALESCE(new_values, '') AS new_values " &
+            "FROM audit_log WHERE table_name = @t AND record_id = @rid ORDER BY created_at, id"
+        Dim list As New List(Of AuditEntry)
+        Using conn = Db.GetConnection()
+            Using cmd As New MySqlCommand(sql, conn)
+                cmd.Parameters.AddWithValue("@t", tableName)
+                cmd.Parameters.AddWithValue("@rid", recordId)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        list.Add(New AuditEntry With {
+                            .Id = Convert.ToInt64(r("id")),
+                            .CreatedAt = Convert.ToDateTime(r("created_at")),
+                            .Username = Convert.ToString(r("username")),
+                            .Action = Convert.ToString(r("action")),
+                            .Description = Convert.ToString(r("description")),
+                            .OldValues = Convert.ToString(r("old_values")),
+                            .NewValues = Convert.ToString(r("new_values"))})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
+    End Function
 
     ''' <summary>Shortcut for building value lists: Values("status", "Pending", "role", "Staff").</summary>
     Public Shared Function Values(ParamArray pairs As Object()) As Dictionary(Of String, Object)

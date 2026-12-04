@@ -127,10 +127,26 @@
     <Compile Include="Controls\ActionRow.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\ThemedGrid.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\PeriodTotalsStrip.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\RoundedField.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\RoundedDropDown.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\RoundedDatePicker.vb">
+      <SubType>Component</SubType>
+    </Compile>
 
     <!-- Models -->
     <Compile Include="Models\AuthResults.vb" />
     <Compile Include="Models\DashboardData.vb" />
+    <Compile Include="Models\RevenueModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
     <Compile Include="Models\User.vb" />
 
@@ -138,6 +154,7 @@
     <Compile Include="Data\DashboardRepository.vb" />
     <Compile Include="Data\Db.vb" />
     <Compile Include="Data\ReportRules.vb" />
+    <Compile Include="Data\RevenueRepository.vb" />
     <Compile Include="Data\NotificationRepository.vb" />
     <Compile Include="Data\SecurityRepository.vb" />
     <Compile Include="Data\SettingsRepository.vb" />
@@ -147,6 +164,7 @@
     <Compile Include="Services\AuditService.vb" />
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\EmailService.vb" />
+    <Compile Include="Services\IntegrationService.vb" />
 
     <!-- Base forms -->
     <Compile Include="Forms\Shared\frmBaseDialog.vb">
@@ -163,6 +181,9 @@
     </Compile>
     <Compile Include="Forms\Shared\frmMessage.Designer.vb">
       <DependentUpon>frmMessage.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Shared\frmTextPrompt.vb">
       <SubType>Form</SubType>
     </Compile>
 
@@ -190,6 +211,14 @@
     </Compile>
     <Compile Include="Forms\Main\ucPlaceholder.vb">
       <SubType>UserControl</SubType>
+    </Compile>
+
+    <!-- Income monitoring (Phase 4) -->
+    <Compile Include="Forms\Revenue\ucRevenue.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Revenue\frmRevenueDetails.vb">
+      <SubType>Form</SubType>
     </Compile>
 
     <!-- Helpers -->

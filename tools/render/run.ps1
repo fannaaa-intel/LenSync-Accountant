@@ -1,0 +1,75 @@
+# Builds LenSync, compiles the screenshot harness (Render.vb) and renders the screens into tools\render\out\.
+# The harness's config is pointed at the TEST database (default lensync_accounting_test), never the dev one.
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\render\run.ps1 [-Only name1,name2] [-Database name] [-NoBuild]
+param(
+    [string[]]$Only,
+    [string]$Database = 'lensync_accounting_test',
+    [switch]$NoBuild
+)
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$repo = (Resolve-Path (Join-Path $here '..\..')).Path
+$bin = Join-Path $here 'bin'
+$out = Join-Path $here 'out'
+$msbuild = if ($env:MSBUILD) { $env:MSBUILD } else { 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe' }
+$vbc = Join-Path (Split-Path $msbuild) 'Roslyn\vbc.exe'
+
+if ($Database -eq 'lensync_accounting_db') { throw 'Render against the test database, not the dev one.' }
+
+if (-not $NoBuild) {
+    & $msbuild (Join-Path $repo 'LenSyncAccounting.sln') /t:Build /p:Configuration=Debug /nologo /v:minimal | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+}
+if (Test-Path $bin) { Remove-Item $bin -Recurse -Force -Confirm:$false }
+New-Item -ItemType Directory -Force $bin | Out-Null
+New-Item -ItemType Directory -Force $out | Out-Null
+# Everything the app needs, but not the SMTP secret file (the harness never sends email).
+Get-ChildItem (Join-Path $repo 'LenSyncAccounting\bin\Debug') -File |
+    Where-Object { $_.Name -ne 'smtp.secret.config' } |
+    Copy-Item -Destination $bin
+
+$config = Get-Content (Join-Path $bin 'LenSyncAccounting.exe.config') -Raw
+$testConfig = $config -replace 'Database=[^;"]+', "Database=$Database"
+if ($testConfig -notmatch "Database=$Database;") { throw 'could not point the harness config at the test database' }
+[IO.File]::WriteAllText((Join-Path $bin 'Render.exe.config'), $testConfig, (New-Object Text.UTF8Encoding $false))
+
+& $vbc /nologo /target:exe /optionstrict- /out:"$bin\Render.exe" /r:"$bin\LenSyncAccounting.exe" `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll (Join-Path $here 'Render.vb') | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'harness compile failed' }
+
+# name, user, width, height, target
+$jobs = @(
+    @('admin_1366_dashboard',        'admin',  1366, 697,  'dashboard:Month'),
+    @('admin_1920_dashboard',        'admin',  1920, 1001, 'dashboard:Month'),
+    @('staff_1366_dashboard',        'staff1', 1366, 697,  'dashboard:Month'),
+    @('staff_1920_dashboard',        'staff1', 1920, 1001, 'dashboard:Month'),
+    @('admin_1366_income',           'admin',  1366, 697,  'income'),
+    @('admin_1366_income_year',      'admin',  1366, 697,  'income:preset=Year'),
+    @('admin_1366_income_scrolled',  'admin',  1366, 697,  'income:preset=Year:scroll'),
+    @('admin_1920_income_year',      'admin',  1920, 1001, 'income:preset=Year'),
+    @('staff_1366_income_year',      'staff1', 1366, 697,  'income:preset=Year'),
+    @('staff_1920_income_year',      'staff1', 1920, 1001, 'income:preset=Year'),
+    @('admin_1366_breakdowns',       'admin',  1366, 697,  'income:breakdowns:preset=Year'),
+    @('admin_1920_breakdowns',       'admin',  1920, 1001, 'income:breakdowns:preset=Year'),
+    @('admin_1366_income_verify',    'admin',  1366, 697,  'income:ctx=ImportsToVerify'),
+    @('staff_1366_income_dups',      'staff1', 1366, 697,  'income:ctx=LikelyDuplicates'),
+    @('admin_1366_income_balances',  'admin',  1366, 697,  'income:ctx=BalancesDue'),
+    @('admin_details_details',       'admin',  1366, 697,  'details:Details:REV-000117'),
+    @('admin_details_invoice',       'admin',  1366, 697,  'details:Invoice:REV-000117'),
+    @('admin_details_history',       'admin',  1366, 697,  'details:History:REV-000117'),
+    @('staff_1366_reports_refused',  'staff1', 1366, 697,  'screen:Reports')
+)
+$failed = 0
+foreach ($j in $jobs) {
+    if ($Only -and ($Only -notcontains $j[0])) { continue }
+    $png = Join-Path $out "$($j[0]).png"
+    $stdout = Join-Path $out "$($j[0]).out.txt"
+    $stderr = Join-Path $out "$($j[0]).err.txt"
+    $p = Start-Process -FilePath (Join-Path $bin 'Render.exe') -ArgumentList @($j[1], $j[2], $j[3], $png, $j[4]) `
+         -NoNewWindow -Wait -PassThru -WorkingDirectory $bin -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    "== $($j[0]) -> exit $($p.ExitCode)"
+    Get-Content $stdout
+    Get-Content $stderr | Select-Object -First 12
+    if ($p.ExitCode -ne 0) { $failed++ }
+}
+if ($failed -gt 0) { throw "$failed render(s) failed" }

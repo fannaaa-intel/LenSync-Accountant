@@ -11,6 +11,48 @@ Public Enum AppScreen
 End Enum
 
 ''' <summary>
+''' Why a screen was opened (the context of frmMain.Navigate). The dashboard sends these and the screens
+''' compare with the same constants, so wording changes can't break the wiring. They are also shown to
+''' the user by ucPlaceholder ("You opened it from: ...").
+''' </summary>
+Public NotInheritable Class NavContexts
+
+    Private Sub New()
+    End Sub
+
+    Public Const RevenueTile As String = "Total Revenue tile"
+    Public Const ReceivablesTile As String = "Receivables tile"
+    Public Const BalancesDue As String = "Needs attention: balances due"
+    Public Const ImportsToVerify As String = "Needs attention: imports to verify"
+    Public Const LikelyDuplicates As String = "Needs attention: likely duplicates"
+    Public Const RefreshFromBilling As String = "Quick action: Refresh from Billing"
+
+    Private Const PeriodSeparator As String = " · "
+
+    ''' <summary>"Total Revenue tile · Month": the context plus the dashboard period it was clicked in.</summary>
+    Public Shared Function WithPeriod(context As String, period As DashboardPeriod) As String
+        Return context & PeriodSeparator & period.ToString()
+    End Function
+
+    ''' <summary>True when context is base, with or without a period suffix.</summary>
+    Public Shared Function [Is](context As String, base As String) As Boolean
+        If String.IsNullOrEmpty(context) Then Return False
+        Return context = base OrElse context.StartsWith(base & PeriodSeparator, StringComparison.Ordinal)
+    End Function
+
+    ''' <summary>The period suffix added by WithPeriod, if any.</summary>
+    Public Shared Function PeriodOf(context As String) As DashboardPeriod?
+        If String.IsNullOrEmpty(context) Then Return Nothing
+        Dim i As Integer = context.LastIndexOf(PeriodSeparator, StringComparison.Ordinal)
+        If i < 0 Then Return Nothing
+        Dim p As DashboardPeriod
+        If [Enum].TryParse(context.Substring(i + PeriodSeparator.Length), p) Then Return p
+        Return Nothing
+    End Function
+
+End Class
+
+''' <summary>
 ''' Screen names and the role rules from CLAUDE.md (Roles table). The sidebar hides admin-only screens
 ''' for Staff, AND frmMain / each screen checks CanOpen again when it opens.
 ''' </summary>
@@ -49,8 +91,7 @@ Public NotInheritable Class AppScreens
     ''' <summary>Build phase (docs/PHASES.md) that delivers the screen; 0 = already built.</summary>
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
-            Case AppScreen.Dashboard : Return 0
-            Case AppScreen.Income : Return 4
+            Case AppScreen.Dashboard, AppScreen.Income : Return 0
             Case AppScreen.Expenses, AppScreen.JournalEntries : Return 5
             Case AppScreen.Reports : Return 7
             Case AppScreen.Users, AppScreen.MyAccount : Return 8

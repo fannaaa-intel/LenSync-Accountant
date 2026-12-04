@@ -78,22 +78,60 @@ Public NotInheritable Class ReportRules
     End Function
 
     ''' <summary>
-    ''' Revenue per service for [@from, @to) under the same rules (transactions only: journal lines are
-    ''' per account, not per service). Columns: service_name, amount, transactions. Parameter @limit.
+    ''' Revenue per group (service, package, payment method or customer) for [@from, @to) under the same
+    ''' rules. Transactions only: journal lines are per account, not per service or customer.
+    ''' Columns: name, amount, transactions. withLimit adds LIMIT @limit (biggest first).
+    ''' Payment method always uses payments received (cash style): an invoice has no single method.
     ''' </summary>
-    Public Shared Function RevenueByServiceSql(method As AccountingMethod) As String
-        If method = AccountingMethod.Accrual Then
-            Return "SELECT x.service_name, SUM(x.amount) AS amount, COUNT(*) AS transactions " &
-                   "FROM (SELECT MAX(r.service_name) AS service_name, MAX(r.invoice_total) AS amount " &
-                   "      FROM revenue_transactions r WHERE " & ReportableRevenue & " " &
+    Public Shared Function RevenueBreakdownSql(method As AccountingMethod, dimension As RevenueDimension,
+                                               Optional withLimit As Boolean = False) As String
+        Dim expr As String = DimensionSql(dimension)
+        Dim joins As String = If(dimension = RevenueDimension.Method, " LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id", "")
+        Dim limit As String = If(withLimit, " LIMIT @limit", "")
+        If method = AccountingMethod.Accrual AndAlso dimension <> RevenueDimension.Method Then
+            Return "SELECT x.name, SUM(x.amount) AS amount, COUNT(*) AS transactions " &
+                   "FROM (SELECT MAX(" & expr & ") AS name, MAX(r.invoice_total) AS amount " &
+                   "      FROM revenue_transactions r" & joins & " WHERE " & ReportableRevenue & " " &
                    "      GROUP BY r.invoice_no " &
                    "      HAVING MIN(r.invoice_date) >= @from AND MIN(r.invoice_date) < @to) x " &
-                   "GROUP BY x.service_name HAVING SUM(x.amount) > 0 ORDER BY amount DESC, x.service_name LIMIT @limit"
+                   "GROUP BY x.name HAVING SUM(x.amount) > 0 ORDER BY amount DESC, x.name" & limit
         End If
-        Return "SELECT r.service_name, SUM(r.amount_paid) AS amount, COUNT(*) AS transactions " &
-               "FROM revenue_transactions r " &
+        Return "SELECT " & expr & " AS name, SUM(r.amount_paid) AS amount, COUNT(*) AS transactions " &
+               "FROM revenue_transactions r" & joins & " " &
                "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to " &
-               "GROUP BY r.service_name ORDER BY amount DESC, r.service_name LIMIT @limit"
+               "GROUP BY " & expr & " ORDER BY amount DESC, name" & limit
+    End Function
+
+    ''' <summary>Group expression per dimension (fixed text, never user input).</summary>
+    Private Shared Function DimensionSql(dimension As RevenueDimension) As String
+        Select Case dimension
+            Case RevenueDimension.Package : Return "COALESCE(NULLIF(r.package_name, ''), '(No package)')"
+            Case RevenueDimension.Method : Return "COALESCE(pm.name, '(Not recorded)')"
+            Case RevenueDimension.Customer : Return "r.customer_name"
+            Case Else : Return "r.service_name"
+        End Select
+    End Function
+
+    ''' <summary>Revenue per service, biggest first (dashboard Top services). Parameters @from, @to, @limit.</summary>
+    Public Shared Function RevenueByServiceSql(method As AccountingMethod) As String
+        Return RevenueBreakdownSql(method, RevenueDimension.Service, withLimit:=True)
+    End Function
+
+    ''' <summary>
+    ''' Count and revenue of the transactions that count in [@from, @to), journal lines left out:
+    ''' cash = verified payments (amount_paid on payment_date); accrual = verified invoices (invoice_total
+    ''' on invoice_date). Columns: transactions, amount.
+    ''' </summary>
+    Public Shared Function TransactionRevenueSql(method As AccountingMethod) As String
+        If method = AccountingMethod.Accrual Then
+            Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(x.amount), 0) AS amount " &
+                   "FROM (SELECT MAX(r.invoice_total) AS amount FROM revenue_transactions r " &
+                   "      WHERE " & ReportableRevenue & " GROUP BY r.invoice_no " &
+                   "      HAVING MIN(r.invoice_date) >= @from AND MIN(r.invoice_date) < @to) x"
+        End If
+        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(r.amount_paid), 0) AS amount " &
+               "FROM revenue_transactions r " &
+               "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to"
     End Function
 
 #End Region

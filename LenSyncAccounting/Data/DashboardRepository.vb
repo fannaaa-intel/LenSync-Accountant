@@ -121,7 +121,7 @@ Public NotInheritable Class DashboardRepository
             Using r = cmd.ExecuteReader()
                 While r.Read()
                     list.Add(New ServiceRevenue With {
-                        .Name = Convert.ToString(r("service_name")),
+                        .Name = Convert.ToString(r("name")),
                         .Amount = Convert.ToDecimal(r("amount")),
                         .Transactions = Convert.ToInt32(r("transactions"))})
                 End While

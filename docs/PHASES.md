@@ -135,13 +135,40 @@ Goal: role-based navigation and the home screen.
       at 1366×768 the bottom row is reached by scrolling)_
 
 ## Phase 4 — Income (Revenue) Monitoring
-- [ ] IntegrationService: import from Billing (staging table) on Refresh, skip already-imported
-- [ ] Grid: Transaction ID, Invoice No., Customer, Service/Package, Payment Date, Method, Total, Paid, Balance, Status
-- [ ] Summary cards: Total Revenue, Payments Received, Outstanding, Transactions, Average per Transaction
-- [ ] Daily / Weekly / Monthly / Annual totals
-- [ ] Search (customer, invoice) + filters (date, service, status, method)
-- [ ] View details, view invoice, verify, flag duplicates, history
-- [ ] Revenue by service / package / method / customer
+- [x] IntegrationService: import from Billing (staging table) on Refresh, skip already-imported
+      _(match on source_system + source_ref, backed by a unique key; rows in a closed period are
+      skipped; missing customers are created. Same invoice + amount + payment date as an earlier row
+      with another ref = flagged "likely duplicate". New rows start unverified. One Import audit row
+      per record + one summary row per Refresh. Runs on a worker thread; a 2nd Refresh imports 0)_
+- [x] Grid: Transaction ID, Invoice No., Customer, Service/Package, Payment Date, Method, Total, Paid, Balance, Status
+      _(plus a Review column: Unverified / Verified / Likely duplicate / Resolved; unverified rows
+      gold, duplicates red-tinted. `Controls/ThemedGrid.vb`; column minimums fit 1366 × 768 without
+      a horizontal scroll bar, extra width at 1920 goes to Customer and Service. Newest 2,000 rows)_
+- [x] Summary cards: Total Revenue, Payments Received, Outstanding, Transactions, Average per Transaction
+      _(Total Revenue uses `ReportRules` (same number as the dashboard: verified + posted journal
+      lines, cash/accrual from settings). Outstanding = all open invoices, any date (= dashboard
+      Receivables). Each card says what it counts, e.g. "Verified only · 27 not verified yet")_
+- [x] Daily / Weekly / Monthly / Annual totals
+      _(`Controls/PeriodTotalsStrip.vb`: today, this week, this month, this fiscal year, always to
+      date and independent of the filters; the one matching the date filter is underlined)_
+- [x] Search (customer, invoice) + filters (date, service, status, method)
+      _(search also covers transaction no. and reference no.; % and _ are literal. Dates: Today /
+      This week / This month / This year (fiscal) / Last 30 days / All dates / Custom with
+      `RoundedDatePicker`. Plus a Review filter. Clear resets all. F5 reload, Ctrl+F search, Enter)_
+- [x] View details, view invoice, verify, flag duplicates, history
+      _(`frmRevenueDetails` with Details | Invoice | History tabs; Invoice lists every row of the
+      invoice with its source ref. Verify (multi-select), Flag / Unflag (Admin + Staff, audited).
+      **Resolve** a duplicate = soft delete with a reason, admin only (button hidden for Staff and
+      re-checked in `RevenueRepository`). Closed-period rows are refused with a friendly message
+      before the database trigger (error 1644) would refuse them)_
+- [x] Revenue by service / package / method / customer
+      _(Breakdowns view: 4 ranking tiles, verified income for the date filter, "Top N of M" when a
+      tile can't show every bar; service totals add up to the transaction revenue)_
+- [x] Opened from the dashboard with context (Revenue tile period, Imports to verify, Likely
+      duplicates, Balances due / Receivables, Refresh from Billing quick action): `NavContexts`
+- [x] Tests: `tools/tests/run.ps1`, 49 checks, all passing. Screenshots: `tools/render/run.ps1`.
+      Checklist and manual UI checks in `docs/TESTS_PHASE4.md`
+- Export / Print buttons are present and say Phase 6 builds them.
 
 ## Phase 5 — Expense Monitoring
 - [ ] Import from Inventory (staging table) on Refresh

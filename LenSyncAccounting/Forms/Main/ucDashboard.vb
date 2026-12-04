@@ -176,9 +176,9 @@ Public Class ucDashboard
         kpiReceivables.SetContent("Receivables", Icons.Document)
         kpiReceivables.Highlight = True
         kpiPayables.SetContent("Payables", Icons.Bell)
-        AddHandler kpiRevenue.Click, Sub(s, e) Go(AppScreen.Income, "Total Revenue tile")
+        AddHandler kpiRevenue.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.WithPeriod(NavContexts.RevenueTile, SelectedPeriod))
         AddHandler kpiExpenses.Click, Sub(s, e) Go(AppScreen.Expenses, "Total Expenses tile")
-        AddHandler kpiReceivables.Click, Sub(s, e) Go(AppScreen.Income, "Receivables tile")
+        AddHandler kpiReceivables.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.ReceivablesTile)
         AddHandler kpiPayables.Click, Sub(s, e) Go(AppScreen.Expenses, "Payables tile")
 
         tileTrend.Title = "Income vs Expenses"
@@ -188,6 +188,7 @@ Public Class ucDashboard
 
         tileTop.Title = "Top services"
         barsTop.Dock = DockStyle.Fill
+        AddHandler barsTop.ShownCountChanged, Sub(s, e) UpdateTopTitle()
         tileTop.Controls.Add(barsTop)
 
         tileRecent.Title = "Recent transactions"
@@ -307,23 +308,23 @@ Public Class ucDashboard
         rowRefreshBilling.SetContent("Refresh from Billing", Icons.Refresh, "Import new payments")
         rowGenerateReport.SetContent("Generate report", Icons.Reports, "Income Statement")
 
-        AddHandler rowBalances.Click, Sub(s, e) Go(AppScreen.Income, "Needs attention: balances due")
+        AddHandler rowBalances.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.BalancesDue)
         AddHandler rowBills.Click, Sub(s, e) Go(AppScreen.Expenses, "Needs attention: unpaid supplier bills")
         AddHandler rowVerify.Click,
             Sub(s, e)
                 Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
                 Dim target As AppScreen = If(a.UnverifiedRevenue = 0 AndAlso a.UnverifiedExpenses > 0, AppScreen.Expenses, AppScreen.Income)
-                Go(target, "Needs attention: imports to verify")
+                Go(target, NavContexts.ImportsToVerify)
             End Sub
         AddHandler rowDuplicates.Click,
             Sub(s, e)
                 Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
                 Dim target As AppScreen = If(a.DuplicateRevenue = 0 AndAlso a.DuplicateExpenses > 0, AppScreen.Expenses, AppScreen.Income)
-                Go(target, "Needs attention: likely duplicates")
+                Go(target, NavContexts.LikelyDuplicates)
             End Sub
         AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, "Needs attention: journal entries to post")
         AddHandler rowAddExpense.Click, Sub(s, e) Go(AppScreen.Expenses, "Quick action: Add operating expense")
-        AddHandler rowRefreshBilling.Click, Sub(s, e) Go(AppScreen.Income, "Quick action: Refresh from Billing")
+        AddHandler rowRefreshBilling.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.RefreshFromBilling)
         AddHandler rowGenerateReport.Click, Sub(s, e) Go(AppScreen.Reports, "Quick action: Generate report")
     End Sub
 
@@ -357,8 +358,19 @@ Public Class ucDashboard
     End Sub
 
     Protected Overrides Sub OnLayout(e As LayoutEventArgs)
-        If pnlPage IsNot Nothing Then LayoutPage()
+        If pnlPage Is Nothing Then
+            MyBase.OnLayout(e)
+            Return
+        End If
+        Dim before As Size = ClientSize
+        LayoutPage()
         MyBase.OnLayout(e)   ' sets the scroll range from pnlPage's bounds
+        ' Showing or hiding the scroll bar there changes the client size without another layout
+        ' (e.g. restore → maximize): size the page again for the new view.
+        If ClientSize <> before Then
+            LayoutPage()
+            MyBase.OnLayout(e)
+        End If
     End Sub
 
     ''' <summary>
@@ -559,9 +571,16 @@ Public Class ucDashboard
 
         tileTop.Note = Capitalize(r.Caption)
         barsTop.SetItems(d.TopServices, $"No verified income {r.Caption}.")
+        UpdateTopTitle()
         SetAttentionRows(a)
         ShowRecentOrSearch()
         tileTop.Invalidate()
+    End Sub
+
+    ''' <summary>"Top services", or "Top 4 of 5 services" when the tile is too short for every bar.</summary>
+    Private Sub UpdateTopTitle()
+        tileTop.Title = If(barsTop.ShownCount < barsTop.TotalCount,
+                           $"Top {barsTop.ShownCount} of {barsTop.TotalCount} services", "Top services")
     End Sub
 
     Private Shared Function ChangeColor(change As Decimal?, higherIsGood As Boolean) As Color

@@ -1,0 +1,4 @@
+# Harness build output and rendered screenshots (regenerate with run.ps1)
+bin/
+out/
+*.png

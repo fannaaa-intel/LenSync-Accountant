@@ -64,6 +64,18 @@ Public NotInheritable Class UiTheme
     ''' <summary>Pill / chip fill on navy.</summary>
     Public Shared ReadOnly ChipOnNavy As Color = UiHelper.Blend(Navy, White, 0.1F)
 
+    ' Record grids (Income, Expenses), mixed from the palette above.
+    ''' <summary>Column header strip of grids on white cards.</summary>
+    Public Shared ReadOnly GridHeader As Color = PageBackground
+    ''' <summary>Selected grid row.</summary>
+    Public Shared ReadOnly GridSelection As Color = UiHelper.Blend(SecondaryBlue, White, 0.8F)
+    ''' <summary>Row tint: imported but not verified yet (not in any total).</summary>
+    Public Shared ReadOnly RowUnverified As Color = UiHelper.Blend(LightGold, White, 0.3F)
+    ''' <summary>Row tint: flagged as a likely duplicate.</summary>
+    Public Shared ReadOnly RowDuplicate As Color = UiHelper.Blend(Danger, White, 0.94F)
+    ''' <summary>Text of resolved (soft-deleted) rows.</summary>
+    Public Shared ReadOnly TextDisabled As Color = UiHelper.Blend(TextMuted, White, 0.35F)
+
 #End Region
 
 #Region "Fonts"

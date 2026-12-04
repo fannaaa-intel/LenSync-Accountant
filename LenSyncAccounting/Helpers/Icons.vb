@@ -29,6 +29,8 @@ Public NotInheritable Class Icons
     Public Const ChevronRight As String = ChrW(&HE76C)
     Public Const Clear As String = ChrW(&HE711)         ' Cancel (X)
     Public Const Construction As String = ChrW(&HE822)  ' Placeholder screens
+    Public Const ChevronDown As String = ChrW(&HE70D)   ' Drop-down lists
+    Public Const Calendar As String = ChrW(&HE787)      ' Date pickers
 
     ''' <summary>Draws a glyph centered in a rectangle.</summary>
     Public Shared Sub Draw(g As Graphics, glyph As String, font As Font, color As Color, bounds As Rectangle)

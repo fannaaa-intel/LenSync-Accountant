@@ -45,6 +45,20 @@ Public Class frmMain
         End Get
     End Property
 
+    ''' <summary>The screen shown in the content panel (the dashboard, ucRevenue, a placeholder...).</summary>
+    Public ReadOnly Property CurrentView As Control
+        Get
+            Return _current
+        End Get
+    End Property
+
+    ''' <summary>Which screen is shown.</summary>
+    Public ReadOnly Property CurrentScreen As AppScreen
+        Get
+            Return _currentScreen
+        End Get
+    End Property
+
     Public Sub New()
         SuspendLayout()
         AutoScaleMode = AutoScaleMode.None   ' every size below goes through UiHelper.Dpi
@@ -143,6 +157,12 @@ Public Class frmMain
                 returningToDashboard = _current IsNot _dashboard
             End If
             view = _dashboard
+        ElseIf screen = AppScreen.Income Then
+            ' Sidebar click while already on Income: keep the screen (and its filters) as it is.
+            If TypeOf _current Is ucRevenue AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim income As New ucRevenue(context, _studioName)
+            AddHandler income.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            view = income
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)
             AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)

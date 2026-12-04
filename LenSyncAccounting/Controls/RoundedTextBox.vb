@@ -23,6 +23,7 @@ Public Class RoundedTextBox
     Private _hasError As Boolean
     Private _radius As Integer = UiTheme.RadiusInput
     Private _focused As Boolean
+    Private _paintHint As Boolean   ' disabled + empty: OnPaint draws the placeholder, the inner box is hidden
 
     Public Sub New()
         SetStyle(ControlStyles.UserPaint Or
@@ -42,7 +43,11 @@ Public Class RoundedTextBox
         }
         Controls.Add(_inner)
 
-        AddHandler _inner.TextChanged, Sub(s, e) OnTextChanged(EventArgs.Empty)
+        AddHandler _inner.TextChanged,
+            Sub(s, e)
+                UpdateDisabledHint()
+                OnTextChanged(EventArgs.Empty)
+            End Sub
         AddHandler _inner.KeyDown, Sub(s, e) OnKeyDown(e)
         AddHandler _inner.KeyUp, Sub(s, e) OnKeyUp(e)
         AddHandler _inner.KeyPress, Sub(s, e) OnKeyPress(e)
@@ -94,6 +99,7 @@ Public Class RoundedTextBox
         Set(value As String)
             _placeholder = If(value, "")
             ApplyPlaceholder()
+            UpdateDisabledHint()
         End Set
     End Property
 
@@ -249,6 +255,14 @@ Public Class RoundedTextBox
                 g.DrawPath(p, path)
             End Using
         End Using
+
+        ' A disabled Edit control doesn't draw its cue banner, so the hint is painted here instead.
+        If _paintHint Then
+            Dim textRect As New Rectangle(_inner.Left, 0, _inner.Width, Height)
+            TextRenderer.DrawText(g, _placeholder, Font, textRect, UiTheme.TextDisabled,
+                                  TextFormatFlags.TextBoxControl Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Left Or
+                                  TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+        End If
     End Sub
 
 #End Region
@@ -278,7 +292,20 @@ Public Class RoundedTextBox
     Protected Overrides Sub OnEnabledChanged(e As EventArgs)
         MyBase.OnEnabledChanged(e)
         _inner.BackColor = FillColor()
+        UpdateDisabledHint()
         Invalidate()
+    End Sub
+
+    ''' <summary>Disabled and empty: hide the inner box so OnPaint can show the placeholder (see OnPaint).</summary>
+    Private Sub UpdateDisabledHint()
+        If _inner Is Nothing Then Return
+        ' Tracked in a field: Control.Visible reads False while the parent isn't shown yet.
+        Dim paintHint As Boolean = Not Enabled AndAlso _inner.TextLength = 0 AndAlso _placeholder.Length > 0
+        If paintHint <> _paintHint Then
+            _paintHint = paintHint
+            _inner.Visible = Not paintHint
+            Invalidate()
+        End If
     End Sub
 
     Protected Overrides Sub OnParentBackColorChanged(e As EventArgs)
