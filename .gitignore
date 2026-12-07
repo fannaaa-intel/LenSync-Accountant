@@ -43,3 +43,6 @@ Desktop.ini
 appsettings.Local.json
 # SMTP credentials (only smtp.secret.config.example is committed)
 smtp.secret.config
+
+## Phase 6 sample exports written by tools/tests (look at them, never commit them)
+tools/samples/

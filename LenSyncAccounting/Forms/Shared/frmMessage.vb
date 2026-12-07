@@ -89,6 +89,31 @@ Public Class frmMessage
         Run(owner, MessageKind.Error, title, message, "OK", Nothing, False)
     End Sub
 
+    ''' <summary>
+    ''' Three choices, right to left: okText (OK, primary), middleText (Yes), cancelText (Cancel; Esc too).
+    ''' Used after an export: Open file / Open folder / Close.
+    ''' </summary>
+    Public Shared Function Choose(owner As IWin32Window, kind As MessageKind, title As String, message As String,
+                                  okText As String, middleText As String, cancelText As String) As DialogResult
+        Using dlg As New frmMessage()
+            dlg.Setup(kind, title, message, okText, cancelText, False)
+            Dim middle As New RoundedButton() With {
+                .Name = "btnMiddle", .Text = middleText, .ButtonStyle = RoundedButtonStyle.Secondary,
+                .DialogResult = DialogResult.Yes, .Size = dlg.btnCancel.Size, .Margin = dlg.btnCancel.Margin}
+            Dim width As Integer = TextRenderer.MeasureText(middleText, middle.Font).Width + UiHelper.Dpi(32)
+            middle.Width = Math.Max(middle.Width, width)
+            For Each b In New RoundedButton() {dlg.btnOk, dlg.btnCancel}
+                b.Width = Math.Max(b.Width, TextRenderer.MeasureText(b.Text, b.Font).Width + UiHelper.Dpi(32))
+            Next
+            dlg.flpButtons.Controls.Add(middle)
+            dlg.flpButtons.Controls.SetChildIndex(middle, 1)   ' OK | Open folder | Close, right to left
+            dlg.btnCancel.TabIndex = 2
+            middle.TabIndex = 1
+            If owner Is Nothing Then dlg.StartPosition = FormStartPosition.CenterScreen
+            Return If(owner Is Nothing, dlg.ShowDialog(), dlg.ShowDialog(owner))
+        End Using
+    End Function
+
     ''' <summary>Yes/No style question. Returns True when the user clicks the OK button.</summary>
     Public Shared Function Confirm(owner As IWin32Window, title As String, message As String,
                                    Optional okText As String = "Yes",

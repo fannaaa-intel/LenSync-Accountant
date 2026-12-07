@@ -232,8 +232,10 @@ Public Class ucRevenue
 
 
 
-        ThemedMenu.AddItem(mnuExport, "Export to Excel or PDF…", Icons.Download, Sub() ShowPhase6("Export"))
-        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() ShowPhase6("Print"))
+        ThemedMenu.AddItem(mnuExport, "Export to Excel…", Icons.Download, Sub() RunExport(ExportFormat.Excel))
+        ThemedMenu.AddItem(mnuExport, "Export to PDF…", Icons.Document, Sub() RunExport(ExportFormat.Pdf))
+        ThemedMenu.AddSeparator(mnuExport)
+        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() RunPrint())
         AddHandler btnRefresh.Click, Sub(s, e) RunRefresh(manual:=True)
         AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
 
@@ -1201,10 +1203,127 @@ Public Class ucRevenue
         PerformLayout()
     End Sub
 
-    Private Sub ShowPhase6(what As String)
-        frmMessage.ShowInfo(FindForm(), what,
-                            $"{what} is built in Phase 6 (exports and printing): Excel and PDF with the studio's name and logo, " &
-                            "and printing of the list exactly as filtered here.")
+#End Region
+
+#Region "Export and print"
+
+    ''' <summary>The Export menu (Excel, PDF, Print); public for the render tool.</summary>
+    Public ReadOnly Property ExportMenu As ContextMenuStrip
+        Get
+            Return mnuExport
+        End Get
+    End Property
+
+    Public ReadOnly Property ExportButton As Control
+        Get
+            Return btnExport
+        End Get
+    End Property
+
+    Private Function ReadyToExport() As Boolean
+        If _data IsNot Nothing AndAlso Not _loading Then Return True
+        frmMessage.ShowInfo(FindForm(), "Export", "Wait until the list has finished loading, then try again.")
+        Return False
+    End Function
+
+    Private Sub RunExport(format As ExportFormat)
+        If Not ReadyToExport() Then Return
+        ExportUi.Export(Me, BuildExportTable(), format, ExportFileName())
+    End Sub
+
+    Private Sub RunPrint()
+        If Not ReadyToExport() Then Return
+        ExportUi.Print(Me, BuildExportTable())
+    End Sub
+
+    ''' <summary>"Income_2026-12-01_to_2026-12-07" (Breakdowns: "Income_Breakdowns_…").</summary>
+    Public Function ExportFileName() As String
+        Dim prefix As String = If(ShowBreakdowns, "Income_Breakdowns", "Income")
+        If _filter Is Nothing Then Return prefix
+        Return ExportService.DefaultFileName(prefix, _filter.FromDate, _filter.ToExclusive)
+    End Function
+
+    ''' <summary>
+    ''' What the screen shows, for ExportService. Records: the grid (status tab, filters, search, sort and
+    ''' visible columns of the last load), rows marked like the grid, a totals row that counts each invoice
+    ''' once, and the summary band's figures. Breakdowns: the four rankings for the dates.
+    ''' </summary>
+    Public Function BuildExportTable() As ExportTable
+        Dim t As ExportTable
+        If ShowBreakdowns Then
+            t = BuildBreakdownExport()
+        Else
+            t = ExportService.FromGrid(dgvRevenue, AppScreens.Title(AppScreen.Income), "Income", AddressOf RowMark)
+            Dim invoices As List(Of RevenueRow) = InvoicesForTotals(_data.Rows)
+            t.SetTotal("Total", invoices.Sum(Function(r) r.InvoiceTotal))
+            t.SetTotal("Paid", invoices.Sum(Function(r) r.InvoicePaid))
+            t.SetTotal("Balance", invoices.Sum(Function(r) r.InvoiceBalance))
+            t.TotalsLabel = $"Total: {Formatters.Count(t.Rows.Count, "row", "rows")}, {Formatters.Count(invoices.Count, "invoice", "invoices")} (each invoice once)"
+            t.Legend = "Gold rows: unverified, not in any total yet.  Red-tinted rows: likely duplicate.  Grey text: resolved.  " &
+                       "Total, Paid and Balance are the invoice's figures; the totals row counts each invoice once and leaves resolved rows out."
+        End If
+        t.SourceTable = "revenue_transactions"
+        AddFilterLines(t)
+        Dim s As RevenueSummary = _data.Summary
+        t.AddSummary("Revenue (verified)", Formatters.Peso(s.TotalRevenue) &
+                     If(s.JournalAdjustments <> 0D, " (incl. " & Formatters.Peso(s.JournalAdjustments) & " journal adjustments)", ""))
+        t.AddSummary("Outstanding (all open invoices, any date)",
+                     Formatters.Peso(s.Outstanding) & ", " & Formatters.Count(s.OpenInvoices, "open invoice", "open invoices"))
+        t.AddSummary("Payments (verified)", s.Transactions.ToString("#,##0", Formatters.Culture) &
+                     If(_data.AccountingMethod = AccountingMethod.Accrual, " invoices issued", " payments received"))
+        t.AddSummary("To verify (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))
+        t.AddSummary("Basis", If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual", "Cash"))
+        Return t
+    End Function
+
+    ''' <summary>One row per invoice among the listed rows (resolved rows left out): the export's totals row.</summary>
+    Public Shared Function InvoicesForTotals(rows As IEnumerable(Of RevenueRow)) As List(Of RevenueRow)
+        Return rows.Where(Function(r) Not r.IsDeleted).GroupBy(Function(r) r.InvoiceNo).Select(Function(g) g.First()).ToList()
+    End Function
+
+    Private Function RowMark(row As DataGridViewRow) As ExportRowMark
+        Dim r As RevenueRow = TryCast(row.Tag, RevenueRow)
+        If r Is Nothing Then Return ExportRowMark.None
+        If r.IsDeleted Then Return ExportRowMark.Inactive
+        If r.IsDuplicate Then Return ExportRowMark.Duplicate
+        Return If(r.IsVerified, ExportRowMark.None, ExportRowMark.Unverified)
+    End Function
+
+    Private Function BuildBreakdownExport() As ExportTable
+        Dim t As New ExportTable With {.Title = AppScreens.Title(AppScreen.Income) & " — Breakdowns", .ScreenName = "Income Breakdowns"}
+        t.Columns.Add(New ExportColumn("Breakdown", ExportColumnKind.Text, weight:=120))
+        t.Columns.Add(New ExportColumn("Name", ExportColumnKind.Text, weight:=300))
+        t.Columns.Add(New ExportColumn("Verified Revenue", ExportColumnKind.Amount, weight:=120))
+        t.Columns.Add(New ExportColumn("Transactions", ExportColumnKind.Number, weight:=90) With {.Format = "#,##0"})
+        For i As Integer = 0 To BreakdownTitles.Length - 1
+            Dim index As Integer = i
+            Dim b As RevenueBreakdown = _data.Breakdowns.FirstOrDefault(Function(x) CInt(x.Dimension) = index)
+            If b Is Nothing Then Continue For
+            For Each item In b.Items
+                t.Rows.Add(New ExportRow With {.Values = New Object() {BreakdownTitles(i), item.Name, item.Amount, CDec(item.Transactions)}})
+            Next
+        Next
+        t.Legend = "Verified income only. Each breakdown adds up to the same total, so the four are not summed together."
+        Return t
+    End Function
+
+    Private Sub AddFilterLines(t As ExportTable)
+        Dim f As RevenueFilter = _filter
+        t.FilterLines.Add(ExportService.PeriodLine(f.FromDate, f.ToExclusive, PresetNames(CInt(SelectedPreset))))
+        If ShowBreakdowns Then
+            t.FilterLines.Add("View: Breakdowns (they follow the dates only)")
+            Return
+        End If
+        t.FilterLines.Add("Payment status tab: " & StatusNames(CInt(f.Status)))
+        Dim parts As New List(Of String)
+        If f.ServiceName.Length > 0 Then parts.Add("Service = " & f.ServiceName)
+        If f.MethodName.Length > 0 Then parts.Add("Payment method = " & f.MethodName)
+        If f.Review <> RevenueReview.All Then parts.Add("Review = " & ReviewNames(CInt(f.Review)))
+        t.FilterLines.Add("Filters: " & If(parts.Count = 0, "none", String.Join(" · ", parts)))
+        If f.Search.Length > 0 Then t.FilterLines.Add("Search: """ & f.Search & """")
+        Dim sort As String = ExportService.SortText(dgvRevenue)
+        If sort.Length > 0 Then t.FilterLines.Add(sort)
+        If _data.Truncated Then t.FilterLines.Add($"Only the newest {RevenueRepository.RowLimit:#,##0} records are listed (as on screen): narrow the filters for the rest.")
     End Sub
 
 #End Region

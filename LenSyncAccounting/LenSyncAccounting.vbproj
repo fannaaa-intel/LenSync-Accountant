@@ -84,6 +84,13 @@
     <PackageReference Include="MySql.Data">
       <Version>8.4.0</Version>
     </PackageReference>
+    <!-- Phase 6: Excel and PDF export (both use their .NET Standard 2.0 build on .NET Framework 4.8) -->
+    <PackageReference Include="ClosedXML">
+      <Version>0.105.1</Version>
+    </PackageReference>
+    <PackageReference Include="PDFsharp-MigraDoc">
+      <Version>6.2.4</Version>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
@@ -164,6 +171,7 @@
     <Compile Include="Models\AuthResults.vb" />
     <Compile Include="Models\DashboardData.vb" />
     <Compile Include="Models\ExpenseModels.vb" />
+    <Compile Include="Models\ExportModels.vb" />
     <Compile Include="Models\JournalModels.vb" />
     <Compile Include="Models\RevenueModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
@@ -187,6 +195,11 @@
     <Compile Include="Services\AuditService.vb" />
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\EmailService.vb" />
+    <Compile Include="Services\ExportPrintDocument.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Services\ExportService.vb" />
+    <Compile Include="Services\PdfExport.vb" />
     <Compile Include="Services\IntegrationService.vb" />
 
     <!-- Base forms -->
@@ -204,6 +217,10 @@
     </Compile>
     <Compile Include="Forms\Shared\frmMessage.Designer.vb">
       <DependentUpon>frmMessage.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Shared\ExportUi.vb" />
+    <Compile Include="Forms\Shared\frmBusy.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Shared\frmTextPrompt.vb">

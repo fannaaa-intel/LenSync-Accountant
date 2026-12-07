@@ -229,8 +229,10 @@ Public Class ucExpenses
         btnExport.ShowChevron = True
 
 
-        ThemedMenu.AddItem(mnuExport, "Export to Excel or PDF…", Icons.Download, Sub() ShowPhase6("Export"))
-        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() ShowPhase6("Print"))
+        ThemedMenu.AddItem(mnuExport, "Export to Excel…", Icons.Download, Sub() RunExport(ExportFormat.Excel))
+        ThemedMenu.AddItem(mnuExport, "Export to PDF…", Icons.Document, Sub() RunExport(ExportFormat.Pdf))
+        ThemedMenu.AddSeparator(mnuExport)
+        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() RunPrint())
         AddHandler btnAdd.Click, Sub(s, e) AddExpense()
         AddHandler btnRefresh.Click, Sub(s, e) RunRefresh()
         AddHandler btnJournal.Click, Sub(s, e) OpenJournal()
@@ -1146,11 +1148,96 @@ Public Class ucExpenses
         PerformLayout()
     End Sub
 
-    Private Sub ShowPhase6(what As String)
-        frmMessage.ShowInfo(FindForm(), what,
-                            $"{what} is built in Phase 6 (exports and printing): Excel and PDF with the studio's name and logo, " &
-                            "and printing of the list exactly as filtered here.")
+#Region "Export and print"
+
+    ''' <summary>The Export menu (Excel, PDF, Print); public for the render tool.</summary>
+    Public ReadOnly Property ExportMenu As ContextMenuStrip
+        Get
+            Return mnuExport
+        End Get
+    End Property
+
+    Public ReadOnly Property ExportButton As Control
+        Get
+            Return btnExport
+        End Get
+    End Property
+
+    Private Function ReadyToExport() As Boolean
+        If _data IsNot Nothing AndAlso Not _loading Then Return True
+        frmMessage.ShowInfo(FindForm(), "Export", "Wait until the list has finished loading, then try again.")
+        Return False
+    End Function
+
+    Private Sub RunExport(format As ExportFormat)
+        If Not ReadyToExport() Then Return
+        ExportUi.Export(Me, BuildExportTable(), format, ExportFileName())
     End Sub
+
+    Private Sub RunPrint()
+        If Not ReadyToExport() Then Return
+        ExportUi.Print(Me, BuildExportTable())
+    End Sub
+
+    ''' <summary>"Expenses_2026-12-01_to_2026-12-07", "Expenses_Operating_…", "Expenses_Inventory_…".</summary>
+    Public Function ExportFileName() As String
+        Dim prefix As String = "Expenses" & If(_filter Is Nothing OrElse _filter.Source = ExpenseSource.All, "", "_" & _filter.Source.ToString())
+        If _filter Is Nothing Then Return prefix
+        Return ExportService.DefaultFileName(prefix, _filter.FromDate, _filter.ToExclusive)
+    End Function
+
+    ''' <summary>
+    ''' What the screen shows, for ExportService: the grid of the current tab (filters, search, sort and the
+    ''' tab's visible columns), rows marked like the grid, a totals row (deleted rows left out) and the
+    ''' summary band's figures.
+    ''' </summary>
+    Public Function BuildExportTable() As ExportTable
+        Dim t As ExportTable = ExportService.FromGrid(dgvExpenses, AppScreens.Title(AppScreen.Expenses), "Expenses", AddressOf RowMark)
+        t.SourceTable = "expense_transactions"
+        Dim counted As List(Of ExpenseRow) = _data.Rows.Where(Function(r) Not r.IsDeleted).ToList()
+        t.SetTotal("Total", counted.Sum(Function(r) r.TotalAmount))
+        t.TotalsLabel = $"Total: {Formatters.Count(t.Rows.Count, "row", "rows")}" &
+                        If(counted.Count < _data.Rows.Count, " (deleted rows left out)", "")
+        t.Legend = "Gold rows: unverified, not in any total yet.  Red-tinted rows: likely duplicate.  Grey text: deleted."
+
+        Dim f As ExpenseFilter = _filter
+        t.FilterLines.Add(ExportService.PeriodLine(f.FromDate, f.ToExclusive, PresetNames(CInt(SelectedPreset))))
+        t.FilterLines.Add("Tab: " & SourceNames(CInt(f.Source)))
+        Dim parts As New List(Of String)
+        If f.CategoryName.Length > 0 Then parts.Add("Category = " & f.CategoryName)
+        If f.MethodName.Length > 0 Then parts.Add("Payment method = " & f.MethodName)
+        If f.Status <> ExpenseStatusFilter.All Then parts.Add("Payment status = " & StatusNames(CInt(f.Status)))
+        If f.Review <> ExpenseReview.All Then parts.Add("Review = " & ReviewNames(CInt(f.Review)))
+        t.FilterLines.Add("Filters: " & If(parts.Count = 0, "none", String.Join(" · ", parts)))
+        If f.Search.Length > 0 Then t.FilterLines.Add("Search: """ & f.Search & """")
+        Dim sort As String = ExportService.SortText(dgvExpenses)
+        If sort.Length > 0 Then t.FilterLines.Add(sort)
+        If _data.Truncated Then t.FilterLines.Add($"Only the newest {ExpenseRepository.RowLimit:#,##0} records are listed (as on screen): narrow the filters for the rest.")
+
+        Dim s As ExpenseSummary = _data.Summary
+        t.AddSummary("Total Expenses (verified)", Formatters.Peso(s.TotalExpenses) &
+                     If(s.JournalAdjustments <> 0D, " (incl. " & Formatters.Peso(s.JournalAdjustments) & " posted adjustments)", ""))
+        t.AddSummary("Paid", Formatters.Peso(s.PaidAmount) & ", " & Formatters.Count(s.PaidCount, "bill", "bills"))
+        t.AddSummary("Partially paid", Formatters.Peso(s.PartialAmount) & ", " & Formatters.Count(s.PartialCount, "bill", "bills") &
+                     If(s.PartialOwed > 0D, ", " & Formatters.Peso(s.PartialOwed) & " owed", ""))
+        t.AddSummary("Payables (all open bills, any date)", Formatters.Peso(s.Payables) & ", " & Formatters.Count(s.OpenBills, "open bill", "open bills") &
+                     If(s.OverduePayables > 0D, ", " & Formatters.Peso(s.OverduePayables) & " overdue", ""))
+        t.AddSummary("Transactions (verified)", s.Transactions.ToString("#,##0", Formatters.Culture) & ", average " & Formatters.Peso(s.AveragePerTransaction))
+        t.AddSummary("Top category", If(s.HighestCategory.Length > 0, s.HighestCategory & ", " & Formatters.Peso(s.HighestCategoryAmount), "—"))
+        t.AddSummary("To verify (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))
+        t.AddSummary("Basis", If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual", "Cash"))
+        Return t
+    End Function
+
+    Private Function RowMark(row As DataGridViewRow) As ExportRowMark
+        Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
+        If r Is Nothing Then Return ExportRowMark.None
+        If r.IsDeleted Then Return ExportRowMark.Inactive
+        If r.IsDuplicate Then Return ExportRowMark.Duplicate
+        Return If(r.IsVerified, ExportRowMark.None, ExportRowMark.Unverified)
+    End Function
+
+#End Region
 
     Private Sub OpenJournal()
         ' Admin only: the button is hidden for Staff, and frmMain / the screen check again.

@@ -79,7 +79,15 @@ $jobs = @(
     @('admin_1366_expenses_filtered','admin',  1366, 697,  'expenses:preset=Year:pick=Category=2:pick=Review=1'),
     @('admin_1366_expenses_panel',   'admin',  1366, 697,  'expenses:preset=Year:pick=Review=1:panel'),
     @('admin_1920_income_filtered',  'admin',  1920, 1001, 'income:preset=Year:pick=Service=1:pick=Review=2'),
-    @('staff_1366_income_panel',     'staff1', 1366, 697,  'income:preset=Year:panel')
+    @('staff_1366_income_panel',     'staff1', 1366, 697,  'income:preset=Year:panel'),
+    @('admin_1366_income_export',    'admin',  1366, 697,  'income:preset=Year:menu'),
+    @('staff_1920_income_export',    'staff1', 1920, 1001, 'income:preset=Year:menu'),
+    @('admin_1366_breakdowns_export','admin',  1366, 697,  'income:breakdowns:preset=Year:menu'),
+    @('admin_1366_expenses_export',  'admin',  1366, 697,  'expenses:preset=Year:tab=Operating:menu'),
+    @('staff_1366_expenses_export',  'staff1', 1366, 697,  'expenses:preset=Year:menu'),
+    @('admin_1920_expenses_export',  'admin',  1920, 1001, 'expenses:preset=Year:tab=Inventory:menu'),
+    @('admin_1366_journal_export',   'admin',  1366, 697,  'journal:menu'),
+    @('admin_1920_journal_export',   'admin',  1920, 1001, 'journal:menu')
 )
 $failed = 0
 foreach ($j in $jobs) {

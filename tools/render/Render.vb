@@ -20,6 +20,7 @@ Imports LenSyncAccounting
 '   expdetails:<Details|Source|Adjustments|History>[:<no.>]          expense details dialog (default: an adjusted row)
 '   adjust[:<transaction no.>]                                       Expense Adjustment dialog (default: first adjustable row)
 '   screen:<AppScreen>                                               any other screen (placeholders)
+' Flags on income / expenses / journal: panel (Filters panel open), menu (Export menu open).
 Module Render
     Private _main As frmMain
     Private _out As String
@@ -353,10 +354,35 @@ Module Render
                 Console.WriteLine($"  panel {drop.Width}x{drop.Height} at {at}")
                 drop.Close()
             End If
+            If HasFlag("menu") Then DrawExportMenu(bmp)
             bmp.Save(_out, ImageFormat.Png)
         End Using
         Console.WriteLine($"saved {_out} ({_stage.Width}x{_stage.Height})")
         Finish()
+    End Sub
+
+    ''' <summary>Flag menu: opens the current screen's Export menu and draws it where it opens (below-left of its button).</summary>
+    Private Sub DrawExportMenu(bmp As Bitmap)
+        Dim view As Object = _main.CurrentView
+        Dim menuProp As PropertyInfo = view.GetType().GetProperty("ExportMenu")
+        Dim btnProp As PropertyInfo = view.GetType().GetProperty("ExportButton")
+        If menuProp Is Nothing OrElse btnProp Is Nothing Then Fail("screen has no Export menu")
+        Dim menu As ContextMenuStrip = DirectCast(menuProp.GetValue(view), ContextMenuStrip)
+        Dim btn As Control = DirectCast(btnProp.GetValue(view), Control)
+        If Not btn.Visible Then Fail("Export button is hidden")
+        ThemedMenu.ShowBelow(menu, btn)
+        Application.DoEvents()
+        Dim pos As Point = _stage.PointToClient(btn.PointToScreen(Point.Empty))
+        Dim at As New Point(pos.X + btn.Width - menu.Width, pos.Y + btn.Height + UiHelper.Dpi(4))
+        Using shot As New Bitmap(menu.Width, menu.Height)
+            menu.DrawToBitmap(shot, New Rectangle(0, 0, menu.Width, menu.Height))
+            Using g As Graphics = Graphics.FromImage(bmp)
+                g.DrawImage(shot, at)
+            End Using
+        End Using
+        Console.WriteLine($"  export menu {menu.Width}x{menu.Height} at {at}: " &
+                          String.Join(" | ", menu.Items.Cast(Of ToolStripItem)().Where(Function(i) i.Available).Select(Function(i) i.Text)))
+        menu.Close()
     End Sub
 
     Private Sub Fail(message As String)

@@ -1,4 +1,4 @@
-Imports MySql.Data.MySqlClient
+﻿Imports MySql.Data.MySqlClient
 
 ''' <summary>
 ''' Journal Entries (administrator only), Phase 5. Lists entries (filter by status, search, dates), shows the
@@ -33,6 +33,8 @@ Public Class ucJournalEntries
     Private ReadOnly pnlPage As New Panel()
     Private ReadOnly btnBack As New RoundedButton()
     Private ReadOnly btnClose As New RoundedButton()
+    Private ReadOnly btnExport As New RoundedButton()      ' opens mnuExport (administrator)
+    Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
     Private ReadOnly ntcNotice As New NoticeBar()
     Private ReadOnly kpiDrafts As New KpiTile()
     Private ReadOnly kpiPosted As New KpiTile()
@@ -57,6 +59,8 @@ Public Class ucJournalEntries
     Private ReadOnly _context As String
     Private _studioName As String
     Private _entries As New List(Of JournalEntryRow)
+    Private _all As New List(Of JournalEntryRow)
+    Private _filter As JournalFilter
     Private _lines As New List(Of JournalLine)
     Private _linesFor As Integer
     Private _loadVersion As Integer
@@ -87,6 +91,14 @@ Public Class ucJournalEntries
         SetupButton(btnClose, "Close", RoundedButtonStyle.Secondary, "Back to the dashboard")
         AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
         AddHandler btnClose.Click, Sub(s, e) RaiseEvent CloseRequested(Me, EventArgs.Empty)
+        SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the entries listed (administrator)")
+        btnExport.IconGlyph = Icons.Download
+        btnExport.ShowChevron = True
+        ThemedMenu.AddItem(mnuExport, "Export to Excel…", Icons.Download, Sub() RunExport(ExportFormat.Excel))
+        ThemedMenu.AddItem(mnuExport, "Export to PDF…", Icons.Document, Sub() RunExport(ExportFormat.Pdf))
+        ThemedMenu.AddSeparator(mnuExport)
+        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() RunPrint())
+        AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
         ntcNotice.Visible = False
         ntcNotice.Cursor = Cursors.Hand
         AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
@@ -171,7 +183,7 @@ Public Class ucJournalEntries
 
         card.Controls.AddRange(New Control() {swStatus, txtSearch, cboDate, btnClear, btnPost, btnReverse, btnVoid, btnExpense,
                                               dgvEntries, dgvLines})
-        pnlPage.Controls.AddRange(New Control() {btnBack, btnClose, ntcNotice, kpiDrafts, kpiPosted, kpiReversed, kpiVoid, card})
+        pnlPage.Controls.AddRange(New Control() {btnBack, btnClose, btnExport, ntcNotice, kpiDrafts, kpiPosted, kpiReversed, kpiVoid, card})
         Controls.Add(pnlPage)
 
         _suppress = True
@@ -184,8 +196,9 @@ Public Class ucJournalEntries
         If Not _allowed Then
             ShowNotice(MessageKind.Error, "Journal Entries is available to the studio's administrator (owner) only.")
             card.Enabled = False
+            btnExport.Visible = False
         End If
-        Dim order As Control() = {btnBack, btnClose, kpiDrafts, card}
+        Dim order As Control() = {btnExport, btnBack, btnClose, kpiDrafts, card}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -283,8 +296,9 @@ Public Class ucJournalEntries
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnClose, btnBack}
-            Dim bw As Integer = TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30)
+        For Each b In New RoundedButton() {btnClose, btnBack, btnExport}
+            If b Is btnExport AndAlso Not _allowed Then Continue For   ' administrator only
+            Dim bw As Integer = If(b Is btnExport, b.PreferredWidth(Nothing), TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30))
             b.Bounds = New Rectangle(right - bw, by, bw, bh)
             right = b.Left - Dpi(8)
         Next
@@ -463,6 +477,8 @@ Public Class ucJournalEntries
         Else
             _loadedAt = DateTime.Now
             If ntcNotice.Visible AndAlso ntcNotice.Kind = MessageKind.Error Then HideNotice()
+            _filter = filter
+            _all = result.Item2
             ShowSummary(result.Item2)
             FillEntries(result.Item1)
         End If
@@ -563,6 +579,79 @@ Public Class ucJournalEntries
         HideNotice()
         Reload()
     End Sub
+
+#End Region
+
+#Region "Export and print"
+
+    Public ReadOnly Property ExportMenu As ContextMenuStrip
+        Get
+            Return mnuExport
+        End Get
+    End Property
+
+    Public ReadOnly Property ExportButton As Control
+        Get
+            Return btnExport
+        End Get
+    End Property
+
+    ''' <summary>Administrator only: the button is hidden for Staff, and this and ExportService check again.</summary>
+    Private Function ReadyToExport() As Boolean
+        If Not _allowed OrElse Not Session.IsAdmin Then
+            frmMessage.ShowWarning(FindForm(), "Export", "Journal Entries can be exported and printed by the studio's administrator (owner) only.")
+            Return False
+        End If
+        If _filter IsNot Nothing AndAlso Not _loading Then Return True
+        frmMessage.ShowInfo(FindForm(), "Export", "Wait until the list has finished loading, then try again.")
+        Return False
+    End Function
+
+    Private Sub RunExport(format As ExportFormat)
+        If Not ReadyToExport() Then Return
+        ExportUi.Export(Me, BuildExportTable(), format, ExportFileName())
+    End Sub
+
+    Private Sub RunPrint()
+        If Not ReadyToExport() Then Return
+        ExportUi.Print(Me, BuildExportTable())
+    End Sub
+
+    Public Function ExportFileName() As String
+        If _filter Is Nothing Then Return "Journal_Entries"
+        Return ExportService.DefaultFileName("Journal_Entries", _filter.FromDate, _filter.ToExclusive)
+    End Function
+
+    ''' <summary>The entries listed (status tab, search, dates, sort, visible columns), drafts gold and voids grey like the grid.</summary>
+    Public Function BuildExportTable() As ExportTable
+        Dim t As ExportTable = ExportService.FromGrid(dgvEntries, AppScreens.Title(AppScreen.JournalEntries), "Journal Entries",
+            Function(row)
+                Dim r As JournalEntryRow = TryCast(row.Tag, JournalEntryRow)
+                If r Is Nothing Then Return ExportRowMark.None
+                If r.Status = JournalRules.StatusVoid Then Return ExportRowMark.Inactive
+                Return If(r.Status = JournalRules.StatusDraft, ExportRowMark.Unverified, ExportRowMark.None)
+            End Function)
+        t.RequiresAdmin = True
+        t.SourceTable = "journal_entries"
+        Dim f As JournalFilter = If(_filter, New JournalFilter With {.FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo})
+        t.FilterLines.Add(ExportService.PeriodLine(f.FromDate, f.ToExclusive, PresetNames(Math.Max(0, cboDate.SelectedIndex))))
+        t.FilterLines.Add("Tab: " & StatusNames(CInt(f.Status)))
+        If f.Search.Length > 0 Then t.FilterLines.Add("Search: """ & f.Search & """")
+        Dim sort As String = ExportService.SortText(dgvEntries)
+        If sort.Length > 0 Then t.FilterLines.Add(sort)
+        Dim counted As List(Of JournalEntryRow) = _entries.Where(Function(r) r.Status <> JournalRules.StatusVoid).ToList()
+        t.SetTotal("Amount", counted.Sum(Function(r) r.TotalDebit))
+        t.TotalsLabel = $"Total: {Formatters.Count(t.Rows.Count, "entry", "entries")}" & If(counted.Count < _entries.Count, " (void entries left out)", "")
+        t.Legend = "Gold rows: Draft, not in any total until posted.  Grey text: Void.  Amount = total debits (= total credits when balanced)."
+        Dim drafts = _all.Where(Function(r) r.Status = JournalRules.StatusDraft).ToList()
+        Dim posted = _all.Where(Function(r) r.Status = JournalRules.StatusPosted).ToList()
+        t.AddSummary("Drafts to post", drafts.Count.ToString("#,##0", Formatters.Culture) & If(drafts.Count > 0, ", " & Formatters.Peso(drafts.Sum(Function(r) r.TotalDebit)), ""))
+        t.AddSummary("Posted (in the totals)", posted.Count.ToString("#,##0", Formatters.Culture) & ", " &
+                     Formatters.Count(posted.Where(Function(r) r.EntryType = JournalRules.TypeReversal).Count(), "reversal", "reversals"))
+        t.AddSummary("Reversed", posted.Where(Function(r) r.ReversedByNo.Length > 0).Count().ToString("#,##0", Formatters.Culture))
+        t.AddSummary("Void", _all.Where(Function(r) r.Status = JournalRules.StatusVoid).Count().ToString("#,##0", Formatters.Culture))
+        Return t
+    End Function
 
 #End Region
 
