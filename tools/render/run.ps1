@@ -7,6 +7,7 @@ param(
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File passes "a,b" as one string
 $here = $PSScriptRoot
 $repo = (Resolve-Path (Join-Path $here '..\..')).Path
 $bin = Join-Path $here 'bin'
@@ -57,7 +58,24 @@ $jobs = @(
     @('admin_details_details',       'admin',  1366, 697,  'details:Details:REV-000117'),
     @('admin_details_invoice',       'admin',  1366, 697,  'details:Invoice:REV-000117'),
     @('admin_details_history',       'admin',  1366, 697,  'details:History:REV-000117'),
-    @('staff_1366_reports_refused',  'staff1', 1366, 697,  'screen:Reports')
+    @('staff_1366_reports_refused',  'staff1', 1366, 697,  'screen:Reports'),
+    @('admin_1366_expenses',         'admin',  1366, 697,  'expenses'),
+    @('admin_1920_expenses_year',    'admin',  1920, 1001, 'expenses:preset=Year'),
+    @('staff_1366_expenses_year',    'staff1', 1366, 697,  'expenses:preset=Year'),
+    @('admin_1366_expenses_custom',  'admin',  1366, 697,  'expenses:preset=Custom:tab=Operating'),
+    @('admin_1366_expenses_inventory','admin', 1366, 697,  'expenses:preset=Year:tab=Inventory'),
+    @('admin_1920_expenses_operating','admin', 1920, 1001, 'expenses:preset=Year:tab=Operating'),
+    @('staff_1920_expenses_year',    'staff1', 1920, 1001, 'expenses:preset=Year'),
+    @('admin_1366_journal',          'admin',  1366, 697,  'journal'),
+    @('admin_1920_journal',          'admin',  1920, 1001, 'journal'),
+    @('staff_1366_journal_refused',  'staff1', 1366, 697,  'screen:JournalEntries'),
+    @('admin_dlg_addexpense',        'admin',  1366, 697,  'addexpense'),
+    @('staff_dlg_addexpense',        'staff1', 1366, 697,  'addexpense'),
+    @('admin_dlg_expdetails',        'admin',  1366, 697,  'expdetails:Details'),
+    @('admin_dlg_expdetails_source', 'admin',  1366, 697,  'expdetails:Source'),
+    @('admin_dlg_expdetails_adj',    'admin',  1366, 697,  'expdetails:Adjustments'),
+    @('staff_dlg_expdetails',        'staff1', 1366, 697,  'expdetails:Details'),
+    @('admin_dlg_adjust',            'admin',  1366, 697,  'adjust')
 )
 $failed = 0
 foreach ($j in $jobs) {

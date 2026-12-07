@@ -14,6 +14,11 @@ Imports LenSyncAccounting
 '   income[:breakdowns][:scroll][:ctx=<NavContexts name>][:preset=<ucRevenue.DatePreset>]
 '                                                                    e.g. income:ctx=ImportsToVerify, income:preset=Year
 '   details:<Details|Invoice|History>[:<transaction no.>]            the income record dialog
+'   expenses[:scroll][:preset=<ucRevenue.DatePreset>][:tab=<ExpenseSource>]   Expense Monitoring
+'   journal[:scroll]                                                 Journal Entries (admin)
+'   addexpense[:<transaction no. to edit>]                           Add / Edit Operating Expense dialog
+'   expdetails:<Details|Source|Adjustments|History>[:<no.>]          expense details dialog (default: an adjusted row)
+'   adjust[:<transaction no.>]                                       Expense Adjustment dialog (default: first adjustable row)
 '   screen:<AppScreen>                                               any other screen (placeholders)
 Module Render
     Private _main As frmMain
@@ -119,6 +124,39 @@ Module Render
                 If rev Is Nothing Then Fail("Income did not open")
                 If HasFlag("breakdowns") Then rev.ShowBreakdowns = True
                 AddHandler rev.DataLoaded, AddressOf IncomeLoaded
+            Case "expenses"
+                _main.Navigate(AppScreen.Expenses, Nothing)
+                Dim ex As ucExpenses = TryCast(_main.CurrentView, ucExpenses)
+                If ex Is Nothing Then Fail("Expenses did not open")
+                Dim tabPart As String = _target.FirstOrDefault(Function(t) t.StartsWith("tab=", StringComparison.OrdinalIgnoreCase))
+                If tabPart IsNot Nothing Then ex.SourceTab = DirectCast([Enum].Parse(GetType(ExpenseSource), tabPart.Substring(4)), ExpenseSource)
+                AddHandler ex.DataLoaded, AddressOf ExpensesLoaded
+            Case "journal"
+                _main.Navigate(AppScreen.JournalEntries, Nothing)
+                Dim j As ucJournalEntries = TryCast(_main.CurrentView, ucJournalEntries)
+                If j Is Nothing Then Fail("Journal Entries did not open")
+                AddHandler j.DataLoaded,
+                    Sub()
+                        Console.WriteLine($"journal entries={If(j.Entries Is Nothing, 0, j.Entries.Count)}")
+                        Later(Sub()
+                                  If HasFlag("scroll") Then j.AutoScrollPosition = New Point(0, 10000)
+                                  Application.DoEvents()
+                                  CaptureStage()
+                              End Sub)
+                    End Sub
+            Case "addexpense"
+                Dim editNo As String = Part(1)
+                Dim dlg As frmAddOperatingExpense = If(editNo.Length > 0, New frmAddOperatingExpense(FindExpense(editNo, Nothing).Id), New frmAddOperatingExpense())
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "expdetails"
+                Dim tab As ExpenseDetailsTab = DirectCast([Enum].Parse(GetType(ExpenseDetailsTab), Part(1)), ExpenseDetailsTab)
+                Dim row As ExpenseRow = FindExpense(Part(2), Function(r) r.PostedAdjustments > 0)
+                Dim dlg As New frmExpenseDetails(row.Id, tab)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "adjust"
+                Dim row As ExpenseRow = FindExpense(Part(1), Function(r) r.CanAdjust AndAlso r.IsOperating)
+                Dim dlg As New frmExpenseAdjustment(row.Id)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
             Case "screen"
                 Later(Sub()
                           StartMessageCloser()
@@ -187,6 +225,58 @@ Module Render
                           Finish()
                       End Sub)
             End Sub
+        dlg.Show(_host)
+    End Sub
+
+    Private Sub ExpensesLoaded(sender As Object, e As EventArgs)
+        Dim ex As ucExpenses = DirectCast(sender, ucExpenses)
+        Dim presetPart As String = _target.FirstOrDefault(Function(t) t.StartsWith("preset=", StringComparison.OrdinalIgnoreCase))
+        If presetPart IsNot Nothing AndAlso Not _presetSet Then
+            _presetSet = True
+            Dim preset As ucRevenue.DatePreset = DirectCast([Enum].Parse(GetType(ucRevenue.DatePreset), presetPart.Substring(7)), ucRevenue.DatePreset)
+            If ex.SelectedPreset <> preset Then
+                ex.SetPreset(preset)   ' reloads; we come back here
+                Return
+            End If
+        End If
+        RemoveHandler ex.DataLoaded, AddressOf ExpensesLoaded
+        If ex.Data Is Nothing Then Fail("expenses load failed")
+        Dim f As ExpenseFilter = ex.CurrentFilter
+        Console.WriteLine($"expenses {ex.SelectedPreset} {f.FromDate:yyyy-MM-dd}..{f.ToExclusive:yyyy-MM-dd} source={f.Source} rows={ex.Data.Rows.Count}")
+        Later(Sub()
+                  If HasFlag("scroll") Then ex.AutoScrollPosition = New Point(0, 10000)
+                  Application.DoEvents()
+                  CaptureStage()
+              End Sub)
+    End Sub
+
+    ''' <summary>An expense row by number, or the first (newest) row that matches the predicate.</summary>
+    Private Function FindExpense(no As String, pick As Func(Of ExpenseRow, Boolean)) As ExpenseRow
+        Dim rows As Collections.Generic.List(Of ExpenseRow) = ExpenseRepository.LoadRows(New ExpenseFilter With {
+            .FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo, .Search = If(no, "")})
+        Dim row As ExpenseRow = If(String.IsNullOrEmpty(no), rows.FirstOrDefault(pick), rows.FirstOrDefault(Function(r) r.TransactionNo = no))
+        If row Is Nothing Then Fail("no expense row " & no)
+        Console.WriteLine($"  expense {row.TransactionNo} {row.Source} {row.ReviewText} adj={row.PostedAdjustments}/{row.DraftAdjustments}")
+        Return row
+    End Function
+
+    ''' <summary>Shows a dialog off-screen, waits for its DataLoaded, saves it as the PNG and closes.</summary>
+    Private Sub ShowDialogAndCapture(dlg As Form, subscribe As Action(Of EventHandler))
+        dlg.StartPosition = FormStartPosition.Manual
+        dlg.Location = New Point(-6000, -6000)
+        dlg.ShowInTaskbar = False
+        subscribe(Sub()
+                      Later(Sub()
+                                Application.DoEvents()
+                                Using bmp As New Bitmap(dlg.Width, dlg.Height)
+                                    dlg.DrawToBitmap(bmp, New Rectangle(0, 0, bmp.Width, bmp.Height))
+                                    bmp.Save(_out, ImageFormat.Png)
+                                End Using
+                                Console.WriteLine($"saved {_out} (dialog {dlg.Width}x{dlg.Height}, client {dlg.ClientSize.Width}x{dlg.ClientSize.Height})")
+                                dlg.Close()
+                                Finish()
+                            End Sub)
+                  End Sub)
         dlg.Show(_host)
     End Sub
 

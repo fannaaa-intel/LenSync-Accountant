@@ -1,0 +1,447 @@
+Imports System.IO
+Imports MySql.Data.MySqlClient
+
+''' <summary>Tab the expense details dialog opens at.</summary>
+Public Enum ExpenseDetailsTab
+    Details
+    Source
+    Adjustments
+    History
+End Enum
+
+''' <summary>
+''' Read-only view of one expense record (Expenses screen: Details, Purchase record / Receipt, History):
+''' the full record in three columns, where it came from (the Inventory System's purchase record through
+''' IntegrationService, or the operating expense's receipt), its adjustments (journal entries) and its audit
+''' trail with the old → new values. Fixed-size modal; everything loads off the UI thread.
+''' </summary>
+Public Class frmExpenseDetails
+    Inherits frmBaseDialog
+
+    Private Const Width96 As Integer = 920
+    Private Const Height96 As Integer = 620
+    Private Const Pad96 As Integer = 28
+
+    Private ReadOnly _id As Integer
+    Private _detail As ExpenseDetail
+    Private _purchase As InventoryPurchase
+    Private _adjustments As List(Of ExpenseAdjustmentInfo)
+    Private _history As List(Of AuditEntry)
+    Private _error As String
+    Private _loading As Boolean = True
+
+    Private ReadOnly swTabs As New SegmentedSwitch()
+    Private ReadOnly fields As New DetailFieldColumns()
+    Private ReadOnly pnlSource As New Panel()
+    Private ReadOnly sourceFields As New DetailFieldColumns()
+    Private ReadOnly btnOpenReceipt As New RoundedButton()
+    Private ReadOnly dgvAdjust As New ThemedGrid()
+    Private ReadOnly pnlHistory As New Panel()
+    Private ReadOnly dgvHistory As New ThemedGrid()
+    Private ReadOnly txtChange As New TextBox()
+    Private ReadOnly btnClose As New RoundedButton()
+
+    Public Event DataLoaded As EventHandler
+
+    Public Sub New(id As Integer, Optional startTab As ExpenseDetailsTab = ExpenseDetailsTab.Details)
+        _id = id
+        SuspendLayout()
+        AutoScaleMode = AutoScaleMode.None
+        ClientSize = New Size(UiHelper.Dpi(Width96), UiHelper.Dpi(Height96))
+        Text = "Expense record"
+        KeyPreview = True
+
+        swTabs.Items = {"Details", "Source", "Adjustments", "History"}
+        swTabs.AccessibleName = "Section"
+        swTabs.SelectedIndex = CInt(startTab)
+        AddHandler swTabs.SelectedIndexChanged, Sub(s, e) ShowTab()
+
+        fields.BackColor = UiTheme.White
+        pnlSource.BackColor = UiTheme.White
+        sourceFields.BackColor = UiTheme.White
+        btnOpenReceipt.Text = "Open receipt"
+        btnOpenReceipt.ButtonStyle = RoundedButtonStyle.Secondary
+        btnOpenReceipt.Visible = False
+        AddHandler btnOpenReceipt.Click, Sub(s, e) OpenReceipt()
+        pnlSource.Controls.AddRange(New Control() {sourceFields, btnOpenReceipt})
+
+        dgvAdjust.AccessibleName = "Adjustments"
+        dgvAdjust.EmptyText = "No adjustments. An administrator can correct a verified record with Adjust."
+        dgvAdjust.AddColumn("colEntry", "Journal Entry", 12, 100)
+        dgvAdjust.AddColumn("colDate", "Entry Date", 11, 96, GetType(Date), "MMM d, yyyy")
+        dgvAdjust.AddColumn("colType", "Type", 13, 110)
+        dgvAdjust.AddColumn("colChange", "Change", 34, 200)
+        dgvAdjust.AddColumn("colBy", "Requested by", 13, 100)
+        dgvAdjust.AddColumn("colState", "Status", 11, 96)
+        AddHandler dgvAdjust.CellPainting, AddressOf PillCellPainting
+        AddHandler dgvAdjust.SelectionChanged, Sub(s, e) dgvAdjust.Invalidate()
+
+        pnlHistory.BackColor = UiTheme.White
+        dgvHistory.AccessibleName = "History"
+        dgvHistory.EmptyText = "No history recorded for this record yet."
+        dgvHistory.AddColumn("colWhen", "When", 15, 130, GetType(DateTime), "MMM d, yyyy h:mm tt")
+        dgvHistory.AddColumn("colUser", "User", 10, 80)
+        dgvHistory.AddColumn("colAction", "Action", 11, 90)
+        dgvHistory.AddColumn("colWhat", "Description", 40, 200)
+        AddHandler dgvHistory.SelectionChanged, Sub(s, e) ShowChange()
+        txtChange.Multiline = True
+        txtChange.ReadOnly = True
+        txtChange.ScrollBars = ScrollBars.Vertical
+        txtChange.BorderStyle = BorderStyle.None
+        txtChange.BackColor = UiTheme.PageBackground
+        txtChange.ForeColor = UiTheme.TextPrimary
+        txtChange.Font = UiTheme.FontSmall
+        txtChange.AccessibleName = "Values before and after"
+        pnlHistory.Controls.Add(dgvHistory)
+        pnlHistory.Controls.Add(txtChange)
+
+        btnClose.Text = "Close"
+        btnClose.ButtonStyle = RoundedButtonStyle.Secondary
+        btnClose.DialogResult = DialogResult.Cancel
+        CancelButton = btnClose
+
+        Controls.AddRange(New Control() {swTabs, fields, pnlSource, dgvAdjust, pnlHistory, btnClose})
+        ArrangeControls()
+        ShowTab()
+        ResumeLayout(False)
+    End Sub
+
+    Public Shared Sub ShowFor(owner As IWin32Window, id As Integer, tab As ExpenseDetailsTab)
+        Using dlg As New frmExpenseDetails(id, tab)
+            dlg.ShowDialog(owner)
+        End Using
+    End Sub
+
+    Public ReadOnly Property Detail As ExpenseDetail
+        Get
+            Return _detail
+        End Get
+    End Property
+
+#Region "Layout and painting"
+
+    Private Shared Function Dpi(v As Integer) As Integer
+        Return UiHelper.Dpi(v)
+    End Function
+
+    Private ReadOnly Property HeaderBottom As Integer
+        Get
+            Return Dpi(4) + Dpi(22) + UiTheme.FontCaption.Height + Dpi(4) + UiTheme.FontTitle.Height + Dpi(2) + UiTheme.FontBody.Height
+        End Get
+    End Property
+
+    Private Sub ArrangeControls()
+        Dim pad As Integer = Dpi(Pad96)
+        Dim w As Integer = ClientSize.Width - pad * 2
+        Dim y As Integer = HeaderBottom + Dpi(16)
+        swTabs.Bounds = New Rectangle(pad, y, Math.Max(swTabs.PreferredWidth(), Dpi(420)), Dpi(38))
+        y = swTabs.Bottom + Dpi(16)
+        Dim btnH As Integer = Dpi(40)
+        Dim btnW As Integer = Dpi(110)
+        btnClose.Bounds = New Rectangle(ClientSize.Width - pad - btnW, ClientSize.Height - Dpi(20) - btnH, btnW, btnH)
+        Dim content As New Rectangle(pad, y, w, btnClose.Top - Dpi(16) - y)
+        fields.Bounds = content
+        pnlSource.Bounds = content
+        dgvAdjust.Bounds = content
+        pnlHistory.Bounds = content
+        sourceFields.Bounds = New Rectangle(0, 0, content.Width, content.Height - Dpi(52))
+        btnOpenReceipt.Bounds = New Rectangle(0, content.Height - Dpi(40), Dpi(140), Dpi(40))
+        Dim changeH As Integer = Dpi(96)
+        dgvHistory.Bounds = New Rectangle(0, 0, content.Width, content.Height - changeH - Dpi(10))
+        txtChange.Bounds = New Rectangle(0, dgvHistory.Bottom + Dpi(10), content.Width, changeH)
+    End Sub
+
+    Private Sub ShowTab()
+        Dim tab As ExpenseDetailsTab = CType(Math.Max(0, swTabs.SelectedIndex), ExpenseDetailsTab)
+        fields.Visible = tab = ExpenseDetailsTab.Details
+        pnlSource.Visible = tab = ExpenseDetailsTab.Source
+        dgvAdjust.Visible = tab = ExpenseDetailsTab.Adjustments
+        pnlHistory.Visible = tab = ExpenseDetailsTab.History
+    End Sub
+
+    Protected Overrides Sub OnPaint(e As PaintEventArgs)
+        MyBase.OnPaint(e)
+        Dim g As Graphics = e.Graphics
+        Using b As New SolidBrush(UiTheme.Gold)
+            g.FillRectangle(b, 0, 0, ClientSize.Width, Dpi(4))
+        End Using
+        Dim pad As Integer = Dpi(Pad96)
+        Dim y As Integer = Dpi(4) + Dpi(22)
+        Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+        Dim d As ExpenseDetail = _detail
+        Dim caption As String = "EXPENSE RECORD" &
+            If(d Is Nothing, "", If(d.IsOperating, "  ·  OPERATING EXPENSE", "  ·  FROM INVENTORY " & d.SourceRef))
+        UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, pad, y, UiHelper.Dpi(1.6F))
+        y += UiTheme.FontCaption.Height + Dpi(4)
+        Dim title As String = If(d Is Nothing, If(_loading, "Loading…", "Record not available"), d.TransactionNo)
+        TextRenderer.DrawText(g, title, UiTheme.FontTitle, New Point(pad - Dpi(2), y), UiTheme.TextPrimary, one)
+        If d IsNot Nothing Then
+            Dim x As Integer = pad + UiHelper.TextWidth(g, title, UiTheme.FontTitle) + Dpi(12)
+            For Each pillText In New String() {d.ReviewText, d.PaymentStatus}
+                Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(pillText)
+                Dim pw As Integer = UiHelper.TextWidth(g, pillText, UiTheme.FontLabel) + Dpi(22)
+                Dim ph As Integer = Dpi(26)
+                ThemedGrid.DrawPill(g, New Rectangle(x, y + (UiTheme.FontTitle.Height - ph) \ 2, pw, ph), pillText,
+                                    UiTheme.FontLabel, colors.Item1, colors.Item2)
+                x += pw + Dpi(8)
+            Next
+        End If
+        y += UiTheme.FontTitle.Height + Dpi(2)
+        Dim subtitle As String = If(d Is Nothing, If(_error, ""),
+                                    $"{d.ExpenseName}  ·  {If(d.SupplierName.Length > 0, d.SupplierName & "  ·  ", "")}{d.CategoryName}  ·  {Formatters.Peso(d.TotalAmount)}")
+        TextRenderer.DrawText(g, subtitle, UiTheme.FontBody, New Rectangle(pad, y, ClientSize.Width - pad * 2, UiTheme.FontBody.Height),
+                              If(_error Is Nothing, UiTheme.TextMuted, UiTheme.Danger), one)
+    End Sub
+
+    Private Sub PillCellPainting(sender As Object, e As DataGridViewCellPaintingEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex < 0 Then Return
+        If dgvAdjust.Columns(e.ColumnIndex).Name <> "colState" Then Return
+        Dim text As String = Convert.ToString(e.Value)
+        Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(text)
+        ThemedGrid.PaintPillCell(e, text, colors.Item1, colors.Item2)
+        e.Handled = True
+    End Sub
+
+#End Region
+
+#Region "Loading"
+
+    Protected Overrides Async Sub OnShown(e As EventArgs)
+        MyBase.OnShown(e)
+        Dim id As Integer = _id
+        Try
+            Dim loaded = Await Task.Run(
+                Function()
+                    Dim d As ExpenseDetail = ExpenseRepository.GetDetail(id)
+                    If d Is Nothing Then Return Tuple.Create(d, CType(Nothing, InventoryPurchase), New List(Of ExpenseAdjustmentInfo), New List(Of AuditEntry))
+                    Dim p As InventoryPurchase = If(d.IsOperating, Nothing, IntegrationService.GetInventoryPurchase(d.SourceRef))
+                    Return Tuple.Create(d, p, ExpenseRepository.GetAdjustments(id), ExpenseRepository.GetHistory(id))
+                End Function)
+            _detail = loaded.Item1
+            _purchase = loaded.Item2
+            _adjustments = loaded.Item3
+            _history = loaded.Item4
+            If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Expenses screen."
+        Catch ex As MySqlException
+            AppLog.Error("Expense record load failed.", ex)
+            _error = Db.FriendlyMessage(ex)
+        Catch ex As Exception
+            AppLog.Error("Expense record load failed.", ex)
+            _error = "The record could not be loaded: " & ex.Message
+        End Try
+        If IsDisposed Then Return
+        _loading = False
+        ShowData()
+        Invalidate()
+        RaiseEvent DataLoaded(Me, EventArgs.Empty)
+    End Sub
+
+    Private Sub ShowData()
+        Dim d As ExpenseDetail = _detail
+        If d Is Nothing Then
+            fields.SetColumns(New List(Of List(Of DetailField)))
+            sourceFields.SetColumns(New List(Of List(Of DetailField)))
+            Return
+        End If
+        Text = "Expense record " & d.TransactionNo
+        swTabs.Items = {"Details", If(d.IsOperating, "Receipt", "Purchase record"),
+                        "Adjustments" & If(_adjustments.Count > 0, $" ({_adjustments.Count})", ""), "History"}
+        swTabs.Width = Math.Max(swTabs.PreferredWidth(), Dpi(420))
+        fields.SetColumns(BuildFields(d))
+        sourceFields.SetColumns(If(d.IsOperating, BuildReceiptFields(d), BuildPurchaseFields(d, _purchase)))
+        btnOpenReceipt.Visible = d.IsOperating AndAlso d.AttachmentPath.Length > 0
+        btnOpenReceipt.Enabled = AttachmentService.Exists(d.AttachmentPath)
+
+        dgvAdjust.Rows.Clear()
+        For Each a In _adjustments
+            dgvAdjust.Rows.Add(a.EntryNo, a.EntryDate, a.AdjustmentType, a.ChangeText & If(a.Reason.Length > 0, "  —  " & a.Reason, ""),
+                               a.RequestedBy, a.StateText)
+        Next
+
+        dgvHistory.Rows.Clear()
+        For Each h In If(_history, New List(Of AuditEntry))
+            Dim i As Integer = dgvHistory.Rows.Add(h.CreatedAt, h.Username, h.Action, h.Description)
+            dgvHistory.Rows(i).Tag = h
+        Next
+        If dgvHistory.Rows.Count > 0 Then
+            dgvHistory.ClearSelection()
+            Dim last As DataGridViewRow = dgvHistory.Rows(dgvHistory.Rows.Count - 1)
+            dgvHistory.CurrentCell = last.Cells(0)
+            last.Selected = True
+        End If
+        txtChange.Visible = dgvHistory.Rows.Count > 0
+        ShowChange()
+    End Sub
+
+    Private Sub ShowChange()
+        Dim h As AuditEntry = Nothing
+        If dgvHistory.SelectedRows.Count > 0 Then h = TryCast(dgvHistory.SelectedRows(0).Tag, AuditEntry)
+        If h Is Nothing Then
+            txtChange.Text = ""
+            Return
+        End If
+        Dim nl As String = Environment.NewLine
+        txtChange.Text = $"  {h.Action} by {h.Username}, {h.CreatedAt.ToString("MMM d, yyyy h:mm:ss tt", Formatters.Culture)}" & nl &
+                         "  Before:  " & If(String.IsNullOrEmpty(h.OldValues), "—", h.OldValues) & nl &
+                         "  After:     " & If(String.IsNullOrEmpty(h.NewValues), "—", h.NewValues)
+    End Sub
+
+    Private Sub OpenReceipt()
+        Dim full As String = AttachmentService.FullPath(_detail?.AttachmentPath)
+        If full Is Nothing OrElse Not File.Exists(full) Then
+            frmMessage.ShowWarning(Me, "Receipt", "The receipt file can't be found in the attachments folder (" & AttachmentService.Root & ").")
+            Return
+        End If
+        Try
+            Process.Start(New ProcessStartInfo(full) With {.UseShellExecute = True})
+        Catch ex As Exception
+            frmMessage.ShowWarning(Me, "Receipt", "The receipt could not be opened: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Function DateText(d As Date?) As String
+        Return If(d.HasValue, d.Value.ToString("MMM d, yyyy", Formatters.Culture), "—")
+    End Function
+
+    Private Shared Function WhenText(d As DateTime?) As String
+        Return If(d.HasValue, d.Value.ToString("MMM d, yyyy h:mm tt", Formatters.Culture), "—")
+    End Function
+
+    Private Shared Function OrDash(s As String) As String
+        Return If(String.IsNullOrWhiteSpace(s), "—", s)
+    End Function
+
+    Private Shared Function Num(v As Decimal) As String
+        Return v.ToString("#,##0.##", Formatters.Culture)
+    End Function
+
+    Private Shared Function BuildFields(d As ExpenseDetail) As List(Of List(Of DetailField))
+        Dim expense As New List(Of DetailField) From {
+            DetailField.Heading("Expense"),
+            New DetailField("Transaction ID", d.TransactionNo),
+            New DetailField("Source", If(d.IsOperating, "Operating expense (entered here)", "Inventory System · " & d.SourceRef)),
+            New DetailField(If(d.IsOperating, "Expense name", "Item"), d.ExpenseName, wrap:=True),
+            New DetailField(If(d.IsOperating, "Paid to", "Supplier"), OrDash(d.SupplierName)),
+            New DetailField(If(d.IsOperating, "Receipt / ref. no.", "Purchase ref. no."), OrDash(d.ReferenceNo)),
+            New DetailField("Category", d.CategoryName),
+            New DetailField("Ledger account", d.AccountName & " (" & d.AccountType & ")", wrap:=True)}
+        If d.Description.Length > 0 Then expense.Add(New DetailField("Description", d.Description, wrap:=True))
+
+        Dim payment As New List(Of DetailField) From {
+            DetailField.Heading("Amount and payment"),
+            New DetailField(If(d.IsOperating, "Expense date", "Purchase date"), DateText(d.ExpenseDate)),
+            New DetailField("Due date", DateText(d.DueDate), If(d.DueDate.HasValue AndAlso d.DueDate.Value < Date.Today AndAlso d.Balance > 0D, UiTheme.Danger, Nothing))}
+        If Not d.IsOperating Then
+            payment.Add(New DetailField("Quantity", Num(d.Quantity)))
+            payment.Add(New DetailField("Unit price", Formatters.Peso(d.UnitPrice)))
+        End If
+        payment.Add(New DetailField("Total amount", Formatters.Peso(d.TotalAmount), UiTheme.Danger))
+        payment.Add(New DetailField("Amount paid", Formatters.Peso(d.AmountPaid)))
+        payment.Add(New DetailField("Balance", Formatters.Peso(d.Balance), If(d.Balance > 0D, UiTheme.Danger, UiTheme.TextPrimary)))
+        payment.Add(New DetailField("Payment status", d.PaymentStatus))
+        payment.Add(New DetailField("Method", OrDash(d.MethodName)))
+        If d.PostedAdjustments > 0 OrElse d.DraftAdjustments > 0 Then
+            payment.Add(DetailField.Heading("In the books now"))
+            payment.Add(New DetailField("Category", d.EffectiveCategoryName))
+            payment.Add(New DetailField("Amount", Formatters.Peso(d.EffectiveAmount)))
+            If d.DraftAdjustments > 0 Then payment.Add(New DetailField("Waiting", "An adjustment waits to be posted", UiTheme.DarkGold, wrap:=True))
+        End If
+
+        Dim review As New List(Of DetailField) From {DetailField.Heading("Review")}
+        Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
+        review.Add(New DetailField("Review", d.ReviewText & If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", " (not in totals yet)"), reviewColor))
+        If d.IsVerified Then
+            review.Add(New DetailField("Verified by", OrDash(d.VerifiedBy)))
+            review.Add(New DetailField("Verified on", WhenText(d.VerifiedAt)))
+        End If
+        If d.IsDuplicate Then
+            review.Add(New DetailField("Duplicate of", OrDash(d.DuplicateOfNo)))
+            review.Add(New DetailField("Note", OrDash(d.DuplicateNote), wrap:=True))
+        End If
+        If d.IsDeleted Then
+            review.Add(New DetailField("Deleted by", OrDash(d.DeletedBy)))
+            review.Add(New DetailField("Deleted on", WhenText(d.DeletedAt)))
+            review.Add(New DetailField("Reason", OrDash(d.DeleteReason), wrap:=True))
+        End If
+        review.Add(New DetailField(If(d.IsOperating, "Added by", "Imported by"), OrDash(d.CreatedBy)))
+        review.Add(New DetailField(If(d.IsOperating, "Added on", "Imported on"), WhenText(d.CreatedAt)))
+        If d.UpdatedBy.Length > 0 Then review.Add(New DetailField("Last change", d.UpdatedBy & ", " & WhenText(d.UpdatedAt), wrap:=True))
+        If d.ClosedPeriodName.Length > 0 Then
+            review.Add(New DetailField("Period", d.ClosedPeriodName & " (closed: read-only)", UiTheme.Danger, wrap:=True))
+        End If
+        If Not String.IsNullOrWhiteSpace(d.Notes) Then review.Add(New DetailField("Notes", d.Notes, wrap:=True))
+
+        Return New List(Of List(Of DetailField)) From {expense, payment, review}
+    End Function
+
+    ''' <summary>"View Purchase Records": the purchase as the Inventory System has it now, next to what was imported.</summary>
+    Private Shared Function BuildPurchaseFields(d As ExpenseDetail, p As InventoryPurchase) As List(Of List(Of DetailField))
+        If p Is Nothing Then
+            Return New List(Of List(Of DetailField)) From {
+                New List(Of DetailField) From {
+                    DetailField.Heading("Purchase record (Inventory System)"),
+                    New DetailField("Source ref.", d.SourceRef),
+                    New DetailField("Status", "The Inventory System no longer has this purchase.", UiTheme.Danger, wrap:=True)}}
+        End If
+        Dim same = Function(a As String, b As String) String.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+        Dim differs As New List(Of String)
+        If p.TotalAmount <> d.TotalAmount Then differs.Add("total amount")
+        If p.AmountPaid <> d.AmountPaid Then differs.Add("amount paid")
+        If Not same(p.PaymentStatus, d.PaymentStatus) Then differs.Add("payment status")
+        If p.PurchaseDate <> d.ExpenseDate Then differs.Add("date")
+        If Not same(p.SupplierName, d.SupplierName) Then differs.Add("supplier")
+
+        Dim left As New List(Of DetailField) From {
+            DetailField.Heading("Purchase record (Inventory System)"),
+            New DetailField("Source ref.", p.SourceRef),
+            New DetailField("Purchase ref. no.", OrDash(p.PurchaseRefNo)),
+            New DetailField("Supplier", OrDash(p.SupplierName)),
+            New DetailField("Item", p.ItemDescription, wrap:=True),
+            New DetailField("Category there", OrDash(p.CategoryName)),
+            New DetailField("Purchase date", DateText(p.PurchaseDate)),
+            New DetailField("Recorded", WhenText(p.RecordedAt))}
+        Dim right As New List(Of DetailField) From {
+            DetailField.Heading("Amounts there"),
+            New DetailField("Quantity", Num(p.Quantity)),
+            New DetailField("Unit price", Formatters.Peso(p.UnitPrice)),
+            New DetailField("Total amount", Formatters.Peso(p.TotalAmount)),
+            New DetailField("Amount paid", Formatters.Peso(p.AmountPaid)),
+            New DetailField("Payment status", OrDash(p.PaymentStatus)),
+            New DetailField("Method", OrDash(p.PaymentMethod)),
+            New DetailField("Due date", DateText(p.DueDate))}
+        Dim compare As New List(Of DetailField) From {DetailField.Heading("Compared with " & d.TransactionNo)}
+        If differs.Count = 0 Then
+            compare.Add(New DetailField("Match", "Same as imported", UiTheme.Success))
+        Else
+            compare.Add(New DetailField("Changed there", String.Join(", ", differs), UiTheme.Danger, wrap:=True))
+            compare.Add(New DetailField("What to do", "LenSync keeps the imported values. Correct the books with Adjust (administrator).", wrap:=True))
+        End If
+        Return New List(Of List(Of DetailField)) From {left, right, compare}
+    End Function
+
+    Private Shared Function BuildReceiptFields(d As ExpenseDetail) As List(Of List(Of DetailField))
+        Dim receipt As New List(Of DetailField) From {
+            DetailField.Heading("Receipt"),
+            New DetailField("Receipt / ref. no.", OrDash(d.ReferenceNo)),
+            New DetailField("Paid to", OrDash(d.SupplierName)),
+            New DetailField("Method", OrDash(d.MethodName))}
+        If d.AttachmentPath.Length = 0 Then
+            receipt.Add(New DetailField("Attachment", "No receipt attached", UiTheme.TextMuted))
+        Else
+            receipt.Add(New DetailField("Attachment", Path.GetFileName(d.AttachmentPath)))
+            receipt.Add(New DetailField("Stored in", AttachmentService.Root, wrap:=True))
+            If Not AttachmentService.Exists(d.AttachmentPath) Then
+                receipt.Add(New DetailField("Problem", "The file is missing from the attachments folder.", UiTheme.Danger, wrap:=True))
+            End If
+        End If
+        Dim note As New List(Of DetailField) From {
+            DetailField.Heading("About operating expenses"),
+            New DetailField("Entered", "Here, with Add Operating Expense", wrap:=True),
+            New DetailField("Counts", If(d.IsVerified, "In the totals (verified)", "After someone verifies it"), wrap:=True),
+            New DetailField("Corrections", If(d.IsVerified, "Adjust (administrator)", "Edit (administrator)"), wrap:=True)}
+        Return New List(Of List(Of DetailField)) From {receipt, note}
+    End Function
+
+#End Region
+
+End Class

@@ -28,7 +28,7 @@ Public Class frmRevenueDetails
     Private _loading As Boolean = True
 
     Private ReadOnly swTabs As New SegmentedSwitch()
-    Private ReadOnly fields As New FieldColumns()
+    Private ReadOnly fields As New DetailFieldColumns()
     Private ReadOnly pnlInvoice As New Panel()
     Private ReadOnly dgvInvoice As New ThemedGrid()
     Private ReadOnly pnlHistory As New Panel()
@@ -272,7 +272,7 @@ Public Class frmRevenueDetails
     Private Sub ShowData()
         Dim d As RevenueDetail = _detail
         If d Is Nothing Then
-            fields.SetColumns(New List(Of List(Of Field)))
+            fields.SetColumns(New List(Of List(Of DetailField)))
             Return
         End If
         Text = "Income record " & d.TransactionNo
@@ -329,141 +329,61 @@ Public Class frmRevenueDetails
         Return If(String.IsNullOrWhiteSpace(s), "—", s)
     End Function
 
-    Private Shared Function BuildFields(d As RevenueDetail) As List(Of List(Of Field))
-        Dim payment As New List(Of Field) From {
-            Field.Heading("Payment"),
-            New Field("Transaction ID", d.TransactionNo),
-            New Field("Payment date", If(d.PaymentDate.HasValue, DateText(d.PaymentDate), "— nothing paid")),
-            New Field("Method", OrDash(d.MethodName)),
-            New Field("Reference no.", OrDash(d.ReferenceNo)),
-            New Field("Amount paid", Formatters.Peso(d.AmountPaid), UiTheme.Success),
-            New Field("Balance after", Formatters.Peso(d.BalanceAfter)),
-            New Field("Billing status", OrDash(d.PaymentStatus)),
-            Field.Heading("Customer"),
-            New Field("Name", d.CustomerName),
-            New Field("Contact no.", OrDash(d.CustomerContact)),
-            New Field("Email", OrDash(d.CustomerEmail))}
+    Private Shared Function BuildFields(d As RevenueDetail) As List(Of List(Of DetailField))
+        Dim payment As New List(Of DetailField) From {
+            DetailField.Heading("Payment"),
+            New DetailField("Transaction ID", d.TransactionNo),
+            New DetailField("Payment date", If(d.PaymentDate.HasValue, DateText(d.PaymentDate), "— nothing paid")),
+            New DetailField("Method", OrDash(d.MethodName)),
+            New DetailField("Reference no.", OrDash(d.ReferenceNo)),
+            New DetailField("Amount paid", Formatters.Peso(d.AmountPaid), UiTheme.Success),
+            New DetailField("Balance after", Formatters.Peso(d.BalanceAfter)),
+            New DetailField("Billing status", OrDash(d.PaymentStatus)),
+            DetailField.Heading("Customer"),
+            New DetailField("Name", d.CustomerName),
+            New DetailField("Contact no.", OrDash(d.CustomerContact)),
+            New DetailField("Email", OrDash(d.CustomerEmail))}
 
-        Dim invoice As New List(Of Field) From {
-            Field.Heading("Invoice"),
-            New Field("Invoice no.", d.InvoiceNo),
-            New Field("Invoice date", DateText(d.InvoiceDate)),
-            New Field("Service", d.ServiceName),
-            New Field("Package", OrDash(d.PackageName)),
-            New Field("Category", d.CategoryName),
-            New Field("Invoice total", Formatters.Peso(d.InvoiceTotal)),
-            New Field("Paid so far", Formatters.Peso(d.InvoicePaid)),
-            New Field("Balance", Formatters.Peso(d.InvoiceBalance), If(d.InvoiceBalance > 0D, UiTheme.Danger, UiTheme.TextPrimary)),
-            New Field("Status", d.InvoiceStatus)}
+        Dim invoice As New List(Of DetailField) From {
+            DetailField.Heading("Invoice"),
+            New DetailField("Invoice no.", d.InvoiceNo),
+            New DetailField("Invoice date", DateText(d.InvoiceDate)),
+            New DetailField("Service", d.ServiceName),
+            New DetailField("Package", OrDash(d.PackageName)),
+            New DetailField("Category", d.CategoryName),
+            New DetailField("Invoice total", Formatters.Peso(d.InvoiceTotal)),
+            New DetailField("Paid so far", Formatters.Peso(d.InvoicePaid)),
+            New DetailField("Balance", Formatters.Peso(d.InvoiceBalance), If(d.InvoiceBalance > 0D, UiTheme.Danger, UiTheme.TextPrimary)),
+            New DetailField("Status", d.InvoiceStatus)}
 
-        Dim review As New List(Of Field) From {Field.Heading("Review")}
+        Dim review As New List(Of DetailField) From {DetailField.Heading("Review")}
         Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
-        review.Add(New Field("Review", d.ReviewText &
+        review.Add(New DetailField("Review", d.ReviewText &
                              If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", " (not in totals yet)"), reviewColor))
         If d.IsVerified Then
-            review.Add(New Field("Verified by", OrDash(d.VerifiedBy)))
-            review.Add(New Field("Verified on", WhenText(d.VerifiedAt)))
+            review.Add(New DetailField("Verified by", OrDash(d.VerifiedBy)))
+            review.Add(New DetailField("Verified on", WhenText(d.VerifiedAt)))
         End If
         If d.IsDuplicate Then
-            review.Add(New Field("Duplicate of", OrDash(d.DuplicateOfNo)))
-            review.Add(New Field("Note", OrDash(d.DuplicateNote), wrap:=True))
+            review.Add(New DetailField("Duplicate of", OrDash(d.DuplicateOfNo)))
+            review.Add(New DetailField("Note", OrDash(d.DuplicateNote), wrap:=True))
         End If
         If d.IsDeleted Then
-            review.Add(New Field("Resolved by", OrDash(d.DeletedBy)))
-            review.Add(New Field("Resolved on", WhenText(d.DeletedAt)))
-            review.Add(New Field("Reason", OrDash(d.DeleteReason), wrap:=True))
+            review.Add(New DetailField("Resolved by", OrDash(d.DeletedBy)))
+            review.Add(New DetailField("Resolved on", WhenText(d.DeletedAt)))
+            review.Add(New DetailField("Reason", OrDash(d.DeleteReason), wrap:=True))
         End If
-        review.Add(New Field("Imported by", OrDash(d.ImportedBy)))
-        review.Add(New Field("Imported on", WhenText(d.ImportedAt)))
+        review.Add(New DetailField("Imported by", OrDash(d.ImportedBy)))
+        review.Add(New DetailField("Imported on", WhenText(d.ImportedAt)))
         If d.ClosedPeriodName.Length > 0 Then
-            review.Add(New Field("Period", d.ClosedPeriodName & " (closed: read-only)", UiTheme.Danger, wrap:=True))
+            review.Add(New DetailField("Period", d.ClosedPeriodName & " (closed: read-only)", UiTheme.Danger, wrap:=True))
         End If
-        If Not String.IsNullOrWhiteSpace(d.Notes) Then review.Add(New Field("Notes", d.Notes, wrap:=True))
+        If Not String.IsNullOrWhiteSpace(d.Notes) Then review.Add(New DetailField("Notes", d.Notes, wrap:=True))
 
-        Return New List(Of List(Of Field)) From {payment, invoice, review}
+        Return New List(Of List(Of DetailField)) From {payment, invoice, review}
     End Function
 
 #End Region
 
-    ''' <summary>One label / value line (or a section heading) of the Details tab.</summary>
-    Private NotInheritable Class Field
-        Public ReadOnly Label As String
-        Public ReadOnly Value As String
-        Public ReadOnly Color As Color
-        Public ReadOnly IsHeading As Boolean
-        Public ReadOnly Wrap As Boolean
-
-        Public Sub New(label As String, value As String, Optional color As Color = Nothing, Optional wrap As Boolean = False,
-                       Optional isHeading As Boolean = False)
-            Me.Label = label
-            Me.Value = If(value, "")
-            Me.Color = If(color.IsEmpty, UiTheme.TextPrimary, color)
-            Me.Wrap = wrap
-            Me.IsHeading = isHeading
-        End Sub
-
-        Public Shared Function Heading(text As String) As Field
-            Return New Field(text, "", isHeading:=True)
-        End Function
-    End Class
-
-    ''' <summary>Details tab: columns of fields, each with gold-underlined section headings.</summary>
-    Private NotInheritable Class FieldColumns
-        Inherits Control
-
-        Private _columns As New List(Of List(Of Field))
-
-        Public Sub New()
-            SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or ControlStyles.OptimizedDoubleBuffer Or
-                     ControlStyles.ResizeRedraw, True)
-            SetStyle(ControlStyles.Selectable, False)
-        End Sub
-
-        Public Sub SetColumns(columns As List(Of List(Of Field)))
-            _columns = columns
-            AccessibleDescription = String.Join("; ", columns.SelectMany(Function(c) c).Where(Function(f) Not f.IsHeading).
-                                                Select(Function(f) f.Label & ": " & f.Value))
-            Invalidate()
-        End Sub
-
-        Protected Overrides Sub OnPaint(e As PaintEventArgs)
-            Dim g As Graphics = e.Graphics
-            g.Clear(BackColor)
-            If _columns.Count = 0 Then Return
-            Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
-            Const wrapFlags As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.WordBreak Or TextFormatFlags.EndEllipsis
-            Dim gap As Integer = UiHelper.Dpi(28)
-            Dim colW As Integer = (Width - gap * (_columns.Count - 1)) \ _columns.Count
-            Dim labelW As Integer = UiHelper.Dpi(104)
-            Dim lineH As Integer = UiTheme.FontBody.Height
-            For c As Integer = 0 To _columns.Count - 1
-                Dim x As Integer = c * (colW + gap)
-                Dim y As Integer = 0
-                For Each f In _columns(c)
-                    If f.IsHeading Then
-                        If y > 0 Then y += UiHelper.Dpi(12)
-                        TextRenderer.DrawText(g, f.Label.ToUpperInvariant(), UiTheme.FontCaption, New Rectangle(x, y, colW, UiTheme.FontCaption.Height),
-                                              UiTheme.DarkGold, one)
-                        y += UiTheme.FontCaption.Height + UiHelper.Dpi(4)
-                        Using p As New Pen(UiTheme.LightGoldBorder, 1.0F)
-                            g.DrawLine(p, x, y, x + colW, y)
-                        End Using
-                        y += UiHelper.Dpi(8)
-                        Continue For
-                    End If
-                    Dim valueW As Integer = Math.Max(10, colW - labelW)
-                    Dim h As Integer = lineH
-                    If f.Wrap Then
-                        h = Math.Min(lineH * 3, TextRenderer.MeasureText(g, f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height)
-                        h = Math.Max(lineH, h)
-                    End If
-                    TextRenderer.DrawText(g, f.Label, UiTheme.FontSmall, New Rectangle(x, y + (lineH - UiTheme.FontSmall.Height) \ 2, labelW - UiHelper.Dpi(8), UiTheme.FontSmall.Height),
-                                          UiTheme.TextMuted, one)
-                    TextRenderer.DrawText(g, f.Value, UiTheme.FontBody, New Rectangle(x + labelW, y, valueW, h), f.Color, If(f.Wrap, wrapFlags, one))
-                    y += h + UiHelper.Dpi(7)
-                Next
-            Next
-        End Sub
-    End Class
 
 End Class

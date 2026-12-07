@@ -14,6 +14,12 @@ Imports MySql.Data.MySqlClient
 '''   * stores empty package / reference / method values as NULL;
 '''   * each row and its audit_log "Import" row commit together; one summary audit row per Refresh.
 ''' New rows start unverified: they reach the totals only after someone verifies them.
+'''
+''' Refresh from Inventory (Phase 5) works the same way on inventory_purchases → expense_transactions
+''' (source 'Inventory'): skips known source refs, skips closed periods, creates missing suppliers, matches
+''' category and payment method by name (unknown category → "Other Operating Expenses"), and flags likely
+''' duplicates: same supplier, total amount and purchase date as an earlier purchase, different source ref.
+''' GetInventoryPurchase reads one purchase back for "View purchase record".
 ''' Call off the UI thread.
 ''' </summary>
 Public NotInheritable Class IntegrationService
@@ -22,8 +28,11 @@ Public NotInheritable Class IntegrationService
     End Sub
 
     Public Const BillingSystem As String = "Billing"
+    Public Const InventorySystem As String = "Inventory"
     Private Const RevenueTable As String = "revenue_transactions"
+    Private Const ExpenseTable As String = "expense_transactions"
     Private Const FallbackCategory As String = "Other Income"
+    Private Const FallbackExpenseCategory As String = "Other Operating Expenses"
 
     Public Shared Function RefreshFromBilling() As BillingImportResult
         If Not Session.IsLoggedIn Then Throw New InvalidOperationException("Log in before refreshing from Billing.")
@@ -351,6 +360,271 @@ Public NotInheritable Class IntegrationService
                 Dim id As Object = cmd.ExecuteScalar()
                 If id Is Nothing OrElse IsDBNull(id) Then
                     Throw New InvalidOperationException("There are no revenue categories. Add one in Settings before importing.")
+                End If
+                l.FallbackCategoryId = Convert.ToInt32(id)
+            End Using
+            Return l
+        End Function
+    End Class
+
+#End Region
+
+#Region "Inventory System (Phase 5)"
+
+    ''' <summary>Imports every Inventory purchase not in LenSync yet. A second Refresh imports nothing.</summary>
+    Public Shared Function RefreshFromInventory() As InventoryImportResult
+        If Not Session.IsLoggedIn Then Throw New InvalidOperationException("Log in before refreshing from Inventory.")
+        Dim result As New InventoryImportResult()
+        Using conn = Db.GetConnection()
+            Dim source As List(Of InventoryPurchase) = ReadInventoryPurchases(conn, Nothing)
+            Dim known As HashSet(Of String) = ImportedInventoryRefs(conn)
+            Dim lookups As ExpenseLookups = ExpenseLookups.Load(conn)
+            For Each p In source
+                If known.Contains(p.SourceRef) Then
+                    result.Skipped += 1
+                Else
+                    ImportPurchase(conn, p, lookups, result)
+                    known.Add(p.SourceRef)
+                End If
+            Next
+            AuditService.Log(conn, Nothing, AuditService.Actions.Import, ExpenseTable, Nothing, Nothing,
+                             AuditService.Values("source", InventorySystem, "imported", result.Imported, "skipped", result.Skipped,
+                                                 "flagged", result.Flagged, "closed_period", result.ClosedPeriod,
+                                                 "failed", result.Failed, "new_suppliers", result.NewSuppliers,
+                                                 "unknown_categories", result.UnknownCategories),
+                             "Refresh from Inventory: " & result.Summary)
+        End Using
+        AppLog.Info("Refresh from Inventory: " & result.Summary &
+                    If(result.ImportedNumbers.Count > 0, " (" & String.Join(", ", result.ImportedNumbers) & ")", ""))
+        For Each e In result.Errors
+            AppLog.Warn("Inventory import: " & e)
+        Next
+        Return result
+    End Function
+
+    ''' <summary>"View purchase record": the purchase as the Inventory System has it, or Nothing when it is gone.</summary>
+    Public Shared Function GetInventoryPurchase(sourceRef As String) As InventoryPurchase
+        If String.IsNullOrWhiteSpace(sourceRef) Then Return Nothing
+        Using conn = Db.GetConnection()
+            Return ReadInventoryPurchases(conn, sourceRef).FirstOrDefault()
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' Every purchase the Inventory System has recorded, oldest first (or just the one with sourceRef).
+    ''' THE part to replace when the real Inventory System is connected.
+    ''' </summary>
+    Private Shared Function ReadInventoryPurchases(conn As MySqlConnection, sourceRef As String) As List(Of InventoryPurchase)
+        Dim sql As String =
+            "SELECT id, source_ref, purchase_ref_no, supplier_name, item_description, category_name, purchase_date, " &
+            "       quantity, unit_price, total_amount, amount_paid, payment_method, payment_status, due_date, recorded_at " &
+            "FROM inventory_purchases " &
+            If(sourceRef Is Nothing, "", "WHERE source_ref = @ref ") & "ORDER BY recorded_at, id"
+        Dim list As New List(Of InventoryPurchase)
+        Using cmd As New MySqlCommand(sql, conn)
+            If sourceRef IsNot Nothing Then cmd.Parameters.AddWithValue("@ref", sourceRef)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    list.Add(New InventoryPurchase With {
+                        .StagingId = Convert.ToInt32(r("id")),
+                        .SourceRef = Text(r("source_ref")),
+                        .PurchaseRefNo = Text(r("purchase_ref_no")),
+                        .SupplierName = Text(r("supplier_name")),
+                        .ItemDescription = Text(r("item_description")),
+                        .CategoryName = Text(r("category_name")),
+                        .PurchaseDate = Convert.ToDateTime(r("purchase_date")).Date,
+                        .Quantity = Convert.ToDecimal(r("quantity")),
+                        .UnitPrice = Convert.ToDecimal(r("unit_price")),
+                        .TotalAmount = Convert.ToDecimal(r("total_amount")),
+                        .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                        .PaymentMethod = Text(r("payment_method")),
+                        .PaymentStatus = Text(r("payment_status")),
+                        .DueDate = If(IsDBNull(r("due_date")), CType(Nothing, Date?), Convert.ToDateTime(r("due_date")).Date),
+                        .RecordedAt = Convert.ToDateTime(r("recorded_at"))})
+                End While
+            End Using
+        End Using
+        Return list
+    End Function
+
+    Private Shared Function ImportedInventoryRefs(conn As MySqlConnection) As HashSet(Of String)
+        Dim refs As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Using cmd As New MySqlCommand("SELECT source_ref FROM expense_transactions WHERE source = @s AND source_ref IS NOT NULL", conn)
+            cmd.Parameters.AddWithValue("@s", InventorySystem)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    refs.Add(Convert.ToString(r(0)))
+                End While
+            End Using
+        End Using
+        Return refs
+    End Function
+
+    Private Shared Sub ImportPurchase(conn As MySqlConnection, p As InventoryPurchase, lookups As ExpenseLookups, result As InventoryImportResult)
+        Try
+            Using tx = conn.BeginTransaction()
+                If PeriodIsClosed(conn, tx, p.PurchaseDate) Then
+                    result.ClosedPeriod += 1
+                    result.Errors.Add($"{p.SourceRef} ({p.PurchaseRefNo}) is dated {p.PurchaseDate:yyyy-MM-dd}, inside a closed accounting period: not imported.")
+                    Return   ' Dispose rolls back
+                End If
+
+                Dim newSupplier As Boolean
+                Dim supplierId As Integer? = FindOrCreateSupplier(conn, tx, p.SupplierName, newSupplier)
+                Dim categoryId As Integer
+                Dim knownCategory As Boolean = lookups.TryCategory(p.CategoryName, categoryId)
+                If Not knownCategory Then categoryId = lookups.FallbackCategoryId
+                Dim methodId As Integer? = lookups.Method(p.PaymentMethod)
+                Dim dup As Tuple(Of Integer, String) = FindLikelyDuplicatePurchase(conn, tx, p)
+                Dim no As String = NextNumber(conn, tx, "EXP")
+                Dim dupNote As String = If(dup Is Nothing, Nothing, "Same supplier, amount and date as " & dup.Item2)
+                Dim notes As String = If(knownCategory, Nothing,
+                                         $"Inventory category ""{p.CategoryName}"" is not set up here; filed under {FallbackExpenseCategory}.")
+
+                Const insertSql As String =
+                    "INSERT INTO expense_transactions " &
+                    " (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name, supplier_id, supplier_name, " &
+                    "  expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, amount_paid, payment_method_id, " &
+                    "  payment_status, is_verified, is_duplicate, duplicate_of_id, duplicate_note, notes, created_by, created_at) " &
+                    "VALUES (@no, @src, @ref, @ipid, @refno, @name, @sup, @supname, @cat, @date, @due, @qty, @unit, @total, @paid, @pm, " &
+                    "        @status, 0, @dup, @dupof, @dupnote, @notes, @by, NOW())"
+                Dim newId As Long
+                Using cmd As New MySqlCommand(insertSql, conn, tx)
+                    cmd.Parameters.AddWithValue("@no", no)
+                    cmd.Parameters.AddWithValue("@src", InventorySystem)
+                    cmd.Parameters.AddWithValue("@ref", p.SourceRef)
+                    cmd.Parameters.AddWithValue("@ipid", DbValue(p.StagingId))
+                    cmd.Parameters.AddWithValue("@refno", NullIfEmpty(p.PurchaseRefNo))
+                    cmd.Parameters.AddWithValue("@name", p.ItemDescription)
+                    cmd.Parameters.AddWithValue("@sup", DbValue(supplierId))
+                    cmd.Parameters.AddWithValue("@supname", NullIfEmpty(p.SupplierName))
+                    cmd.Parameters.AddWithValue("@cat", categoryId)
+                    cmd.Parameters.AddWithValue("@date", p.PurchaseDate)
+                    cmd.Parameters.AddWithValue("@due", DbValue(p.DueDate))
+                    cmd.Parameters.AddWithValue("@qty", p.Quantity)
+                    cmd.Parameters.AddWithValue("@unit", p.UnitPrice)
+                    cmd.Parameters.AddWithValue("@total", p.TotalAmount)
+                    cmd.Parameters.AddWithValue("@paid", p.AmountPaid)
+                    cmd.Parameters.AddWithValue("@pm", DbValue(methodId))
+                    cmd.Parameters.AddWithValue("@status", p.PaymentStatus)
+                    cmd.Parameters.AddWithValue("@dup", If(dup Is Nothing, 0, 1))
+                    cmd.Parameters.AddWithValue("@dupof", If(dup Is Nothing, DBNull.Value, CObj(dup.Item1)))
+                    cmd.Parameters.AddWithValue("@dupnote", If(dupNote Is Nothing, DBNull.Value, CObj(dupNote)))
+                    cmd.Parameters.AddWithValue("@notes", If(notes Is Nothing, DBNull.Value, CObj(notes)))
+                    cmd.Parameters.AddWithValue("@by", Session.CurrentUser.Id)
+                    cmd.ExecuteNonQuery()
+                    newId = cmd.LastInsertedId
+                End Using
+
+                Dim description As String = $"Imported {no} from Inventory {p.SourceRef}: {p.PurchaseRefNo}, {p.SupplierName}, " &
+                                            $"{p.ItemDescription}, {Formatters.Peso(p.TotalAmount)}" &
+                                            If(dup Is Nothing, "", ". Flagged: " & dupNote) &
+                                            If(newSupplier, ". New supplier added.", "") &
+                                            If(knownCategory, "", ". " & notes)
+                AuditService.Log(conn, tx, AuditService.Actions.Import, ExpenseTable, newId, Nothing,
+                                 AuditService.Values("transaction_no", no, "source_ref", p.SourceRef, "purchase_ref_no", p.PurchaseRefNo,
+                                                     "supplier_name", p.SupplierName, "supplier_created", newSupplier,
+                                                     "category", If(knownCategory, p.CategoryName, FallbackExpenseCategory),
+                                                     "total_amount", p.TotalAmount, "amount_paid", p.AmountPaid,
+                                                     "purchase_date", p.PurchaseDate, "is_verified", False,
+                                                     "is_duplicate", dup IsNot Nothing, "duplicate_of", If(dup Is Nothing, Nothing, dup.Item2)),
+                                 description)
+                tx.Commit()
+
+                result.Imported += 1
+                result.ImportedNumbers.Add(no)
+                If dup IsNot Nothing Then result.Flagged += 1
+                If newSupplier Then result.NewSuppliers += 1
+                If Not knownCategory Then result.UnknownCategories += 1
+            End Using
+        Catch ex As MySqlException When ex.Number = 1062 AndAlso ex.Message.IndexOf("uq_expense_source", StringComparison.OrdinalIgnoreCase) >= 0
+            result.Skipped += 1   ' another PC imported it a moment ago
+        Catch ex As MySqlException When ex.Number = 1644
+            result.ClosedPeriod += 1
+            result.Errors.Add($"{p.SourceRef} ({p.PurchaseRefNo}): {ex.Message}")
+        Catch ex As MySqlException When ex.Number <> 0 AndAlso ex.Number <> 1042 AndAlso ex.Number <> 2013
+            result.Failed += 1
+            result.Errors.Add($"{p.SourceRef} ({p.PurchaseRefNo}): {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>Supplier with this name (case-insensitive), created when missing. Nothing for a blank name.</summary>
+    Private Shared Function FindOrCreateSupplier(conn As MySqlConnection, tx As MySqlTransaction, name As String,
+                                                 ByRef created As Boolean) As Integer?
+        created = False
+        If String.IsNullOrWhiteSpace(name) Then Return Nothing
+        Using cmd As New MySqlCommand("SELECT id FROM suppliers WHERE name = @n LIMIT 1", conn, tx)
+            cmd.Parameters.AddWithValue("@n", name.Trim())
+            Dim found As Object = cmd.ExecuteScalar()
+            If found IsNot Nothing AndAlso Not IsDBNull(found) Then Return Convert.ToInt32(found)
+        End Using
+        Using cmd As New MySqlCommand("INSERT INTO suppliers (name, notes) VALUES (@n, @notes)", conn, tx)
+            cmd.Parameters.AddWithValue("@n", name.Trim())
+            cmd.Parameters.AddWithValue("@notes", "Added by Refresh from Inventory")
+            cmd.ExecuteNonQuery()
+            created = True
+            Return CInt(cmd.LastInsertedId)
+        End Using
+    End Function
+
+    ''' <summary>Earlier purchase (not deleted) with the same supplier, total and date but another source ref.</summary>
+    Private Shared Function FindLikelyDuplicatePurchase(conn As MySqlConnection, tx As MySqlTransaction, p As InventoryPurchase) As Tuple(Of Integer, String)
+        Const sql As String =
+            "SELECT id, transaction_no FROM expense_transactions " &
+            "WHERE source = @src AND supplier_name = @sup AND total_amount = @amt AND expense_date = @d " &
+            "  AND source_ref <> @ref AND is_deleted = 0 " &
+            "ORDER BY is_duplicate, id LIMIT 1"
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@src", InventorySystem)
+            cmd.Parameters.AddWithValue("@sup", p.SupplierName)
+            cmd.Parameters.AddWithValue("@amt", p.TotalAmount)
+            cmd.Parameters.AddWithValue("@d", p.PurchaseDate)
+            cmd.Parameters.AddWithValue("@ref", p.SourceRef)
+            Using r = cmd.ExecuteReader()
+                If r.Read() Then Return Tuple.Create(Convert.ToInt32(r("id")), Convert.ToString(r("transaction_no")))
+            End Using
+        End Using
+        Return Nothing
+    End Function
+
+    ''' <summary>Expense categories and payment methods by name (case-insensitive), read once per Refresh.</summary>
+    Private NotInheritable Class ExpenseLookups
+        Private ReadOnly _categories As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+        Private ReadOnly _methods As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+        Public FallbackCategoryId As Integer
+
+        Public Function TryCategory(name As String, ByRef id As Integer) As Boolean
+            Return Not String.IsNullOrEmpty(name) AndAlso _categories.TryGetValue(name, id)
+        End Function
+
+        Public Function Method(name As String) As Integer?
+            Dim id As Integer
+            If String.IsNullOrEmpty(name) OrElse Not _methods.TryGetValue(name, id) Then Return Nothing
+            Return id
+        End Function
+
+        Public Shared Function Load(conn As MySqlConnection) As ExpenseLookups
+            Dim l As New ExpenseLookups()
+            Using cmd As New MySqlCommand("SELECT id, name FROM expense_categories", conn)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        l._categories(Convert.ToString(r("name"))) = Convert.ToInt32(r("id"))
+                    End While
+                End Using
+            End Using
+            Using cmd As New MySqlCommand("SELECT id, name FROM payment_methods", conn)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        l._methods(Convert.ToString(r("name"))) = Convert.ToInt32(r("id"))
+                    End While
+                End Using
+            End Using
+            Using cmd As New MySqlCommand(
+                "SELECT id FROM expense_categories ORDER BY (name = @n) DESC, is_active DESC, sort_order, id LIMIT 1", conn)
+                cmd.Parameters.AddWithValue("@n", FallbackExpenseCategory)
+                Dim id As Object = cmd.ExecuteScalar()
+                If id Is Nothing OrElse IsDBNull(id) Then
+                    Throw New InvalidOperationException("There are no expense categories. Add one in Settings before importing.")
                 End If
                 l.FallbackCategoryId = Convert.ToInt32(id)
             End Using

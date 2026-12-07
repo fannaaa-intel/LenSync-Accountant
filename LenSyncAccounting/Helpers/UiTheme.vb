@@ -76,6 +76,21 @@ Public NotInheritable Class UiTheme
     ''' <summary>Text of resolved (soft-deleted) rows.</summary>
     Public Shared ReadOnly TextDisabled As Color = UiHelper.Blend(TextMuted, White, 0.35F)
 
+    ' Login screen and modern inputs, mixed from the palette above.
+    ''' <summary>Darkest stop of the login brand panel's gradient.</summary>
+    Public Shared ReadOnly NavyDeep As Color = UiHelper.Blend(Navy, Color.Black, 0.35F)
+    ''' <summary>Lightest stop of the login brand panel's gradient.</summary>
+    Public Shared ReadOnly NavyLift As Color = UiHelper.Blend(Navy, SecondaryBlue, 0.38F)
+    ''' <summary>Frosted-glass fill and edge of cards drawn on navy.</summary>
+    Public Shared ReadOnly GlassOnNavy As Color = Color.FromArgb(18, White)
+    Public Shared ReadOnly GlassBorderOnNavy As Color = Color.FromArgb(38, White)
+    ''' <summary>Soft ring around a focused input.</summary>
+    Public Shared ReadOnly FocusHalo As Color = UiHelper.Blend(SecondaryBlue, White, 0.7F)
+    ''' <summary>Fill of a "soft" input while it is not focused.</summary>
+    Public Shared ReadOnly InputSoftFill As Color = UiHelper.Blend(PageBackground, White, 0.25F)
+    ''' <summary>Track of a switch that is off.</summary>
+    Public Shared ReadOnly ToggleOff As Color = UiHelper.Blend(CardBorder, TextMuted, 0.3F)
+
 #End Region
 
 #Region "Fonts"
@@ -106,12 +121,16 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly FontCaption As New Font(FontFamilySemibold, 8.5F, FontStyle.Regular)
     ''' <summary>Bold body text (studio name on the login brand panel).</summary>
     Public Shared ReadOnly FontBodyBold As New Font(FontFamilySemibold, 10.5F, FontStyle.Regular)
+    ''' <summary>Big headline on the login brand panel.</summary>
+    Public Shared ReadOnly FontDisplay As New Font(FontFamilyName, 30.0F, FontStyle.Bold)
 
     ' Dashboard
     ''' <summary>The Net Income amount on the big navy tile.</summary>
     Public Shared ReadOnly FontAmountHero As New Font(FontFamilyName, 30.0F, FontStyle.Bold)
     ''' <summary>Amounts on the small KPI tiles.</summary>
     Public Shared ReadOnly FontAmountTile As New Font(FontFamilyName, 17.0F, FontStyle.Bold)
+    ''' <summary>KPI amount when the full-size one doesn't fit the tile (narrow tiles, large amounts).</summary>
+    Public Shared ReadOnly FontAmountTileSmall As New Font(FontFamilyName, 14.0F, FontStyle.Bold)
     ''' <summary>Tile titles ("Income vs Expenses", "Needs attention").</summary>
     Public Shared ReadOnly FontTileTitle As New Font(FontFamilySemibold, 11.0F, FontStyle.Regular)
     ''' <summary>Screen greeting ("Good morning, Liza").</summary>

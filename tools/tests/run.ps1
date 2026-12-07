@@ -1,13 +1,16 @@
-# Phase 4 tests: rebuilds the TEST database from database\schema.sql + seed.sql (database name swapped),
-# runs Phase4Tests.vb against it, then rebuilds it again so it is left in the seeded state (-Keep skips that).
+# Phase 4 + 5 tests: for each suite (Phase4Tests.vb, Phase5Tests.vb) rebuilds the TEST database from
+# database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
+# it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
 # The dev database (lensync_accounting_db) is never touched.
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-NoBuild] [-Keep]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
 $ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File passes "a,b" as one string
 $here = $PSScriptRoot
 $repo = (Resolve-Path (Join-Path $here '..\..')).Path
 $bin = Join-Path $here 'bin'
@@ -42,14 +45,21 @@ Get-ChildItem (Join-Path $repo 'LenSyncAccounting\bin\Debug') -File |
 $config = Get-Content (Join-Path $bin 'LenSyncAccounting.exe.config') -Raw
 $testConfig = $config -replace 'Database=[^;"]+', "Database=$Database"
 if ($testConfig -notmatch "Database=$Database;") { throw 'could not point the test config at the test database' }
-[IO.File]::WriteAllText((Join-Path $bin 'Phase4Tests.exe.config'), $testConfig, (New-Object Text.UTF8Encoding $false))
-
-& $vbc /nologo /target:exe /optionstrict- /out:"$bin\Phase4Tests.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
-    /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll (Join-Path $here 'Phase4Tests.vb') | Out-Host
-if ($LASTEXITCODE -ne 0) { throw 'test compile failed' }
-
-Reset-TestDatabase
-& (Join-Path $bin 'Phase4Tests.exe')
-$failures = $LASTEXITCODE
+$total = 0
+foreach ($suite in $Only) {
+    [IO.File]::WriteAllText((Join-Path $bin "$suite.exe.config"), $testConfig, (New-Object Text.UTF8Encoding $false))
+    & $vbc /nologo /target:exe /optionstrict- /out:"$bin\$suite.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
+        /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll `
+        (Join-Path $here "$suite.vb") | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$suite compile failed" }
+}
+foreach ($suite in $Only) {
+    ""
+    "==== $suite ===="
+    Reset-TestDatabase
+    & (Join-Path $bin "$suite.exe")
+    if ($LASTEXITCODE -ne 0) { "$suite`: $LASTEXITCODE failure(s)" }
+    $total += $LASTEXITCODE
+}
 if (-not $Keep) { Reset-TestDatabase }
-if ($failures -ne 0) { throw "$failures test(s) failed" }
+if ($total -ne 0) { throw "$total test(s) failed" }

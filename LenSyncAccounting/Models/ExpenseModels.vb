@@ -1,0 +1,482 @@
+''' <summary>Which expenses the screen's tabs show (expense_transactions.source).</summary>
+Public Enum ExpenseSource
+    All
+    Inventory
+    Operating
+End Enum
+
+''' <summary>Which expense rows the grid shows, by review state (same order as RevenueReview).</summary>
+Public Enum ExpenseReview
+    ''' <summary>Everything except deleted rows.</summary>
+    All
+    Unverified
+    Verified
+    Duplicates
+    ''' <summary>Soft-deleted rows.</summary>
+    Deleted
+End Enum
+
+''' <summary>Payment status filter.</summary>
+Public Enum ExpenseStatusFilter
+    All
+    Paid
+    PartiallyPaid
+    Unpaid
+    ''' <summary>Something still owed (not deleted, not flagged): exactly the bills behind Payables.</summary>
+    WithBalance
+End Enum
+
+''' <summary>Filters of the Expenses screen. Dates: [FromDate, ToExclusive) on the expense (purchase) date.</summary>
+Public Class ExpenseFilter
+    Public Property FromDate As Date
+    Public Property ToExclusive As Date
+    Public Property Search As String = ""
+    Public Property CategoryName As String = ""
+    Public Property MethodName As String = ""
+    Public Property Source As ExpenseSource = ExpenseSource.All
+    Public Property Status As ExpenseStatusFilter = ExpenseStatusFilter.All
+    Public Property Review As ExpenseReview = ExpenseReview.All
+End Class
+
+''' <summary>One row of the expense grid.</summary>
+Public Class ExpenseRow
+    Public Property Id As Integer
+    Public Property TransactionNo As String = ""
+    ''' <summary>Inventory or Operating.</summary>
+    Public Property Source As String = ""
+    Public Property SourceRef As String = ""
+    ''' <summary>Purchase reference (Inventory) or receipt / OR no. (Operating).</summary>
+    Public Property ReferenceNo As String = ""
+    ''' <summary>Item description (Inventory) or expense name (Operating).</summary>
+    Public Property ExpenseName As String = ""
+    Public Property SupplierName As String = ""
+    Public Property CategoryName As String = ""
+    Public Property ExpenseDate As Date
+    Public Property DueDate As Date?
+    Public Property Quantity As Decimal
+    Public Property UnitPrice As Decimal
+    Public Property TotalAmount As Decimal
+    Public Property AmountPaid As Decimal
+    Public Property Balance As Decimal
+    Public Property MethodName As String = ""
+    Public Property PaymentStatus As String = ""
+    Public Property IsVerified As Boolean
+    Public Property IsDuplicate As Boolean
+    Public Property IsDeleted As Boolean
+    Public Property HasAttachment As Boolean
+    ''' <summary>Posted adjustments that have not been reversed.</summary>
+    Public Property PostedAdjustments As Integer
+    ''' <summary>Adjustments whose journal entry is still a Draft.</summary>
+    Public Property DraftAdjustments As Integer
+
+    Public ReadOnly Property IsOperating As Boolean
+        Get
+            Return Source = ExpenseRules.SourceOperating
+        End Get
+    End Property
+
+    ''' <summary>Verified / Unverified / Likely duplicate / Deleted.</summary>
+    Public ReadOnly Property ReviewText As String
+        Get
+            Return ExpenseRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+        End Get
+    End Property
+
+    Public ReadOnly Property CanVerify As Boolean
+        Get
+            Return Not IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted
+        End Get
+    End Property
+
+    ''' <summary>Edit: operating expenses that aren't verified (or deleted) yet. Imported and verified rows go through Adjust.</summary>
+    Public ReadOnly Property CanEdit As Boolean
+        Get
+            Return IsOperating AndAlso Not IsVerified AndAlso Not IsDeleted
+        End Get
+    End Property
+
+    ''' <summary>Adjust: verified records in the books, with no adjustment waiting to be posted.</summary>
+    Public ReadOnly Property CanAdjust As Boolean
+        Get
+            Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso DraftAdjustments = 0
+        End Get
+    End Property
+
+    ''' <summary>Delete (soft): records not in the books (unverified or flagged) and never adjusted.</summary>
+    Public ReadOnly Property CanDelete As Boolean
+        Get
+            Return Not IsDeleted AndAlso Not IsVerified AndAlso PostedAdjustments = 0 AndAlso DraftAdjustments = 0
+        End Get
+    End Property
+End Class
+
+''' <summary>Wording and fixed values shared by the expense screens, repository and audit text.</summary>
+Public NotInheritable Class ExpenseRules
+    Private Sub New()
+    End Sub
+
+    Public Const SourceInventory As String = "Inventory"
+    Public Const SourceOperating As String = "Operating"
+
+    Public Const StatusPaid As String = "Paid"
+    Public Const StatusPartial As String = "Partially Paid"
+    Public Const StatusUnpaid As String = "Unpaid"
+    Public Shared ReadOnly Statuses As String() = {StatusPaid, StatusPartial, StatusUnpaid}
+
+    Public Const TextDeleted As String = "Deleted"
+
+    Public Const AdjustReclassification As String = "Reclassification"
+    Public Const AdjustAmount As String = "Amount Correction"
+    Public Const AdjustBoth As String = "Both"
+
+    ''' <summary>Longest text columns (expense_transactions).</summary>
+    Public Const MaxNameLength As Integer = 150
+    Public Const MaxReferenceLength As Integer = 50
+    Public Const MaxPayeeLength As Integer = 150
+    Public Const MaxDescriptionLength As Integer = 2000
+    Public Const MaxReasonLength As Integer = 500
+    Public Const MaxAmount As Decimal = 9999999999.99D
+
+    Public Shared Function ReviewText(isVerified As Boolean, isDuplicate As Boolean, isDeleted As Boolean) As String
+        If isDeleted Then Return TextDeleted
+        If isDuplicate Then Return RevenueRules.TextDuplicate
+        Return If(isVerified, RevenueRules.TextVerified, RevenueRules.TextUnverified)
+    End Function
+End Class
+
+''' <summary>The seven summary cards. Each says which records it counts.</summary>
+Public Class ExpenseSummary
+    ''' <summary>ReportRules expenses for the range (cost of services + operating expenses): verified transactions + posted journal lines. Same as the dashboard.</summary>
+    Public Property TotalExpenses As Decimal
+    ''' <summary>Part of TotalExpenses that comes from posted journal entries.</summary>
+    Public Property JournalAdjustments As Decimal
+    ''' <summary>Verified, fully paid expenses in the range (total amount).</summary>
+    Public Property PaidAmount As Decimal
+    Public Property PaidCount As Integer
+    ''' <summary>Verified, partially paid expenses in the range (total amount) and what is still owed on them.</summary>
+    Public Property PartialAmount As Decimal
+    Public Property PartialCount As Integer
+    Public Property PartialOwed As Decimal
+    ''' <summary>All open bills from v_supplier_payables (any date, verified or not): the dashboard's Payables.</summary>
+    Public Property Payables As Decimal
+    Public Property OpenBills As Integer
+    Public Property OverduePayables As Decimal
+    ''' <summary>Verified expense transactions in the range (journal lines left out).</summary>
+    Public Property Transactions As Integer
+    ''' <summary>What those transactions add to the totals (cash: amount paid; accrual: total amount).</summary>
+    Public Property TransactionExpense As Decimal
+    ''' <summary>Category with the biggest total in the range ("" when nothing counts), journal lines included.</summary>
+    Public Property HighestCategory As String = ""
+    Public Property HighestCategoryAmount As Decimal
+    Public Property CategoryCount As Integer
+    ''' <summary>Rows in the range not counted yet.</summary>
+    Public Property UnverifiedInRange As Integer
+    Public Property DuplicatesInRange As Integer
+
+    Public ReadOnly Property AveragePerTransaction As Decimal
+        Get
+            Return If(Transactions = 0, 0D, Math.Round(TransactionExpense / Transactions, 2))
+        End Get
+    End Property
+End Class
+
+''' <summary>Everything the Expenses screen shows, loaded in one go.</summary>
+Public Class ExpensePageData
+    Public Property Rows As New List(Of ExpenseRow)
+    Public Property Truncated As Boolean
+    Public Property Summary As New ExpenseSummary()
+    ''' <summary>Daily / Weekly / Monthly / Annual expenses (same ranges as the dashboard switch).</summary>
+    Public Property PeriodTotals As New List(Of RevenuePeriodTotal)
+    Public Property AccountingMethod As AccountingMethod
+    Public Property LastImportAt As DateTime?
+End Class
+
+''' <summary>Full record for the details dialog.</summary>
+Public Class ExpenseDetail
+    Public Property Id As Integer
+    Public Property TransactionNo As String = ""
+    Public Property Source As String = ""
+    Public Property SourceRef As String = ""
+    Public Property InventoryPurchaseId As Integer?
+    Public Property ReferenceNo As String = ""
+    Public Property ExpenseName As String = ""
+    Public Property Description As String = ""
+    Public Property SupplierName As String = ""
+    Public Property CategoryId As Integer
+    Public Property CategoryName As String = ""
+    Public Property AccountName As String = ""
+    Public Property AccountType As String = ""
+    Public Property ExpenseDate As Date
+    Public Property DueDate As Date?
+    Public Property Quantity As Decimal
+    Public Property UnitPrice As Decimal
+    Public Property TotalAmount As Decimal
+    Public Property AmountPaid As Decimal
+    Public Property Balance As Decimal
+    Public Property MethodId As Integer?
+    Public Property MethodName As String = ""
+    Public Property PaymentStatus As String = ""
+    Public Property AttachmentPath As String = ""
+    Public Property IsVerified As Boolean
+    Public Property VerifiedBy As String = ""
+    Public Property VerifiedAt As DateTime?
+    Public Property IsDuplicate As Boolean
+    Public Property DuplicateOfNo As String = ""
+    Public Property DuplicateNote As String = ""
+    Public Property IsDeleted As Boolean
+    Public Property DeletedBy As String = ""
+    Public Property DeletedAt As DateTime?
+    Public Property DeleteReason As String = ""
+    Public Property CreatedBy As String = ""
+    Public Property CreatedAt As DateTime
+    Public Property UpdatedBy As String = ""
+    Public Property UpdatedAt As DateTime?
+    Public Property Notes As String = ""
+    ''' <summary>Name of the closed accounting period the record falls in ("" when open).</summary>
+    Public Property ClosedPeriodName As String = ""
+    ''' <summary>After posted, unreversed adjustments: the category and amount the books now use.</summary>
+    Public Property EffectiveCategoryName As String = ""
+    Public Property EffectiveAmount As Decimal
+    Public Property PostedAdjustments As Integer
+    Public Property DraftAdjustments As Integer
+
+    Public ReadOnly Property IsOperating As Boolean
+        Get
+            Return Source = ExpenseRules.SourceOperating
+        End Get
+    End Property
+
+    Public ReadOnly Property ReviewText As String
+        Get
+            Return ExpenseRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+        End Get
+    End Property
+
+    ''' <summary>Why Edit isn't possible (written for the user), or Nothing when it is.</summary>
+    Public Function EditBlockedReason() As String
+        If Not IsOperating Then
+            Return $"{TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust once it is verified."
+        End If
+        If IsDeleted Then Return $"{TransactionNo} was deleted; it can't be edited."
+        If IsVerified Then Return $"{TransactionNo} is verified and already counts in the books, so it can't be edited. Correct it with Adjust instead."
+        If ClosedPeriodName.Length > 0 Then Return $"{TransactionNo} is in {ClosedPeriodName}, a closed accounting period, so it can't be edited."
+        Return Nothing
+    End Function
+End Class
+
+''' <summary>An expense category for the drop-downs, with the ledger account it posts to.</summary>
+Public Class ExpenseCategoryItem
+    Public Property Id As Integer
+    Public Property Name As String = ""
+    ''' <summary>Inventory / Operating / Both.</summary>
+    Public Property AppliesTo As String = ""
+    Public Property AccountId As Integer
+    Public Property AccountType As String = ""
+    Public Property IsActive As Boolean
+
+    Public Overrides Function ToString() As String
+        Return Name
+    End Function
+End Class
+
+''' <summary>Id + name, for payment methods.</summary>
+Public Class LookupOption
+    Public Property Id As Integer
+    Public Property Name As String = ""
+    ''' <summary>Ledger account (payment methods: the cash / bank / e-wallet account).</summary>
+    Public Property AccountId As Integer
+
+    Public Overrides Function ToString() As String
+        Return Name
+    End Function
+End Class
+
+''' <summary>Lists the Add / Edit Operating Expense and Adjustment dialogs need.</summary>
+Public Class ExpenseFormOptions
+    Public Property Categories As New List(Of ExpenseCategoryItem)
+    Public Property Methods As New List(Of LookupOption)
+    Public Property Accounts As New List(Of LedgerAccount)
+    ''' <summary>The EXP- number the next new expense would get (shown as a preview; assigned when saved).</summary>
+    Public Property NextNumber As String = ""
+    Public Property AccountingMethod As AccountingMethod
+End Class
+
+''' <summary>What Add / Edit Operating Expense saves.</summary>
+Public Class OperatingExpenseInput
+    Public Property ExpenseDate As Date
+    Public Property ExpenseName As String = ""
+    Public Property CategoryId As Integer
+    Public Property Amount As Decimal
+    ''' <summary>Only used for Partially Paid (Paid = Amount, Unpaid = 0).</summary>
+    Public Property AmountPaid As Decimal
+    Public Property PaymentStatus As String = ""
+    Public Property MethodId As Integer?
+    Public Property DueDate As Date?
+    Public Property ReferenceNo As String = ""
+    Public Property Payee As String = ""
+    Public Property Description As String = ""
+    ''' <summary>A receipt the user picked (full path on this PC); copied into the attachments folder when saved.</summary>
+    Public Property NewAttachmentPath As String = ""
+    ''' <summary>Edit only: remove the current attachment.</summary>
+    Public Property RemoveAttachment As Boolean
+End Class
+
+''' <summary>An Expense Adjustment request: reclassify and/or correct the amount, through a Draft journal entry.</summary>
+Public Class ExpenseAdjustmentInput
+    Public Property ExpenseId As Integer
+    ''' <summary>Reclassification / Amount Correction / Both (ExpenseRules.Adjust*).</summary>
+    Public Property AdjustmentType As String = ExpenseRules.AdjustReclassification
+    Public Property NewCategoryId As Integer?
+    Public Property NewAmount As Decimal?
+    ''' <summary>Other side of an amount correction (cash, bank, e-wallet, accounts payable...).</summary>
+    Public Property BalancingAccountId As Integer?
+    Public Property EntryDate As Date
+    Public Property Reason As String = ""
+End Class
+
+''' <summary>An expense as the books see it now: original values plus posted, unreversed adjustments.</summary>
+Public Class ExpenseBookState
+    Public Property Id As Integer
+    Public Property TransactionNo As String = ""
+    Public Property ExpenseName As String = ""
+    Public Property ExpenseDate As Date
+    Public Property PaymentStatus As String = ""
+    Public Property TotalAmount As Decimal
+    Public Property AmountPaid As Decimal
+    Public Property MethodAccountId As Integer?
+    Public Property IsVerified As Boolean
+    Public Property IsDuplicate As Boolean
+    Public Property IsDeleted As Boolean
+    Public Property CategoryId As Integer
+    Public Property CategoryName As String = ""
+    Public Property AccountId As Integer
+    ''' <summary>What the expense adds to the totals now, under the studio's accounting method.</summary>
+    Public Property BookedAmount As Decimal
+    Public Property DraftAdjustments As Integer
+    Public Property PostedAdjustments As Integer
+    Public Property ClosedPeriodName As String = ""
+    Public Property Method As AccountingMethod
+End Class
+
+''' <summary>The journal entry an adjustment would create (preview and the real thing use the same plan).</summary>
+Public Class AdjustmentPlan
+    Public Property AdjustmentType As String = ""
+    Public Property OldCategoryId As Integer?
+    Public Property NewCategoryId As Integer?
+    Public Property OldCategoryName As String = ""
+    Public Property NewCategoryName As String = ""
+    Public Property OldAmount As Decimal?
+    Public Property NewAmount As Decimal?
+    Public Property Description As String = ""
+    Public Property Lines As New List(Of JournalLineInput)
+
+    Public ReadOnly Property TotalDebit As Decimal
+        Get
+            Return Lines.Sum(Function(l) l.Debit)
+        End Get
+    End Property
+
+    Public ReadOnly Property TotalCredit As Decimal
+        Get
+            Return Lines.Sum(Function(l) l.Credit)
+        End Get
+    End Property
+End Class
+
+''' <summary>One adjustment of an expense (details dialog, Adjustments tab).</summary>
+Public Class ExpenseAdjustmentInfo
+    Public Property Id As Integer
+    Public Property JournalEntryId As Integer
+    Public Property EntryNo As String = ""
+    Public Property EntryDate As Date
+    ''' <summary>Draft / Posted / Void.</summary>
+    Public Property Status As String = ""
+    ''' <summary>The reversal's number when the entry was reversed ("" otherwise).</summary>
+    Public Property ReversedBy As String = ""
+    Public Property AdjustmentType As String = ""
+    Public Property OldCategory As String = ""
+    Public Property NewCategory As String = ""
+    Public Property OldAmount As Decimal?
+    Public Property NewAmount As Decimal?
+    Public Property Reason As String = ""
+    Public Property RequestedBy As String = ""
+    Public Property CreatedAt As DateTime
+
+    ''' <summary>Draft / Posted / Reversed / Void.</summary>
+    Public ReadOnly Property StateText As String
+        Get
+            Return If(ReversedBy.Length > 0, "Reversed", Status)
+        End Get
+    End Property
+
+    Public ReadOnly Property ChangeText As String
+        Get
+            Dim parts As New List(Of String)
+            If OldCategory.Length > 0 OrElse NewCategory.Length > 0 Then parts.Add($"{OldCategory} → {NewCategory}")
+            If OldAmount.HasValue AndAlso NewAmount.HasValue Then parts.Add($"{Formatters.Peso(OldAmount.Value)} → {Formatters.Peso(NewAmount.Value)}")
+            Return String.Join("; ", parts)
+        End Get
+    End Property
+End Class
+
+''' <summary>One purchase as the Inventory System sends it (IntegrationService reads these).</summary>
+Public Class InventoryPurchase
+    Public Property StagingId As Integer?
+    Public Property SourceRef As String = ""
+    Public Property PurchaseRefNo As String = ""
+    Public Property SupplierName As String = ""
+    Public Property ItemDescription As String = ""
+    Public Property CategoryName As String = ""
+    Public Property PurchaseDate As Date
+    Public Property Quantity As Decimal
+    Public Property UnitPrice As Decimal
+    Public Property TotalAmount As Decimal
+    Public Property AmountPaid As Decimal
+    Public Property PaymentMethod As String = ""
+    Public Property PaymentStatus As String = ""
+    Public Property DueDate As Date?
+    Public Property RecordedAt As DateTime
+End Class
+
+''' <summary>Outcome of Refresh from Inventory.</summary>
+Public Class InventoryImportResult
+    Public Property Imported As Integer
+    ''' <summary>Already in LenSync (same source and source reference).</summary>
+    Public Property Skipped As Integer
+    ''' <summary>Imported, but flagged as a likely duplicate of an earlier purchase.</summary>
+    Public Property Flagged As Integer
+    ''' <summary>Not imported: dated inside a closed accounting period.</summary>
+    Public Property ClosedPeriod As Integer
+    ''' <summary>Not imported: the row broke a database rule. See Errors.</summary>
+    Public Property Failed As Integer
+    Public Property NewSuppliers As Integer
+    ''' <summary>Imported under the fallback category because Inventory's category name is unknown here.</summary>
+    Public Property UnknownCategories As Integer
+    Public Property Errors As New List(Of String)
+    Public Property ImportedNumbers As New List(Of String)
+
+    ''' <summary>"1 imported, 47 skipped, 0 flagged" (+ closed-period / failed counts when there are any).</summary>
+    Public ReadOnly Property Summary As String
+        Get
+            Dim s As String = $"{Imported:#,##0} imported, {Skipped:#,##0} skipped, {Flagged:#,##0} flagged"
+            If ClosedPeriod > 0 Then s &= $", {ClosedPeriod:#,##0} not imported (closed period)"
+            If Failed > 0 Then s &= $", {Failed:#,##0} failed"
+            Return s
+        End Get
+    End Property
+End Class
+
+''' <summary>Outcome of Verify on several rows.</summary>
+Public Class ExpenseActionResult
+    Public Property Done As New List(Of String)
+    Public Property Refused As New List(Of String)
+End Class
+
+''' <summary>An expense action the rules don't allow. Message is written for users.</summary>
+Public Class ExpenseActionException
+    Inherits ActionRefusedException
+
+    Public Sub New(message As String)
+        MyBase.New(message)
+    End Sub
+End Class

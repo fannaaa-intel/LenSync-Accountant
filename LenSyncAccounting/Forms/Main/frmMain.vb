@@ -163,6 +163,18 @@ Public Class frmMain
             Dim income As New ucRevenue(context, _studioName)
             AddHandler income.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = income
+        ElseIf screen = AppScreen.Expenses Then
+            If TypeOf _current Is ucExpenses AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim expenses As New ucExpenses(context, _studioName)
+            AddHandler expenses.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            AddHandler expenses.JournalRequested, Sub(s, e) Navigate(AppScreen.JournalEntries)
+            view = expenses
+        ElseIf screen = AppScreen.JournalEntries Then
+            If TypeOf _current Is ucJournalEntries AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim journal As New ucJournalEntries(context, _studioName)
+            AddHandler journal.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            AddHandler journal.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
+            view = journal
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)
             AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
@@ -189,8 +201,10 @@ Public Class frmMain
         End If
 
         _currentScreen = screen
+        ' Journal Entries has no sidebar button: it is opened from Expenses, so Expenses stays lit.
+        Dim lit As AppScreen = If(screen = AppScreen.JournalEntries, AppScreen.Expenses, screen)
         For Each kv In navButtons
-            kv.Value.IsActive = kv.Key = screen
+            kv.Value.IsActive = kv.Key = lit
         Next
         If returningToDashboard Then _dashboard.Reload()
     End Sub

@@ -7,6 +7,8 @@ Imports System.Runtime.InteropServices
 ''' Border turns navy while focused and red when HasError is set. Supports placeholder text,
 ''' password mode and the usual TextBox members. Key events of the inner box are raised on the
 ''' wrapper, so KeyDown handlers (e.g. Enter to submit) can be attached to the wrapper itself.
+''' Optional extras (all off by default): a leading icon, an eye button that shows / hides a password
+''' (also Alt+F8), a soft halo around the box while focused, and a tinted fill until focused.
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code"), DefaultEvent("TextChanged"), DefaultProperty("Text")>
 Public Class RoundedTextBox
@@ -24,6 +26,15 @@ Public Class RoundedTextBox
     Private _radius As Integer = UiTheme.RadiusInput
     Private _focused As Boolean
     Private _paintHint As Boolean   ' disabled + empty: OnPaint draws the placeholder, the inner box is hidden
+    Private _iconGlyph As String = ""
+    Private _passwordToggle As Boolean
+    Private _focusRing As Boolean
+    Private _softFill As Boolean
+    Private _borderless As Boolean
+    Private _toggleHover As Boolean
+
+    ''' <summary>The eye button showed or hid the password.</summary>
+    Public Event PasswordRevealChanged As EventHandler
 
     Public Sub New()
         SetStyle(ControlStyles.UserPaint Or
@@ -48,7 +59,7 @@ Public Class RoundedTextBox
                 UpdateDisabledHint()
                 OnTextChanged(EventArgs.Empty)
             End Sub
-        AddHandler _inner.KeyDown, Sub(s, e) OnKeyDown(e)
+        AddHandler _inner.KeyDown, AddressOf InnerKeyDown
         AddHandler _inner.KeyUp, Sub(s, e) OnKeyUp(e)
         AddHandler _inner.KeyPress, Sub(s, e) OnKeyPress(e)
         AddHandler _inner.GotFocus, Sub(s, e) SetFocusedLook(True)
@@ -153,6 +164,7 @@ Public Class RoundedTextBox
         End Get
         Set(value As Boolean)
             _hasError = value
+            _inner.BackColor = FillColor()
             Invalidate()
         End Set
     End Property
@@ -168,6 +180,110 @@ Public Class RoundedTextBox
             Invalidate()
         End Set
     End Property
+
+    ''' <summary>Several lines (Enter adds a line, vertical scroll bar); the text starts at the top.</summary>
+    <Category("Behavior"), DefaultValue(False)>
+    Public Property Multiline As Boolean
+        Get
+            Return _inner.Multiline
+        End Get
+        Set(value As Boolean)
+            _inner.Multiline = value
+            _inner.AcceptsReturn = value
+            _inner.ScrollBars = If(value, ScrollBars.Vertical, ScrollBars.None)
+            PerformLayout()
+        End Set
+    End Property
+
+    ''' <summary>Icon-font glyph drawn at the left inside the box (see Icons), or empty for none.</summary>
+    <Category("Appearance"), DefaultValue("")>
+    Public Property IconGlyph As String
+        Get
+            Return _iconGlyph
+        End Get
+        Set(value As String)
+            _iconGlyph = If(value, "")
+            PerformLayout()
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>Eye button at the right that shows / hides the password (Alt+F8 from the keyboard).</summary>
+    <Category("Behavior"), DefaultValue(False)>
+    Public Property ShowPasswordToggle As Boolean
+        Get
+            Return _passwordToggle
+        End Get
+        Set(value As Boolean)
+            _passwordToggle = value
+            PerformLayout()
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>
+    ''' Soft halo around the box while it has focus (red while HasError). The halo is drawn inside the
+    ''' control's bounds, so the visible box is FocusRingWidth smaller on every side.
+    ''' </summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property FocusRing As Boolean
+        Get
+            Return _focusRing
+        End Get
+        Set(value As Boolean)
+            _focusRing = value
+            If Height < MinimumBoxHeight Then Height = MinimumBoxHeight
+            PerformLayout()
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>Real pixels the halo takes on each side (0 when FocusRing is off).</summary>
+    <Browsable(False)>
+    Public ReadOnly Property FocusRingWidth As Integer
+        Get
+            Return If(_focusRing, UiHelper.Dpi(4), 0)
+        End Get
+    End Property
+
+    ''' <summary>Light grey fill while not focused; white while typing.</summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property SoftFill As Boolean
+        Get
+            Return _softFill
+        End Get
+        Set(value As Boolean)
+            _softFill = value
+            _inner.BackColor = FillColor()
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>No frame and the parent's color: one segment of a FilterBar.</summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property Borderless As Boolean
+        Get
+            Return _borderless
+        End Get
+        Set(value As Boolean)
+            _borderless = value
+            _inner.BackColor = FillColor()
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>True while the eye button has the password shown in plain text.</summary>
+    <Browsable(False)>
+    Public ReadOnly Property PasswordRevealed As Boolean
+        Get
+            Return _passwordToggle AndAlso Not _inner.UseSystemPasswordChar
+        End Get
+    End Property
+
+    ''' <summary>Hides the password again (e.g. after a failed log-in or when clearing the form).</summary>
+    Public Sub ConcealPassword()
+        If PasswordRevealed Then TogglePassword()
+    End Sub
 
     Public Sub SelectAll()
         _inner.SelectAll()
@@ -198,9 +314,27 @@ Public Class RoundedTextBox
 
     Private ReadOnly Property MinimumBoxHeight As Integer
         Get
-            Return _inner.PreferredHeight + UiHelper.Dpi(12)
+            Return _inner.PreferredHeight + UiHelper.Dpi(12) + FocusRingWidth * 2
         End Get
     End Property
+
+    ''' <summary>Width of the icon area at the left and of the eye button at the right.</summary>
+    Private ReadOnly Property AdornerWidth As Integer
+        Get
+            Return UiHelper.Dpi(40)
+        End Get
+    End Property
+
+    Private Function IconBounds() As Rectangle
+        Dim ring As Integer = FocusRingWidth
+        Return New Rectangle(ring, ring, AdornerWidth, Math.Max(0, Height - ring * 2))
+    End Function
+
+    Private Function ToggleBounds() As Rectangle
+        If Not _passwordToggle Then Return Rectangle.Empty
+        Dim ring As Integer = FocusRingWidth
+        Return New Rectangle(Width - ring - AdornerWidth, ring, AdornerWidth, Math.Max(0, Height - ring * 2))
+    End Function
 
     Protected Overrides Sub SetBoundsCore(x As Integer, y As Integer, width As Integer, height As Integer, specified As BoundsSpecified)
         If _inner IsNot Nothing Then height = Math.Max(height, MinimumBoxHeight)
@@ -210,8 +344,15 @@ Public Class RoundedTextBox
     Protected Overrides Sub OnLayout(levent As LayoutEventArgs)
         MyBase.OnLayout(levent)
         If _inner Is Nothing Then Return
-        Dim pad As Integer = HorizontalPadding
-        _inner.SetBounds(pad, Math.Max(0, (Height - _inner.Height) \ 2), Math.Max(10, Width - pad * 2), _inner.Height)
+        Dim ring As Integer = FocusRingWidth
+        Dim left As Integer = ring + If(_iconGlyph.Length > 0, AdornerWidth, HorizontalPadding)
+        Dim right As Integer = ring + If(_passwordToggle, AdornerWidth, HorizontalPadding)
+        If _inner.Multiline Then
+            Dim top As Integer = ring + UiHelper.Dpi(8)
+            _inner.SetBounds(left, top, Math.Max(10, Width - left - ring - UiHelper.Dpi(4)), Math.Max(10, Height - top * 2))
+            Return
+        End If
+        _inner.SetBounds(left, Math.Max(0, (Height - _inner.Height) \ 2), Math.Max(10, Width - left - right), _inner.Height)
     End Sub
 
     Protected Overrides Sub OnFontChanged(e As EventArgs)
@@ -224,7 +365,9 @@ Public Class RoundedTextBox
     End Sub
 
     Private Function FillColor() As Color
+        If _borderless Then Return UiHelper.EffectiveBackColor(Parent)
         If Not Enabled OrElse _inner.ReadOnly Then Return UiTheme.PageBackground
+        If _softFill AndAlso Not _focused AndAlso Not _hasError Then Return UiTheme.InputSoftFill
         Return UiTheme.White
     End Function
 
@@ -243,7 +386,18 @@ Public Class RoundedTextBox
             bw = Math.Max(1.0F, CSng(Math.Round(UiHelper.Dpi(1.5F))))
         End If
 
-        Dim inset As Single = Math.Max(0.0F, (bw - 1.0F) / 2.0F)
+        Dim ring As Integer = FocusRingWidth
+        If ring > 0 AndAlso (_focused OrElse _hasError) AndAlso Enabled Then
+            Dim haloRect As New RectangleF(0.0F, 0.0F, Width - 1.0F, Height - 1.0F)
+            Using halo As GraphicsPath = UiHelper.RoundedRect(haloRect, UiHelper.Dpi(CSng(_radius)) + ring)
+                Using b As New SolidBrush(If(_hasError, UiTheme.DangerSoft, UiTheme.FocusHalo))
+                    g.FillPath(b, halo)
+                End Using
+            End Using
+        End If
+
+        If _borderless Then borderColor = FillColor()
+        Dim inset As Single = ring + Math.Max(0.0F, (bw - 1.0F) / 2.0F)
         Dim rect As New RectangleF(inset, inset, Width - 1.0F - inset * 2, Height - 1.0F - inset * 2)
         If rect.Width <= 0 OrElse rect.Height <= 0 Then Return
 
@@ -255,6 +409,15 @@ Public Class RoundedTextBox
                 g.DrawPath(p, path)
             End Using
         End Using
+
+        Dim adornerColor As Color = If(Not Enabled, UiTheme.TextDisabled, If(_focused, UiTheme.Navy, UiTheme.TextMuted))
+        If _iconGlyph.Length > 0 Then
+            Icons.Draw(g, _iconGlyph, UiTheme.FontIcon, adornerColor, IconBounds())
+        End If
+        If _passwordToggle Then
+            Dim eyeColor As Color = If(_toggleHover AndAlso Enabled, UiTheme.Navy, adornerColor)
+            Icons.Draw(g, If(PasswordRevealed, Icons.Hide, Icons.View), UiTheme.FontIcon, eyeColor, ToggleBounds())
+        End If
 
         ' A disabled Edit control doesn't draw its cue banner, so the hint is painted here instead.
         If _paintHint Then
@@ -271,7 +434,47 @@ Public Class RoundedTextBox
 
     Private Sub SetFocusedLook(value As Boolean)
         _focused = value
+        _inner.BackColor = FillColor()
         Invalidate()
+    End Sub
+
+    Private Sub InnerKeyDown(sender As Object, e As KeyEventArgs)
+        If _passwordToggle AndAlso e.KeyCode = Keys.F8 AndAlso e.Modifiers = Keys.Alt Then
+            TogglePassword()
+            e.Handled = True
+            e.SuppressKeyPress = True
+            Return
+        End If
+        OnKeyDown(e)
+    End Sub
+
+    Private Sub TogglePassword()
+        Dim caret As Integer = _inner.SelectionStart
+        Dim hadFocus As Boolean = _inner.Focused
+        ' Changing the password style recreates the Edit window; put the caret back where it was.
+        _inner.UseSystemPasswordChar = Not _inner.UseSystemPasswordChar
+        If hadFocus Then _inner.Focus()
+        _inner.SelectionStart = Math.Min(caret, _inner.TextLength)
+        Invalidate()
+        RaiseEvent PasswordRevealChanged(Me, EventArgs.Empty)
+    End Sub
+
+    Protected Overrides Sub OnMouseMove(e As MouseEventArgs)
+        MyBase.OnMouseMove(e)
+        Dim over As Boolean = ToggleBounds().Contains(e.Location)
+        Cursor = If(over, Cursors.Hand, Cursors.IBeam)
+        If over <> _toggleHover Then
+            _toggleHover = over
+            Invalidate(ToggleBounds())
+        End If
+    End Sub
+
+    Protected Overrides Sub OnMouseLeave(e As EventArgs)
+        MyBase.OnMouseLeave(e)
+        If _toggleHover Then
+            _toggleHover = False
+            Invalidate()
+        End If
     End Sub
 
     Private Sub ApplyPlaceholder()
@@ -283,6 +486,11 @@ Public Class RoundedTextBox
 
     Protected Overrides Sub OnMouseDown(e As MouseEventArgs)
         MyBase.OnMouseDown(e)
+        If e.Button = MouseButtons.Left AndAlso Enabled AndAlso ToggleBounds().Contains(e.Location) Then
+            _inner.Focus()
+            TogglePassword()
+            Return
+        End If
         If Not _inner.Focused Then
             _inner.Focus()
             _inner.SelectionStart = _inner.TextLength
@@ -291,6 +499,7 @@ Public Class RoundedTextBox
 
     Protected Overrides Sub OnEnabledChanged(e As EventArgs)
         MyBase.OnEnabledChanged(e)
+        _toggleHover = False
         _inner.BackColor = FillColor()
         UpdateDisabledHint()
         Invalidate()
@@ -308,8 +517,14 @@ Public Class RoundedTextBox
         End If
     End Sub
 
+    Protected Overrides Sub OnParentChanged(e As EventArgs)
+        MyBase.OnParentChanged(e)
+        _inner.BackColor = FillColor()
+    End Sub
+
     Protected Overrides Sub OnParentBackColorChanged(e As EventArgs)
         MyBase.OnParentBackColorChanged(e)
+        _inner.BackColor = FillColor()
         Invalidate()
     End Sub
 

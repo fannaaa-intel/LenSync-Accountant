@@ -6,9 +6,11 @@
 -- Sample dates are relative to the day you run it (CURDATE()), so the dashboard always has
 -- recent data. What it builds:
 --   * Billing / Inventory staging rows for the last ~92 days (stand-ins for the other systems).
---   * Everything older than 7 days already imported into revenue_transactions /
---     expense_transactions (as if Refresh had run); the last 7 days are left for Refresh to import.
---   * Imports older than 21 days are verified; newer ones wait for verification.
+--   * Everything older than 2 days already imported into revenue_transactions /
+--     expense_transactions (as if Refresh had run); the last 2 days are left for Refresh to import.
+--   * Imports and operating expenses older than 21 days, or from the last 3-6 days, are verified
+--     (so "This month" has verified totals even early in the month); the ones in between wait
+--     for verification.
 --   * One likely-duplicate payment and one likely-duplicate purchase, already flagged.
 --   * Monthly operating expenses (rent, utilities, salaries...) entered by hand.
 --   * JE-000001 Posted (reclassification) and JE-000002 Draft (awaiting posting).
@@ -373,12 +375,12 @@ INSERT INTO inventory_purchases (source_ref, purchase_ref_no, supplier_name, ite
 ('IP-05024', 'PO-3124', 'Cagayan Paper and Print Trading', 'Photo album 8x10, 20 pages', 'Photography Supplies', CURDATE() - INTERVAL 2 DAY, 10.00, 380.00, 3800.00, 0.00, '', 'Unpaid', CURDATE() - INTERVAL 2 DAY + INTERVAL 30 DAY, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '13:28:00'));
 
 -- -----------------------------------------------------------------------------------------------------
--- 9. Earlier "Refresh" from Billing: customers + revenue older than 7 days
+-- 9. Earlier "Refresh" from Billing: customers + revenue older than 2 days
 -- -----------------------------------------------------------------------------------------------------
 INSERT INTO customers (full_name, contact_no, email, source, created_at)
 SELECT bp.customer_name, MAX(bp.customer_contact), MAX(bp.customer_email), 'Billing', MIN(bp.recorded_at)
 FROM billing_payments bp
-WHERE bp.recorded_at < CURDATE() - INTERVAL 7 DAY
+WHERE bp.recorded_at < CURDATE() - INTERVAL 2 DAY
 GROUP BY bp.customer_name;
 
 INSERT INTO revenue_transactions
@@ -392,16 +394,16 @@ SELECT CONCAT('REV-', LPAD(ROW_NUMBER() OVER (ORDER BY bp.recorded_at, bp.id), 6
        COALESCE(p.revenue_category_id, s.revenue_category_id,
                 (SELECT id FROM revenue_categories WHERE name = 'Other Income')),
        bp.invoice_total, bp.amount_paid, bp.balance_after, bp.payment_date, pm.id, bp.reference_no, bp.payment_status,
-       IF(bp.recorded_at < CURDATE() - INTERVAL 21 DAY, 1, 0),
-       IF(bp.recorded_at < CURDATE() - INTERVAL 21 DAY, @staff1, NULL),
-       IF(bp.recorded_at < CURDATE() - INTERVAL 21 DAY, bp.recorded_at + INTERVAL 2 DAY, NULL),
+       IF((bp.recorded_at < CURDATE() - INTERVAL 21 DAY OR bp.recorded_at >= CURDATE() - INTERVAL 6 DAY), 1, 0),
+       IF((bp.recorded_at < CURDATE() - INTERVAL 21 DAY OR bp.recorded_at >= CURDATE() - INTERVAL 6 DAY), @staff1, NULL),
+       IF((bp.recorded_at < CURDATE() - INTERVAL 21 DAY OR bp.recorded_at >= CURDATE() - INTERVAL 6 DAY), LEAST(bp.recorded_at + INTERVAL 2 DAY, NOW()), NULL),
        @admin, bp.recorded_at + INTERVAL 2 HOUR
 FROM billing_payments bp
 LEFT JOIN customers       c  ON c.full_name = bp.customer_name
 LEFT JOIN services        s  ON s.name = bp.service_name
 LEFT JOIN packages        p  ON p.name = bp.package_name
 LEFT JOIN payment_methods pm ON pm.name = bp.payment_method
-WHERE bp.recorded_at < CURDATE() - INTERVAL 7 DAY;
+WHERE bp.recorded_at < CURDATE() - INTERVAL 2 DAY;
 
 -- Likely duplicate: same invoice, amount and payment date as an earlier row but a different source_ref.
 UPDATE revenue_transactions r
@@ -414,7 +416,7 @@ SET r.is_duplicate = 1,
     r.is_verified = 0, r.verified_by = NULL, r.verified_at = NULL;
 
 -- -----------------------------------------------------------------------------------------------------
--- 10. Earlier "Refresh" from Inventory: purchases older than 7 days
+-- 10. Earlier "Refresh" from Inventory: purchases older than 2 days
 -- -----------------------------------------------------------------------------------------------------
 INSERT INTO expense_transactions
     (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name,
@@ -424,15 +426,15 @@ INSERT INTO expense_transactions
 SELECT CONCAT('TMP-', ip.source_ref), 'Inventory', ip.source_ref, ip.id, ip.purchase_ref_no, ip.item_description,
        s.id, ip.supplier_name, ec.id, ip.purchase_date, ip.due_date,
        ip.quantity, ip.unit_price, ip.total_amount, ip.amount_paid, pm.id, ip.payment_status,
-       IF(ip.recorded_at < CURDATE() - INTERVAL 21 DAY, 1, 0),
-       IF(ip.recorded_at < CURDATE() - INTERVAL 21 DAY, @staff1, NULL),
-       IF(ip.recorded_at < CURDATE() - INTERVAL 21 DAY, ip.recorded_at + INTERVAL 2 DAY, NULL),
+       IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), 1, 0),
+       IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), @staff1, NULL),
+       IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), LEAST(ip.recorded_at + INTERVAL 2 DAY, NOW()), NULL),
        @admin, ip.recorded_at + INTERVAL 2 HOUR
 FROM inventory_purchases ip
 JOIN expense_categories   ec ON ec.name = ip.category_name
 LEFT JOIN suppliers       s  ON s.name = ip.supplier_name
 LEFT JOIN payment_methods pm ON pm.name = ip.payment_method
-WHERE ip.recorded_at < CURDATE() - INTERVAL 7 DAY;
+WHERE ip.recorded_at < CURDATE() - INTERVAL 2 DAY;
 
 -- -----------------------------------------------------------------------------------------------------
 -- 11. Operating expenses typed in with Add Operating Expense
@@ -502,9 +504,9 @@ SELECT CONCAT('TMP-OP-', x.id), 'Operating', NULL, x.receipt_no, x.expense_name,
        NULL, x.payee, ec.id, x.exp_date,
        CASE WHEN x.due_day IS NULL THEN NULL ELSE x.month_start + INTERVAL (x.due_day - 1) DAY END,
        1, x.amount, x.amount, x.paid, pm.id, x.status,
-       IF(x.exp_date < CURDATE() - INTERVAL 21 DAY, 1, 0),
-       IF(x.exp_date < CURDATE() - INTERVAL 21 DAY, @admin, NULL),
-       IF(x.exp_date < CURDATE() - INTERVAL 21 DAY, TIMESTAMP(x.exp_date + INTERVAL 3 DAY, '09:30:00'), NULL),
+       IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), 1, 0),
+       IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), @admin, NULL),
+       IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), LEAST(TIMESTAMP(x.exp_date + INTERVAL 3 DAY, '09:30:00'), NOW()), NULL),
        u.id, LEAST(TIMESTAMP(x.exp_date, '16:30:00'), NOW())
 FROM (SELECT t.*, m.month_start,
              CASE WHEN t.day_no = 0 THEN LAST_DAY(m.month_start)

@@ -144,10 +144,12 @@ Public Class ThemedGrid
     ''' <summary>Badge colors for payment and review states (one place, so every screen matches).</summary>
     Public Shared Function PillColors(text As String) As Tuple(Of Color, Color)
         Select Case text
-            Case "Paid", RevenueRules.TextVerified
+            Case "Paid", RevenueRules.TextVerified, JournalRules.StatusPosted
                 Return Tuple.Create(UiTheme.SuccessSoft, UiTheme.Success)
-            Case "Partially Paid", RevenueRules.TextUnverified
+            Case "Partially Paid", RevenueRules.TextUnverified, JournalRules.StatusDraft
                 Return Tuple.Create(UiTheme.LightGold, UiTheme.DarkGold)
+            Case JournalRules.TextReversed, JournalRules.TypeReversal
+                Return Tuple.Create(UiTheme.InfoSoft, UiTheme.SecondaryBlue)
             Case "Unpaid", RevenueRules.TextDuplicate
                 Return Tuple.Create(UiTheme.DangerSoft, UiTheme.Danger)
             Case Else

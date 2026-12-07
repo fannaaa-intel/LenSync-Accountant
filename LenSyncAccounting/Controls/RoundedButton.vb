@@ -17,7 +17,8 @@ End Enum
 
 ''' <summary>
 ''' Themed button with rounded corners, hover / pressed / disabled states and a keyboard focus ring.
-''' Still a real Button: works as AcceptButton / CancelButton, DialogResult, Enter/Space.
+''' Optional icon-font glyph before the text (or alone, centred, when Text is empty) and a chevron after it
+''' for buttons that open a menu. Still a real Button: works as AcceptButton / CancelButton, DialogResult, Enter/Space.
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
 Public Class RoundedButton
@@ -27,6 +28,8 @@ Public Class RoundedButton
     Private _radius As Integer = UiTheme.RadiusInput
     Private _hover As Boolean
     Private _pressed As Boolean
+    Private _iconGlyph As String = ""
+    Private _showChevron As Boolean
 
     Public Sub New()
         SetStyle(ControlStyles.UserPaint Or
@@ -70,6 +73,45 @@ Public Class RoundedButton
             Invalidate()
         End Set
     End Property
+
+    ''' <summary>Icon-font glyph drawn before the text (see Icons), or empty for none.</summary>
+    <Category("Appearance"), DefaultValue("")>
+    Public Property IconGlyph As String
+        Get
+            Return _iconGlyph
+        End Get
+        Set(value As String)
+            _iconGlyph = If(value, "")
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>Small down chevron after the text: the button opens a menu.</summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property ShowChevron As Boolean
+        Get
+            Return _showChevron
+        End Get
+        Set(value As Boolean)
+            _showChevron = value
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>Width that fits the icon, the text (or <paramref name="widestText"/>) and the chevron.</summary>
+    Public Function PreferredWidth(Optional widestText As String = Nothing) As Integer
+        Dim text As String = If(widestText, Me.Text)
+        Dim w As Integer = UiHelper.Dpi(32)
+        If Not String.IsNullOrEmpty(text) Then w += TextRenderer.MeasureText(text, Font).Width - UiHelper.Dpi(6)
+        If _iconGlyph.Length > 0 Then w += IconSize() + If(String.IsNullOrEmpty(text), 0, UiHelper.Dpi(8))
+        If _showChevron Then w += UiHelper.Dpi(18)
+        If String.IsNullOrEmpty(text) AndAlso Not _showChevron Then w = Math.Max(w, Height)
+        Return w
+    End Function
+
+    Private Shared Function IconSize() As Integer
+        Return UiHelper.Dpi(16)
+    End Function
 
     Private Sub GetColors(ByRef fill As Color, ByRef fore As Color, ByRef border As Color)
         Select Case _style
@@ -145,8 +187,32 @@ Public Class RoundedButton
         Dim flags As TextFormatFlags = TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or
                                        TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         If Not ShowKeyboardCues Then flags = flags Or TextFormatFlags.HidePrefix
-        Dim textRect As Rectangle = Rectangle.Inflate(ClientRectangle, -UiHelper.Dpi(8), 0)
-        TextRenderer.DrawText(g, Text, Font, textRect, fore, flags)
+        If _iconGlyph.Length = 0 AndAlso Not _showChevron Then
+            Dim textRect As Rectangle = Rectangle.Inflate(ClientRectangle, -UiHelper.Dpi(8), 0)
+            TextRenderer.DrawText(g, Text, Font, textRect, fore, flags)
+            Return
+        End If
+
+        ' Icon, text and chevron centred together as one group.
+        Dim hasText As Boolean = Not String.IsNullOrEmpty(Text)
+        Dim iconW As Integer = If(_iconGlyph.Length > 0, IconSize(), 0)
+        Dim chevW As Integer = If(_showChevron, UiHelper.Dpi(12), 0)
+        Dim gap As Integer = UiHelper.Dpi(8)
+        Dim maxText As Integer = Math.Max(0, Width - UiHelper.Dpi(16) - iconW - chevW - If(iconW > 0, gap, 0) - If(chevW > 0, UiHelper.Dpi(6), 0))
+        Dim textW As Integer = If(hasText, Math.Min(maxText, TextRenderer.MeasureText(g, Text, Font, New Size(Integer.MaxValue, Height),
+                                                                                       TextFormatFlags.SingleLine Or TextFormatFlags.NoPadding).Width), 0)
+        Dim total As Integer = iconW + textW + If(iconW > 0 AndAlso hasText, gap, 0) + If(chevW > 0, chevW + If(hasText OrElse iconW > 0, UiHelper.Dpi(6), 0), 0)
+        Dim x As Integer = (Width - total) \ 2
+        If iconW > 0 Then
+            Icons.Draw(g, _iconGlyph, UiTheme.FontIcon, fore, New Rectangle(x, 0, iconW, Height))
+            x += iconW + If(hasText, gap, 0)
+        End If
+        If hasText Then
+            TextRenderer.DrawText(g, Text, Font, New Rectangle(x, 0, textW, Height), fore,
+                                  (flags And Not TextFormatFlags.HorizontalCenter) Or TextFormatFlags.Left Or TextFormatFlags.NoPadding)
+            x += textW + UiHelper.Dpi(6)
+        End If
+        If chevW > 0 Then Icons.Draw(g, Icons.ChevronDown, UiTheme.FontIconSmall, fore, New Rectangle(x, 0, chevW, Height))
     End Sub
 
     Protected Overrides Sub OnMouseEnter(e As EventArgs)

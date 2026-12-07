@@ -19,7 +19,7 @@ Public Class ucDashboard
     Public Event DataLoaded As EventHandler
 
     Private Shared ReadOnly PeriodNames As String() = {"Today", "Week", "Month", "Year"}
-    Private Const MinGridHeight96 As Integer = 740
+    Private Const MinGridHeight96 As Integer = 800
     Private Const MinContentWidth96 As Integer = 980
 
     ' Page: holds header, error notice and grid; sized in OnLayout so the UserControl can scroll it.
@@ -72,6 +72,7 @@ Public Class ucDashboard
     Private _loadedAt As DateTime?
     Private _searchText As String = ""
     Private _searchResults As List(Of RecentTransaction)
+    Private ReadOnly _trendLabels As New List(Of String)
 
     Public Sub New()
         _isAdmin = Session.IsAdmin
@@ -158,10 +159,10 @@ Public Class ucDashboard
         For i As Integer = 0 To 3
             grid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 25.0F))
         Next
-        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 21.0F))
-        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 21.0F))
-        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 28.0F))
-        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 30.0F))
+        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 20.0F))
+        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 20.0F))
+        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 26.0F))
+        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 34.0F))
         UiHelper.SetDoubleBuffered(grid)
 
         Dim gap As New Padding(UiHelper.Dpi(UiTheme.TileGap) \ 2)
@@ -177,9 +178,9 @@ Public Class ucDashboard
         kpiReceivables.Highlight = True
         kpiPayables.SetContent("Payables", Icons.Bell)
         AddHandler kpiRevenue.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.WithPeriod(NavContexts.RevenueTile, SelectedPeriod))
-        AddHandler kpiExpenses.Click, Sub(s, e) Go(AppScreen.Expenses, "Total Expenses tile")
+        AddHandler kpiExpenses.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.WithPeriod(NavContexts.ExpensesTile, SelectedPeriod))
         AddHandler kpiReceivables.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.ReceivablesTile)
-        AddHandler kpiPayables.Click, Sub(s, e) Go(AppScreen.Expenses, "Payables tile")
+        AddHandler kpiPayables.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.PayablesTile)
 
         tileTrend.Title = "Income vs Expenses"
         tileTrend.Note = "Last 6 months"
@@ -243,7 +244,7 @@ Public Class ucDashboard
         chartTrend.TextAntiAliasingQuality = TextAntiAliasingQuality.High
 
         Dim area As New ChartArea("main") With {.BackColor = UiTheme.White}
-        area.Position = New ElementPosition(0, 12, 100, 88)
+        area.Position = New ElementPosition(0, 14, 100, 86)
         With area.AxisX
             .MajorGrid.Enabled = False
             .MajorTickMark.Enabled = False
@@ -251,15 +252,17 @@ Public Class ucDashboard
             .LabelStyle.Font = UiTheme.FontSmall
             .LabelStyle.ForeColor = UiTheme.TextMuted
             .Interval = 1
-            .IsMarginVisible = False
+            .IsMarginVisible = True
         End With
         With area.AxisY
             .MajorGrid.LineColor = UiTheme.TrackOnWhite
+            .MajorGrid.LineDashStyle = ChartDashStyle.Dash
             .MajorTickMark.Enabled = False
             .LineWidth = 0
+            .IsStartedFromZero = True
             .LabelStyle.Font = UiTheme.FontSmall
             .LabelStyle.ForeColor = UiTheme.TextMuted
-            .LabelStyle.Format = "₱#,##0,K"
+            .LabelStyle.Format = "₱#,##0"
         End With
         chartTrend.ChartAreas.Add(area)
 
@@ -269,21 +272,40 @@ Public Class ucDashboard
         legend.Position = New ElementPosition(40, 0, 60, 12)
         chartTrend.Legends.Add(legend)
 
-        chartTrend.Series.Add(MakeSeries("Income", UiTheme.Navy, 215))
-        chartTrend.Series.Add(MakeSeries("Expenses", UiTheme.Gold, 200))
+        chartTrend.Series.Add(MakeSeries("Income", UiTheme.Navy))
+        chartTrend.Series.Add(MakeSeries("Expenses", UiTheme.Gold))
+        AddHandler chartTrend.GetToolTipText, AddressOf TrendToolTip
     End Sub
 
-    Private Shared Function MakeSeries(name As String, color As Color, alpha As Integer) As Series
-        Return New Series(name) With {
-            .ChartType = SeriesChartType.SplineArea,
+    Private Shared Function MakeSeries(name As String, color As Color) As Series
+        Dim s As New Series(name) With {
+            .ChartType = SeriesChartType.Column,
             .ChartArea = "main",
             .Legend = "legend",
-            .Color = Color.FromArgb(alpha, color),
-            .BorderColor = color,
+            .color = color,
+            .BorderColor = UiTheme.White,
             .BorderWidth = 2,
-            .ToolTip = "#SERIESNAME, #VALX: #VAL{₱#,##0.00}",
             .XValueType = ChartValueType.String}
+        s("PointWidth") = "0.6"
+        s("DrawSideBySide") = "True"
+        Return s
     End Function
+
+    ''' <summary>One tooltip per month: income, expenses and net.</summary>
+    Private Sub TrendToolTip(sender As Object, e As ToolTipEventArgs)
+        If e.HitTestResult.ChartElementType <> ChartElementType.DataPoint Then Return
+        Dim i As Integer = e.HitTestResult.PointIndex
+        Dim inc As Series = chartTrend.Series("Income")
+        Dim exp As Series = chartTrend.Series("Expenses")
+        If i < 0 OrElse i >= inc.Points.Count OrElse i >= exp.Points.Count Then Return
+        Dim revenue As Decimal = CDec(inc.Points(i).YValues(0))
+        Dim spent As Decimal = CDec(exp.Points(i).YValues(0))
+        Dim label As String = If(i < _trendLabels.Count, _trendLabels(i), "")
+        e.Text = label & vbLf &
+                 "Income:    " & Formatters.Peso(revenue) & vbLf &
+                 "Expenses:  " & Formatters.Peso(spent) & vbLf &
+                 "Net:       " & Formatters.Peso(revenue - spent)
+    End Sub
 
     Private Sub BuildRows()
         attentionRows.AddRange({rowBalances, rowBills, rowVerify, rowDuplicates})
@@ -309,7 +331,7 @@ Public Class ucDashboard
         rowGenerateReport.SetContent("Generate report", Icons.Reports, "Income Statement")
 
         AddHandler rowBalances.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.BalancesDue)
-        AddHandler rowBills.Click, Sub(s, e) Go(AppScreen.Expenses, "Needs attention: unpaid supplier bills")
+        AddHandler rowBills.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.UnpaidSupplierBills)
         AddHandler rowVerify.Click,
             Sub(s, e)
                 Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
@@ -322,8 +344,8 @@ Public Class ucDashboard
                 Dim target As AppScreen = If(a.DuplicateRevenue = 0 AndAlso a.DuplicateExpenses > 0, AppScreen.Expenses, AppScreen.Income)
                 Go(target, NavContexts.LikelyDuplicates)
             End Sub
-        AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, "Needs attention: journal entries to post")
-        AddHandler rowAddExpense.Click, Sub(s, e) Go(AppScreen.Expenses, "Quick action: Add operating expense")
+        AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, NavContexts.JournalsToPost)
+        AddHandler rowAddExpense.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.AddOperatingExpense)
         AddHandler rowRefreshBilling.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.RefreshFromBilling)
         AddHandler rowGenerateReport.Click, Sub(s, e) Go(AppScreen.Reports, "Quick action: Generate report")
     End Sub
@@ -547,27 +569,34 @@ Public Class ucDashboard
 
         Dim revChange As Decimal? = Formatters.PercentChange(d.Current.Revenue, d.Previous.Revenue)
         kpiRevenue.SetValues(Formatters.Peso(d.Current.Revenue), Formatters.ChangeText(revChange, d.Current.Revenue),
-                             ChangeColor(revChange, higherIsGood:=True), r.ComparisonCaption)
+                            ChangeColor(revChange, higherIsGood:=True), r.ComparisonCaption, asPill:=True)
         Dim expChange As Decimal? = Formatters.PercentChange(d.Current.Expenses, d.Previous.Expenses)
         kpiExpenses.SetValues(Formatters.Peso(d.Current.Expenses), Formatters.ChangeText(expChange, d.Current.Expenses),
-                              ChangeColor(expChange, higherIsGood:=False), r.ComparisonCaption)
+                            ChangeColor(expChange, higherIsGood:=False), r.ComparisonCaption, asPill:=True)
 
         Dim a As AttentionCounts = d.Attention
         kpiReceivables.SetValues(Formatters.Peso(a.ReceivableBalance),
-                                 Formatters.Count(a.InvoicesWithBalance, "open invoice", "open invoices"), UiTheme.DarkGold, "· to collect")
+                                 Formatters.Count(a.InvoicesWithBalance, "open invoice", "open invoices"), UiTheme.DarkGold, "to collect")
         kpiPayables.SetValues(Formatters.Peso(a.PayableBalance),
                               Formatters.Count(a.UnpaidSupplierBills, "unpaid bill", "unpaid bills"), UiTheme.TextPrimary,
-                              If(a.OverduePayables > 0, "· " & Formatters.Peso(a.OverduePayables) & " overdue", "· none overdue"))
+                                                         If(a.OverduePayables > 0, Formatters.Peso(a.OverduePayables) & " overdue", "none overdue"),
+                              noteColor:=If(a.OverduePayables > 0, CType(UiTheme.Danger, Color?), Nothing))
 
         ' Trend chart (last 6 months).
         Dim income As Series = chartTrend.Series("Income")
         Dim spent As Series = chartTrend.Series("Expenses")
         income.Points.Clear()
         spent.Points.Clear()
+        _trendLabels.Clear()
+        Dim peak As Decimal = 0D
         For Each p In d.Trend
             income.Points.AddXY(p.Label, p.Revenue)
             spent.Points.AddXY(p.Label, p.Expenses)
+            _trendLabels.Add(p.Label)
+            peak = Math.Max(peak, Math.Max(p.Revenue, p.Expenses))
         Next
+        ' Thousands ("₱50K") only once amounts are large; small amounts show in full pesos.
+        chartTrend.ChartAreas("main").AxisY.LabelStyle.Format = If(peak >= 10000D, "₱#,##0,K;-₱#,##0,K;₱0", "₱#,##0")
 
         tileTop.Note = Capitalize(r.Caption)
         barsTop.SetItems(d.TopServices, $"No verified income {r.Caption}.")
@@ -609,21 +638,24 @@ Public Class ucDashboard
                     If(a.InvoicesWithBalance > 0, Formatters.Peso(a.ReceivableBalance) & " to collect", "Every invoice is paid"))
         SetCountRow(rowBills, "Unpaid supplier bills", Icons.Bell, a.UnpaidSupplierBills,
                     If(a.UnpaidSupplierBills > 0,
-                       Formatters.Peso(a.PayableBalance) & " owed" & If(a.OverduePayables > 0, " · " & Formatters.Peso(a.OverduePayables) & " overdue", ""),
-                       "Nothing owed"))
+                                             Formatters.Peso(a.PayableBalance) & " owed",
+                                            "Nothing owed"),
+                    If(a.OverduePayables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
         Dim unverified As Integer = a.UnverifiedRevenue + a.UnverifiedExpenses
         SetCountRow(rowVerify, "Imports to verify", Icons.CheckList, unverified,
-                    If(unverified > 0, $"{a.UnverifiedRevenue} income · {a.UnverifiedExpenses} expense, not in totals yet", "All verified"))
+                                                           If(unverified > 0, $"{a.UnverifiedRevenue} income · {a.UnverifiedExpenses} expense", "All verified"),
+                    ActionRow.RowTone.Normal)
         Dim dups As Integer = a.DuplicateRevenue + a.DuplicateExpenses
         SetCountRow(rowDuplicates, "Likely duplicates", Icons.Copy, dups,
-                    If(dups > 0, $"{a.DuplicateRevenue} income · {a.DuplicateExpenses} expense to review", "None flagged"))
+                                        If(dups > 0, $"{a.DuplicateRevenue} income · {a.DuplicateExpenses} expense", "None flagged"))
         SetCountRow(rowJournals, "Journal entries to post", Icons.Journal, a.DraftJournalEntries,
                     If(a.DraftJournalEntries > 0, "Drafts don't count until posted", "No drafts waiting"))
     End Sub
 
-    Private Shared Sub SetCountRow(row As ActionRow, title As String, glyph As String, count As Integer, detail As String)
+    Private Shared Sub SetCountRow(row As ActionRow, title As String, glyph As String, count As Integer, detail As String,
+                                   Optional tone As ActionRow.RowTone = ActionRow.RowTone.Warning)
         row.SetContent(title, glyph, detail, count.ToString("#,##0", Formatters.Culture),
-                       If(count > 0, ActionRow.RowTone.Warning, ActionRow.RowTone.Done))
+                       If(count > 0, tone, ActionRow.RowTone.Done))
     End Sub
 
 #End Region

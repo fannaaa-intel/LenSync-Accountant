@@ -55,8 +55,43 @@ Public Class RoundedDropDown
         End Get
     End Property
 
+    Private _note As String = ""
+    Private _highlightActive As Boolean
+
+    ''' <summary>Muted text after the selected item (e.g. the date range after "This month").</summary>
+    <Category("Appearance"), DefaultValue("")>
+    Public Property Note As String
+        Get
+            Return _note
+        End Get
+        Set(value As String)
+            _note = If(value, "")
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>Draw the value in semibold navy while an item other than the first ("All ...") is selected.</summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property HighlightActive As Boolean
+        Get
+            Return _highlightActive
+        End Get
+        Set(value As Boolean)
+            _highlightActive = value
+            Invalidate()
+        End Set
+    End Property
+
     Protected Overrides Function DisplayText() As String
         Return SelectedItem
+    End Function
+
+    Protected Overrides Function DisplayNote() As String
+        Return _note
+    End Function
+
+    Protected Overrides Function IsActive() As Boolean
+        Return _highlightActive AndAlso _selected > 0
     End Function
 
     Protected Overrides ReadOnly Property Glyph As String

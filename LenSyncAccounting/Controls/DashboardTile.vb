@@ -65,6 +65,8 @@ End Class
 
 ''' <summary>
 ''' Small KPI tile: icon chip + title, a ₱ amount, and a detail line (a % change in green / red, or a count).
+''' Amount and detail form one block, centered under the title. A change can be drawn as a soft pill,
+''' and the note after it can be colored (red for "overdue").
 ''' Highlight = light gold tile (Receivables). Raises Click when clicked or activated with Enter / Space.
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
@@ -77,6 +79,8 @@ Public Class KpiTile
     Private _detail As String = ""
     Private _detailColor As Color = UiTheme.TextMuted
     Private _note As String = ""
+    Private _asPill As Boolean
+    Private _noteColor As Color?
     Private _highlight As Boolean
     Private _hover As Boolean
 
@@ -94,12 +98,19 @@ Public Class KpiTile
         Invalidate()
     End Sub
 
-    ''' <summary>Amount text, detail line and its color, and a muted note after the detail.</summary>
-    Public Sub SetValues(amount As String, detail As String, detailColor As Color, Optional note As String = "")
+    ''' <summary>
+    ''' Amount text, detail line and its color, and a muted note after the detail.
+    ''' asPill draws the detail as a soft colored pill (use for % changes); noteColor overrides the note color
+    ''' (e.g. red for overdue amounts).
+    ''' </summary>
+    Public Sub SetValues(amount As String, detail As String, detailColor As Color, Optional note As String = "",
+                         Optional asPill As Boolean = False, Optional noteColor As Color? = Nothing)
         _amount = If(amount, "")
         _detail = If(detail, "")
         _detailColor = detailColor
         _note = If(note, "")
+        _asPill = asPill
+        _noteColor = noteColor
         AccessibleDescription = $"{_amount}. {_detail} {_note}".Trim()
         Invalidate()
     End Sub
@@ -126,30 +137,65 @@ Public Class KpiTile
         ' Icon chip + title
         Dim chip As Integer = UiHelper.Dpi(28)
         Dim chipRect As New Rectangle(pad, pad, chip, chip)
-        Using b As New SolidBrush(If(_highlight, UiTheme.White, UiTheme.PageBackground))
-            g.FillEllipse(b, chipRect)
-        End Using
-        Icons.Draw(g, _glyph, UiTheme.FontIconSmall, If(_highlight, UiTheme.DarkGold, UiTheme.Navy), chipRect)
-        Dim titleLeft As Integer = chipRect.Right + UiHelper.Dpi(8)
+        ' Narrow tiles (seven in a row on the Expenses screen at 1366 px) leave the chip out so the title fits.
+        Dim showChip As Boolean = UiHelper.TextWidth(g, _title, UiTheme.FontLabel) <= Width - pad * 2 - chip - UiHelper.Dpi(8)
+        Dim titleLeft As Integer = pad
+        If showChip Then
+            Using b As New SolidBrush(If(_highlight, UiTheme.White, UiTheme.PageBackground))
+                g.FillEllipse(b, chipRect)
+            End Using
+            Icons.Draw(g, _glyph, UiTheme.FontIconSmall, If(_highlight, UiTheme.DarkGold, UiTheme.Navy), chipRect)
+            titleLeft = chipRect.Right + UiHelper.Dpi(8)
+        End If
         TextRenderer.DrawText(g, _title, UiTheme.FontLabel, New Rectangle(titleLeft, pad, Math.Max(0, Width - pad - titleLeft), chip),
                               If(_highlight, UiTheme.DarkGold, UiTheme.TextMuted),
                               TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
 
-        ' Amount and detail sit at the bottom, so extra height opens up space under the title.
-        Dim detailH As Integer = UiTheme.FontSmall.Height
-        Dim amountH As Integer = UiTheme.FontAmountTile.Height
-        Dim bottom As Integer = Height - UiHelper.Dpi(14)
-        Dim detailTop As Integer = bottom - detailH
-        Dim amountTop As Integer = Math.Max(chipRect.Bottom + UiHelper.Dpi(4), detailTop - amountH - UiHelper.Dpi(2))
-        TextRenderer.DrawText(g, _amount, UiTheme.FontAmountTile, New Rectangle(pad - UiHelper.Dpi(1), amountTop, w, amountH), UiTheme.TextPrimary,
+        ' Amount + detail line form one block, centered in the space under the title (no empty gap).
+        Dim amountFont As Font = UiTheme.FontAmountTile
+        If UiHelper.TextWidth(g, _amount, amountFont) > w Then amountFont = UiTheme.FontAmountTileSmall
+        Dim amountH As Integer = amountFont.Height
+        Dim lineH As Integer = UiTheme.FontLabel.Height
+        Dim gapY As Integer = UiHelper.Dpi(8)
+        Dim hasLine As Boolean = _detail.Length > 0 OrElse _note.Length > 0
+        Dim blockH As Integer = amountH + If(hasLine, gapY + lineH, 0)
+        Dim areaTop As Integer = chipRect.Bottom
+        Dim areaH As Integer = Height - UiHelper.Dpi(12) - areaTop
+        Dim blockTop As Integer = Math.Max(areaTop + UiHelper.Dpi(2), areaTop + (areaH - blockH) \ 2)
+
+        TextRenderer.DrawText(g, _amount, amountFont, New Rectangle(pad - UiHelper.Dpi(1), blockTop, w, amountH), UiTheme.TextPrimary,
                               TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding)
-        Dim flags As TextFormatFlags = TextFormatFlags.SingleLine Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding
-        Dim detailW As Integer = If(_detail.Length > 0, UiHelper.TextWidth(g, _detail, UiTheme.FontLabel), 0)
-        TextRenderer.DrawText(g, _detail, UiTheme.FontLabel, New Rectangle(pad, detailTop, w, detailH), _detailColor, flags)
-        If _note.Length > 0 Then
-            Dim noteLeft As Integer = pad + detailW + If(detailW > 0, UiHelper.Dpi(6), 0)
-            TextRenderer.DrawText(g, _note, UiTheme.FontSmall, New Rectangle(noteLeft, detailTop, Math.Max(0, Width - pad - noteLeft), detailH),
-                                  If(_highlight, UiTheme.DarkGold, UiTheme.TextMuted), flags Or TextFormatFlags.EndEllipsis)
+
+        If hasLine Then
+            Dim lineTop As Integer = blockTop + amountH + gapY
+            Dim x As Integer = pad
+            Dim flags As TextFormatFlags = TextFormatFlags.SingleLine Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.VerticalCenter
+
+            If _detail.Length > 0 Then
+                Dim dw As Integer = UiHelper.TextWidth(g, _detail, UiTheme.FontLabel)
+                If _asPill Then
+                    Dim ph As Integer = lineH + UiHelper.Dpi(4)
+                    Dim pw As Integer = dw + UiHelper.Dpi(16)
+                    Dim pillRect As New Rectangle(x, lineTop - UiHelper.Dpi(2), pw, ph)
+                    Using path = UiHelper.RoundedRect(pillRect, ph / 2.0F)
+                        Using b As New SolidBrush(UiHelper.Blend(_detailColor, If(_highlight, UiTheme.LightGold, UiTheme.White), 0.88F))
+                            g.FillPath(b, path)
+                        End Using
+                    End Using
+                    TextRenderer.DrawText(g, _detail, UiTheme.FontLabel, pillRect, _detailColor, flags Or TextFormatFlags.HorizontalCenter)
+                    x += pw + UiHelper.Dpi(8)
+                Else
+                    TextRenderer.DrawText(g, _detail, UiTheme.FontLabel, New Rectangle(x, lineTop, dw + UiHelper.Dpi(2), lineH), _detailColor, flags)
+                    x += dw + UiHelper.Dpi(8)
+                End If
+            End If
+
+            If _note.Length > 0 Then
+                Dim noteFont As Font = If(_noteColor.HasValue, UiTheme.FontLabel, UiTheme.FontSmall)
+                Dim noteColor As Color = If(_noteColor.HasValue, _noteColor.Value, If(_highlight, UiTheme.DarkGold, UiTheme.TextMuted))
+                TextRenderer.DrawText(g, _note, noteFont, New Rectangle(x, lineTop, Math.Max(0, Width - pad - x), lineH),
+                                      noteColor, flags Or TextFormatFlags.EndEllipsis)
+            End If
         End If
 
         ' Hover / keyboard focus outline.

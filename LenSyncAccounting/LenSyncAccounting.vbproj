@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -97,6 +97,16 @@
     <Compile Include="Controls\RoundedTextBox.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\StatBand.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\FilterBar.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Controls\ThemedMenu.vb" />
+    <Compile Include="Controls\ToggleSwitch.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\NoticeBar.vb">
       <SubType>Component</SubType>
     </Compile>
@@ -139,20 +149,29 @@
     <Compile Include="Controls\RoundedDropDown.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\DetailFields.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\RoundedDatePicker.vb">
       <SubType>Component</SubType>
     </Compile>
 
     <!-- Models -->
+    <Compile Include="Models\ActionRefusedException.vb" />
     <Compile Include="Models\AuthResults.vb" />
     <Compile Include="Models\DashboardData.vb" />
+    <Compile Include="Models\ExpenseModels.vb" />
+    <Compile Include="Models\JournalModels.vb" />
     <Compile Include="Models\RevenueModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
     <Compile Include="Models\User.vb" />
 
     <!-- Data -->
+    <Compile Include="Data\AccountingPeriods.vb" />
     <Compile Include="Data\DashboardRepository.vb" />
     <Compile Include="Data\Db.vb" />
+    <Compile Include="Data\ExpenseRepository.vb" />
+    <Compile Include="Data\JournalRepository.vb" />
     <Compile Include="Data\ReportRules.vb" />
     <Compile Include="Data\RevenueRepository.vb" />
     <Compile Include="Data\NotificationRepository.vb" />
@@ -161,6 +180,7 @@
     <Compile Include="Data\UserRepository.vb" />
 
     <!-- Services -->
+    <Compile Include="Services\AttachmentService.vb" />
     <Compile Include="Services\AuditService.vb" />
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\EmailService.vb" />
@@ -214,6 +234,21 @@
     </Compile>
 
     <!-- Income monitoring (Phase 4) -->
+    <Compile Include="Forms\Expenses\ucExpenses.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\ucJournalEntries.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmAddOperatingExpense.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmExpenseDetails.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmExpenseAdjustment.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\Revenue\ucRevenue.vb">
       <SubType>UserControl</SubType>
     </Compile>

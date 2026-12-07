@@ -2,39 +2,36 @@ Imports System.Drawing.Drawing2D
 Imports System.Globalization
 
 ''' <summary>
-''' Log-in window (maximized, full navy). Layout follows the login form of the LenSync billing app:
-''' a brand panel on the left (lens rings, gold viewfinder frame, LENSYNC wordmark, studio name and
-''' address at the bottom) and the sign-in form on the right ("LOG IN" / "Welcome back", Username,
-''' Password with a Caps Lock hint, message, Log in, Forgot password?). Here the form sits in a white
-''' rounded card on navy, and adds what the spec asks for: show/hide password, Remember me, Clear,
-''' and a Sign up link.
+''' Log-in window (maximized), split screen:
+''' - left: the LenSync brand panel (navy gradient with soft glows, logo, headline, what the system
+'''   does, and the studio's name / address / logo in a frosted card at the bottom);
+''' - right: a clean white pane with the sign-in form: Username and Password (with icons, a focus halo
+'''   and an eye button to show / hide the password), Remember me switch, Forgot password link,
+'''   Log in + Clear, and a Sign up link.
 ''' The studio's name, address and logo come from studio_settings.
 ''' This form is the application's main form: it hides while frmMain is open and comes back on logout.
 ''' </summary>
 Public Class frmLogin
     Inherits frmBaseWindow
 
-    Private Const FormWidth96 As Integer = 360
-    Private Const CardPad96 As Integer = 40
+    Private Const FormWidth96 As Integer = 380
     Private Const Heading As String = "Welcome back"
-    Private Shared ReadOnly Subtitle As String = $"Log in with your {AppInfo.ProductName} account to continue."
+    Private Shared ReadOnly Subtitle As String = $"Log in to your {AppInfo.ProductName} account to continue."
 
     Private ReadOnly pnlBrand As New BrandPanel()
     Private ReadOnly pnlPane As New Panel()
     Private ReadOnly ntcDevMode As New NoticeBar()
-    Private ReadOnly cardLogin As New RoundedPanel()
+    Private ReadOnly pnlForm As New Panel()
     Private ReadOnly lblUsername As New Label()
     Private ReadOnly lblPassword As New Label()
     Private ReadOnly lblCaps As New Label()
     Private ReadOnly txtUsername As New RoundedTextBox()
     Private ReadOnly txtPassword As New RoundedTextBox()
-    Private ReadOnly chkShowPassword As New CheckBox()
-    Private ReadOnly chkRememberMe As New CheckBox()
+    Private ReadOnly chkRememberMe As New ToggleSwitch()
+    Private ReadOnly lnkForgotPassword As New LinkLabel()
     Private ReadOnly ntcMessage As New NoticeBar()
     Private ReadOnly btnLogin As New RoundedButton()
-    Private ReadOnly btnForgotPassword As New RoundedButton()
-    Private ReadOnly btnClear As New RoundedButton()
-    Private ReadOnly pnlDivider As New Panel()
+
     Private ReadOnly lblNoAccount As New Label()
     Private ReadOnly lnkSignUp As New LinkLabel()
     Private ReadOnly lblFooter As New Label()
@@ -44,101 +41,92 @@ Public Class frmLogin
     Private _busy As Boolean
     Private _noticeShown As Boolean
     Private _shakeStart As DateTime
-    Private _headingTop As Integer
     Private _subtitleTop As Integer
     Private _subtitleHeight As Integer
+    Private _dividerTop As Integer
 
     Public Sub New()
         SuspendLayout()
         AutoScaleMode = AutoScaleMode.None   ' every size below goes through UiHelper.Dpi
         Text = AppInfo.ProductTitle
-        BackColor = UiTheme.Navy
+        BackColor = UiTheme.White
         KeyPreview = True
         BuildControls()
         ResumeLayout(False)
     End Sub
 
     Private Sub BuildControls()
-        pnlPane.BackColor = UiTheme.Navy
+        pnlPane.BackColor = UiTheme.White
         pnlPane.AutoScroll = True
-        cardLogin.BackColor = UiTheme.White
-        cardLogin.BorderWidth = 0
-        cardLogin.Radius = 20
-        AddHandler cardLogin.Paint, AddressOf PaintCardHeader
+        pnlForm.BackColor = UiTheme.White
+        UiHelper.SetDoubleBuffered(pnlForm)
+        AddHandler pnlForm.Paint, AddressOf PaintFormHeader
 
         StyleCaption(lblUsername, "Username")
         StyleCaption(lblPassword, "Password")
         lblCaps.Text = "Caps Lock is on"
         lblCaps.Font = UiTheme.FontLabel
         lblCaps.ForeColor = UiTheme.DarkGold
+        lblCaps.BackColor = UiTheme.White
         lblCaps.TextAlign = ContentAlignment.BottomRight
         lblCaps.Visible = False
 
-        txtUsername.PlaceholderText = "Your username"
+        For Each txt In {txtUsername, txtPassword}
+            txt.FocusRing = True
+            txt.SoftFill = True
+            txt.Radius = 12
+        Next
+        txtUsername.IconGlyph = Icons.Account
+        txtUsername.PlaceholderText = "Enter your username"
         txtUsername.MaxLength = 50
-        txtPassword.PlaceholderText = "Your password"
+        txtPassword.IconGlyph = Icons.Lock
+        txtPassword.PlaceholderText = "Enter your password"
         txtPassword.MaxLength = PasswordPolicy.MaxLength
         txtPassword.UseSystemPasswordChar = True
+        txtPassword.ShowPasswordToggle = True
 
-        For Each chk In {chkShowPassword, chkRememberMe}
-            chk.AutoSize = True
-            chk.Font = UiTheme.FontSmall
-            chk.ForeColor = UiTheme.TextPrimary
-            chk.BackColor = UiTheme.White
-            chk.Cursor = Cursors.Hand
-        Next
-        chkShowPassword.Text = "Show password"
         chkRememberMe.Text = "Remember me"
+        chkRememberMe.BackColor = UiTheme.White
 
-        btnLogin.Text = "Log in"
+        StyleLink(lnkForgotPassword, "Forgot password?")
+        StyleLink(lnkSignUp, "Create an account")
+
+        btnLogin.Text = "Log in   " & ChrW(&H2192)
         btnLogin.ButtonStyle = RoundedButtonStyle.Primary
-        btnForgotPassword.Text = "Forgot password?"
-        btnForgotPassword.ButtonStyle = RoundedButtonStyle.Ghost
-        btnClear.Text = "Clear"
-        btnClear.ButtonStyle = RoundedButtonStyle.Ghost
+        btnLogin.Radius = 12
 
-        pnlDivider.BackColor = UiTheme.CardBorder
-        lblNoAccount.Text = "Don't have an account?"
+
+        lblNoAccount.Text = $"New to {AppInfo.ProductName}?"
         lblNoAccount.Font = UiTheme.FontSmall
         lblNoAccount.ForeColor = UiTheme.TextMuted
+        lblNoAccount.BackColor = UiTheme.White
         lblNoAccount.AutoSize = True
-        lnkSignUp.Text = "Sign up"
-        lnkSignUp.Font = UiTheme.FontLabel
-        lnkSignUp.AutoSize = True
-        lnkSignUp.LinkColor = UiTheme.DarkGold
-        lnkSignUp.ActiveLinkColor = UiTheme.Navy
-        lnkSignUp.VisitedLinkColor = UiTheme.DarkGold
-        lnkSignUp.LinkBehavior = LinkBehavior.HoverUnderline
 
         lblFooter.Font = UiTheme.FontSmall
-        lblFooter.ForeColor = UiTheme.TextOnNavyMuted
-        lblFooter.BackColor = UiTheme.Navy
+        lblFooter.ForeColor = UiTheme.TextMuted
+        lblFooter.BackColor = UiTheme.White
         lblFooter.TextAlign = ContentAlignment.MiddleCenter
         lblFooter.AutoEllipsis = True
 
-        ' Control order follows the reference form; the extras (checkboxes, Clear, Sign up) slot in after.
-        cardLogin.Controls.AddRange(New Control() {lblUsername, lblCaps, txtUsername, lblPassword, txtPassword,
-                                                   chkShowPassword, chkRememberMe, ntcMessage, btnLogin,
-                                                   btnForgotPassword, btnClear, pnlDivider, lblNoAccount, lnkSignUp})
-        pnlPane.Controls.AddRange(New Control() {ntcDevMode, cardLogin, lblFooter})
+        pnlForm.Controls.AddRange(New Control() {lblUsername, txtUsername, lblPassword, lblCaps, txtPassword,
+                                                 chkRememberMe, lnkForgotPassword, ntcMessage, btnLogin,
+                                                 lblNoAccount, lnkSignUp})
+        pnlPane.Controls.AddRange(New Control() {ntcDevMode, pnlForm, lblFooter})
         Controls.Add(pnlPane)
         Controls.Add(pnlBrand)
 
         txtUsername.TabIndex = 0
         txtPassword.TabIndex = 1
-        chkShowPassword.TabIndex = 2
-        chkRememberMe.TabIndex = 3
+        chkRememberMe.TabIndex = 2
+        lnkForgotPassword.TabIndex = 3
         btnLogin.TabIndex = 4
-        btnForgotPassword.TabIndex = 5
-        btnClear.TabIndex = 6
-        lnkSignUp.TabIndex = 7
+        lnkSignUp.TabIndex = 5
         AcceptButton = btnLogin
 
         AddHandler btnLogin.Click, Sub(s, e) DoLogin()
-        AddHandler btnClear.Click, Sub(s, e) ClearFields()
-        AddHandler btnForgotPassword.Click, Sub(s, e) OpenForgotPassword()
+
+        AddHandler lnkForgotPassword.LinkClicked, Sub(s, e) OpenForgotPassword()
         AddHandler lnkSignUp.LinkClicked, Sub(s, e) OpenSignUp()
-        AddHandler chkShowPassword.CheckedChanged, Sub(s, e) txtPassword.UseSystemPasswordChar = Not chkShowPassword.Checked
         AddHandler txtPassword.KeyUp, Sub(s, e) UpdateCapsHint()
         AddHandler txtPassword.InnerTextBox.Enter, Sub(s, e) UpdateCapsHint()
         AddHandler txtPassword.InnerTextBox.Leave, Sub(s, e) lblCaps.Visible = False
@@ -152,8 +140,21 @@ Public Class frmLogin
         lbl.Text = text
         lbl.Font = UiTheme.FontLabel
         lbl.ForeColor = UiTheme.TextPrimary
+        lbl.BackColor = UiTheme.White
         lbl.AutoSize = False
         lbl.TextAlign = ContentAlignment.BottomLeft
+    End Sub
+
+    Private Shared Sub StyleLink(lnk As LinkLabel, text As String)
+        lnk.Text = text
+        lnk.Font = UiTheme.FontLabel
+        lnk.AutoSize = True
+        lnk.BackColor = UiTheme.White
+        lnk.LinkColor = UiTheme.DarkGold
+        lnk.ActiveLinkColor = UiTheme.Navy
+        lnk.VisitedLinkColor = UiTheme.DarkGold
+        lnk.DisabledLinkColor = UiTheme.TextDisabled
+        lnk.LinkBehavior = LinkBehavior.HoverUnderline
     End Sub
 
 #Region "Layout"
@@ -163,98 +164,101 @@ Public Class frmLogin
         If pnlBrand Is Nothing Then Return
         Dim w As Integer = ClientSize.Width
         Dim h As Integer = ClientSize.Height
-        ' Same split as the reference: brand panel 44% of the width, at least 340 px.
-        Dim brandW As Integer = Math.Max(UiHelper.Dpi(340), CInt(w * 0.44))
+        ' Brand panel takes 46% of the width, at least 340 px; the form gets the rest.
+        Dim brandW As Integer = Math.Max(UiHelper.Dpi(340), CInt(w * 0.46))
         pnlBrand.Bounds = New Rectangle(0, 0, brandW, h)
         pnlPane.Bounds = New Rectangle(brandW, 0, Math.Max(0, w - brandW), h)
         LayoutPane()
     End Sub
 
-    ''' <summary>Positions everything inside the card, then centers the card in the right-hand pane.</summary>
+    ''' <summary>Positions everything inside the form block, then centers the block in the right-hand pane.</summary>
     Private Sub LayoutPane()
-        If pnlPane Is Nothing OrElse cardLogin Is Nothing Then Return
+        If pnlPane Is Nothing OrElse pnlForm Is Nothing Then Return
         Dim fw As Integer = UiHelper.Dpi(FormWidth96)
-        Dim pad As Integer = UiHelper.Dpi(CardPad96)
+        Dim ring As Integer = txtUsername.FocusRingWidth   ' inputs draw their focus halo inside their bounds
+        Dim x As Integer = ring                            ' left edge of the visible column
 
-        ' Header (painted): caption, heading, subtitle.
-        Dim y As Integer = pad
-        _headingTop = y + UiTheme.FontCaption.Height + UiHelper.Dpi(10)
-        _subtitleTop = _headingTop + UiTheme.FontTitleLarge.Height + UiHelper.Dpi(2)
+        ' Header (painted): heading and subtitle.
+        _subtitleTop = UiTheme.FontTitleLarge.Height + UiHelper.Dpi(6)
         _subtitleHeight = TextRenderer.MeasureText(Subtitle, UiTheme.FontBody, New Size(fw, 0),
                                                    TextFormatFlags.WordBreak Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding).Height
-        y = _subtitleTop + _subtitleHeight + UiHelper.Dpi(22)
+        Dim y As Integer = _subtitleTop + _subtitleHeight + UiHelper.Dpi(30)
 
-        Dim labelH As Integer = UiTheme.FontLabel.Height + UiHelper.Dpi(4)
-        Dim fieldH As Integer = UiHelper.Dpi(42)
-        lblUsername.Bounds = New Rectangle(pad, y, fw, labelH)
-        txtUsername.Bounds = New Rectangle(pad, y + labelH + UiHelper.Dpi(4), fw, fieldH)
-        y = txtUsername.Bottom + UiHelper.Dpi(14)
-        lblPassword.Bounds = New Rectangle(pad, y, fw \ 2, labelH)
-        lblCaps.Bounds = New Rectangle(pad + fw \ 2, y, fw - fw \ 2, labelH)
-        txtPassword.Bounds = New Rectangle(pad, y + labelH + UiHelper.Dpi(4), fw, fieldH)
-        y = txtPassword.Bottom + UiHelper.Dpi(10)
-        chkShowPassword.Location = New Point(pad, y)
-        chkRememberMe.Location = New Point(pad + fw - chkRememberMe.Width, y)
-        y = Math.Max(chkShowPassword.Bottom, chkRememberMe.Bottom) + UiHelper.Dpi(16)
+        Dim labelH As Integer = UiTheme.FontLabel.Height + UiHelper.Dpi(2)
+        Dim fieldH As Integer = UiHelper.Dpi(46) + ring * 2
+        lblUsername.Bounds = New Rectangle(x, y, fw, labelH)
+        txtUsername.Bounds = New Rectangle(x - ring, lblUsername.Bottom + UiHelper.Dpi(7) - ring, fw + ring * 2, fieldH)
+        y = txtUsername.Bottom - ring + UiHelper.Dpi(18)
+        lblPassword.Bounds = New Rectangle(x, y, fw \ 2, labelH)
+        lblCaps.Bounds = New Rectangle(x + fw \ 2, y, fw - fw \ 2, labelH)
+        txtPassword.Bounds = New Rectangle(x - ring, lblPassword.Bottom + UiHelper.Dpi(7) - ring, fw + ring * 2, fieldH)
+        y = txtPassword.Bottom - ring + UiHelper.Dpi(16)
+
+        chkRememberMe.Size = chkRememberMe.PreferredSize
+        Dim rowH As Integer = Math.Max(chkRememberMe.Height, lnkForgotPassword.Height)
+        chkRememberMe.Location = New Point(x - UiHelper.Dpi(2), y + (rowH - chkRememberMe.Height) \ 2)
+        lnkForgotPassword.Location = New Point(x + fw - lnkForgotPassword.Width, y + (rowH - lnkForgotPassword.Height) \ 2)
+        y += rowH + UiHelper.Dpi(24)
 
         If _noticeShown Then
-            ntcMessage.Bounds = New Rectangle(pad, y, fw, ntcMessage.PreferredHeightFor(fw))
-            y = ntcMessage.Bottom + UiHelper.Dpi(14)
+            ntcMessage.Bounds = New Rectangle(x, y, fw, ntcMessage.PreferredHeightFor(fw))
+            y = ntcMessage.Bottom + UiHelper.Dpi(16)
         End If
 
-        btnLogin.Bounds = New Rectangle(pad, y, fw, UiHelper.Dpi(44))
-        y = btnLogin.Bottom + UiHelper.Dpi(8)
-        Dim half As Integer = (fw - UiHelper.Dpi(8)) \ 2
-        btnForgotPassword.Bounds = New Rectangle(pad, y, half, UiHelper.Dpi(38))
-        btnClear.Bounds = New Rectangle(pad + fw - half, y, half, UiHelper.Dpi(38))
-        y = btnForgotPassword.Bottom + UiHelper.Dpi(14)
+        Dim buttonH As Integer = UiHelper.Dpi(48)
 
-        pnlDivider.Bounds = New Rectangle(pad, y, fw, Math.Max(1, UiHelper.Dpi(1)))
-        y = pnlDivider.Bottom + UiHelper.Dpi(14)
-        Dim rowW As Integer = lblNoAccount.Width + UiHelper.Dpi(4) + lnkSignUp.Width
-        Dim rowX As Integer = pad + (fw - rowW) \ 2
-        Dim rowH As Integer = Math.Max(lblNoAccount.Height, lnkSignUp.Height)
-        lblNoAccount.Location = New Point(rowX, y + (rowH - lblNoAccount.Height) \ 2)
-        lnkSignUp.Location = New Point(lblNoAccount.Right + UiHelper.Dpi(4), y + (rowH - lnkSignUp.Height) \ 2)
-        y += rowH + pad - UiHelper.Dpi(8)
+        btnLogin.Bounds = New Rectangle(x, y, fw, buttonH)
 
-        Dim cardW As Integer = fw + pad * 2
-        Dim cardH As Integer = y
+        y = btnLogin.Bottom + UiHelper.Dpi(28)
 
-        ' Pane: optional DEV MODE banner on top, footer at the bottom, card centered in between.
+        _dividerTop = y   ' painted
+        y += UiHelper.Dpi(24)
+        Dim linkW As Integer = lblNoAccount.Width + UiHelper.Dpi(4) + lnkSignUp.Width
+        Dim linkX As Integer = x + (fw - linkW) \ 2
+        Dim linkH As Integer = Math.Max(lblNoAccount.Height, lnkSignUp.Height)
+        lblNoAccount.Location = New Point(linkX, y + (linkH - lblNoAccount.Height) \ 2)
+        lnkSignUp.Location = New Point(lblNoAccount.Right + UiHelper.Dpi(4), y + (linkH - lnkSignUp.Height) \ 2)
+        y += linkH
+
+        Dim blockW As Integer = fw + ring * 2
+        Dim blockH As Integer = y + ring
+
+        ' Pane: optional DEV MODE banner on top, footer at the bottom, form centered in between.
         Dim paneW As Integer = pnlPane.ClientSize.Width
         Dim paneH As Integer = pnlPane.ClientSize.Height
-        Dim margin As Integer = UiHelper.Dpi(24)
+        Dim margin As Integer = UiHelper.Dpi(28)
         Dim top As Integer = margin
         If ntcDevMode.Visible OrElse EmailService.IsDevMode Then
-            Dim bannerW As Integer = Math.Min(paneW - margin * 2, cardW + UiHelper.Dpi(120))
+            Dim bannerW As Integer = Math.Min(paneW - margin * 2, blockW + UiHelper.Dpi(120))
             ntcDevMode.Bounds = New Rectangle((paneW - bannerW) \ 2, margin, bannerW, ntcDevMode.PreferredHeightFor(bannerW))
             top = ntcDevMode.Bottom + UiHelper.Dpi(16)
         End If
         Dim footerH As Integer = UiTheme.FontSmall.Height + UiHelper.Dpi(8)
         Dim usable As Integer = paneH - top - footerH - margin
-        Dim cardTop As Integer = top + Math.Max(0, (usable - cardH) \ 2)
-        Dim cardLeft As Integer = Math.Max(margin, (paneW - cardW) \ 2)
+        Dim blockTop As Integer = top + Math.Max(0, (usable - blockH) \ 2)
+        Dim blockLeft As Integer = Math.Max(margin, (paneW - blockW) \ 2)
         If tmrShake.Enabled Then
-            cardLogin.Size = New Size(cardW, cardH)
-            cardLogin.Top = cardTop
+            pnlForm.Size = New Size(blockW, blockH)
+            pnlForm.Top = blockTop
         Else
-            cardLogin.Bounds = New Rectangle(cardLeft, cardTop, cardW, cardH)
+            pnlForm.Bounds = New Rectangle(blockLeft, blockTop, blockW, blockH)
         End If
-        lblFooter.Bounds = New Rectangle(margin, Math.Max(cardLogin.Bottom + margin, paneH - footerH - margin \ 2),
+        lblFooter.Bounds = New Rectangle(margin, Math.Max(pnlForm.Bottom + margin, paneH - footerH - margin \ 2),
                                          Math.Max(0, paneW - margin * 2), footerH)
-        cardLogin.Invalidate()
+        pnlForm.Invalidate()
     End Sub
 
-    Private Sub PaintCardHeader(sender As Object, e As PaintEventArgs)
+    Private Sub PaintFormHeader(sender As Object, e As PaintEventArgs)
         Dim g As Graphics = e.Graphics
-        Dim pad As Integer = UiHelper.Dpi(CardPad96)
+        Dim ring As Integer = txtUsername.FocusRingWidth
         Dim fw As Integer = UiHelper.Dpi(FormWidth96)
-        UiHelper.DrawSpaced(g, "LOG IN", UiTheme.FontCaption, UiTheme.DarkGold, pad, pad, UiHelper.Dpi(2.6F))
-        TextRenderer.DrawText(g, Heading, UiTheme.FontTitleLarge, New Point(pad - UiHelper.Dpi(2), _headingTop), UiTheme.TextPrimary,
+        TextRenderer.DrawText(g, Heading, UiTheme.FontTitleLarge, New Point(ring - UiHelper.Dpi(2), 0), UiTheme.TextPrimary,
                               TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding)
-        TextRenderer.DrawText(g, Subtitle, UiTheme.FontBody, New Rectangle(pad, _subtitleTop, fw, _subtitleHeight + UiHelper.Dpi(4)),
+        TextRenderer.DrawText(g, Subtitle, UiTheme.FontBody, New Rectangle(ring, _subtitleTop, fw, _subtitleHeight + UiHelper.Dpi(4)),
                               UiTheme.TextMuted, TextFormatFlags.WordBreak Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding)
+        Using p As New Pen(UiTheme.CardBorder, Math.Max(1.0F, UiHelper.Dpi(1.0F)))
+            g.DrawLine(p, ring, _dividerTop, ring + fw, _dividerTop)
+        End Using
     End Sub
 
 #End Region
@@ -371,6 +375,7 @@ Public Class frmLogin
     Private Sub ClearFields()
         txtUsername.Clear()
         txtPassword.Clear()
+        txtPassword.ConcealPassword()
         txtUsername.HasError = False
         txtPassword.HasError = False
         HideNotice()
@@ -461,8 +466,9 @@ Public Class frmLogin
     Private Sub SetBusy(busy As Boolean)
         _busy = busy
         btnLogin.Enabled = Not busy
-        btnForgotPassword.Enabled = Not busy
-        btnClear.Enabled = Not busy
+        lnkForgotPassword.Enabled = Not busy
+        chkRememberMe.Enabled = Not busy
+
         lnkSignUp.Enabled = Not busy
         txtUsername.Enabled = Not busy
         txtPassword.Enabled = Not busy
@@ -540,14 +546,14 @@ Public Class frmLogin
     End Sub
 
     Private Sub ShakeTick(sender As Object, e As EventArgs)
-        Dim restX As Integer = Math.Max(UiHelper.Dpi(24), (pnlPane.ClientSize.Width - cardLogin.Width) \ 2)
+        Dim restX As Integer = Math.Max(UiHelper.Dpi(24), (pnlPane.ClientSize.Width - pnlForm.Width) \ 2)
         Dim t As Double = (DateTime.Now - _shakeStart).TotalMilliseconds / 420.0
         If t >= 1 Then
             tmrShake.Stop()
-            cardLogin.Left = restX
+            pnlForm.Left = restX
             Return
         End If
-        cardLogin.Left = restX + CInt(Math.Sin(t * Math.PI * 6) * UiHelper.Dpi(8) * (1 - t))
+        pnlForm.Left = restX + CInt(Math.Sin(t * Math.PI * 6) * UiHelper.Dpi(8) * (1 - t))
     End Sub
 
 #End Region
@@ -563,20 +569,31 @@ Public Class frmLogin
 #Region "Brand panel"
 
     ''' <summary>
-    ''' Navy panel: concentric lens rings that settle inward as the screen opens, a gold viewfinder
-    ''' frame, the lens mark and LENSYNC wordmark, and the studio's logo, name and address at the bottom.
+    ''' Left half of the login screen. A navy gradient with soft gold and blue glows, faint lens rings and
+    ''' a dot grid (cached in a bitmap, redrawn only on resize); over it the LenSync logo and date, a
+    ''' headline, what the system does, and the studio's logo / name / address in a frosted card.
+    ''' Everything fades in and rises into place, one piece after another, when the screen opens.
     ''' </summary>
     Private NotInheritable Class BrandPanel
         Inherits Control
 
-        Private Const Motto As String = "INCOME · EXPENSES · REPORTS"
-        Private Const Tagline As String = "Accounting management system for photography studios"
+        Private Const Eyebrow As String = "ACCOUNTING FOR PHOTO STUDIOS"
+        Private Const HeadlineTop As String = "Every peso,"
+        Private Const HeadlineBottom As String = "in sharp focus."
+        Private Const Tagline As String = "Income, expenses and financial reports for your studio, kept accurate and in one place."
+        Private Shared ReadOnly Features As String()() = {
+            New String() {Icons.Income, "Income monitoring", "Payments from billing, verified before they count."},
+            New String() {Icons.Expenses, "Expense tracking", "Inventory purchases and operating costs together."},
+            New String() {Icons.Reports, "Financial reports", "Statements built from posted records, ready to export."}
+        }
+
         Private ReadOnly _anim As New Timer With {.Interval = 15}
         Private _start As DateTime
-        Private _t As Double = 1
+        Private _t As Double            ' 0..1 over the opening animation; stays 1 afterwards
         Private _studio As String = ""
         Private _address As String = ""
         Private _logo As Image
+        Private _background As Bitmap
 
         Public Sub New()
             SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
@@ -585,7 +602,7 @@ Public Class frmLogin
             BackColor = UiTheme.Navy
             AddHandler _anim.Tick,
                 Sub(s, e)
-                    _t = Math.Min(1.0, (DateTime.Now - _start).TotalMilliseconds / 700.0)
+                    _t = Math.Min(1.0, (DateTime.Now - _start).TotalMilliseconds / 1100.0)
                     If _t >= 1 Then _anim.Stop()
                     Invalidate()
                 End Sub
@@ -605,106 +622,276 @@ Public Class frmLogin
             Invalidate()
         End Sub
 
-        Private Shared Function EaseOut(t As Double) As Double
-            Return 1 - Math.Pow(1 - t, 3)
+        ''' <summary>Eased progress of one element that starts <paramref name="delay"/> into the animation.</summary>
+        Private Function Progress(delay As Double) As Single
+            Dim x As Double = Math.Max(0.0, Math.Min(1.0, (_t - delay) / 0.5))
+            Return CSng(1 - Math.Pow(1 - x, 3))
         End Function
+
+        ''' <summary>A color faded in from the navy behind it (GDI text has no alpha).</summary>
+        Private Shared Function Fade(c As Color, p As Single) As Color
+            Return UiHelper.Blend(UiTheme.Navy, c, p)
+        End Function
+
+        Private Shared Function Rise(p As Single) As Integer
+            Return CInt((1 - p) * UiHelper.Dpi(16))
+        End Function
+
+#Region "Background"
+
+        Protected Overrides Sub OnSizeChanged(e As EventArgs)
+            MyBase.OnSizeChanged(e)
+            _background?.Dispose()
+            _background = Nothing
+        End Sub
+
+        Private Sub EnsureBackground()
+            Dim w As Integer = Width, h As Integer = Height
+            If w <= 0 OrElse h <= 0 Then Return
+            If _background IsNot Nothing AndAlso _background.Width = w AndAlso _background.Height = h Then Return
+            _background?.Dispose()
+            _background = New Bitmap(w, h)
+            Using g As Graphics = Graphics.FromImage(_background)
+                g.SmoothingMode = SmoothingMode.AntiAlias
+                Using lg As New LinearGradientBrush(New Rectangle(0, 0, w, h), UiTheme.NavyDeep, UiTheme.NavyLift,
+                                                    LinearGradientMode.ForwardDiagonal)
+                    lg.InterpolationColors = New ColorBlend() With {
+                        .Colors = {UiTheme.NavyDeep, UiTheme.Navy, UiTheme.NavyLift},
+                        .Positions = {0.0F, 0.55F, 1.0F}}
+                    g.FillRectangle(lg, 0, 0, w, h)
+                End Using
+
+                Dim big As Single = Math.Max(w, h)
+                DrawGlow(g, New PointF(w * 0.95F, h * 0.05F), big * 0.55F, UiTheme.Gold, 52)
+                DrawGlow(g, New PointF(w * 0.02F, h * 1.0F), big * 0.6F, UiTheme.SecondaryBlue, 120)
+
+                ' Lens rings, bottom-right, mostly outside the panel; one of them gold.
+                Dim c As New PointF(w * 1.02F, h * 0.92F)
+                Dim baseR As Single = Math.Min(w, h)
+                For i As Integer = 0 To 5
+                    Dim r As Single = baseR * (0.14F + i * 0.1F)
+                    Dim ringColor As Color = If(i = 2, Color.FromArgb(70, UiTheme.Gold), Color.FromArgb(22, UiTheme.White))
+                    Using p As New Pen(ringColor, If(i = 2, UiHelper.Dpi(1.5F), 1.0F))
+                        g.DrawEllipse(p, c.X - r, c.Y - r, r * 2, r * 2)
+                    End Using
+                Next
+
+                ' Dot grid that fades out towards the bottom-left.
+                Dim stepPx As Integer = UiHelper.Dpi(22)
+                Dim dot As Single = UiHelper.Dpi(1.6F)
+                Using b As New SolidBrush(UiTheme.White)
+                    For y As Integer = stepPx \ 2 To h Step stepPx
+                        For x As Integer = stepPx \ 2 To w Step stepPx
+                            Dim a As Integer = CInt(34 * (x / CSng(w)) * (1 - y / CSng(h)))
+                            If a < 3 Then Continue For
+                            b.Color = Color.FromArgb(a, UiTheme.White)
+                            g.FillEllipse(b, x - dot / 2, y - dot / 2, dot, dot)
+                        Next
+                    Next
+                End Using
+            End Using
+        End Sub
+
+        Private Shared Sub DrawGlow(g As Graphics, center As PointF, radius As Single, glowColor As Color, alpha As Integer)
+            Using path As New GraphicsPath()
+                path.AddEllipse(center.X - radius, center.Y - radius, radius * 2, radius * 2)
+                Using b As New PathGradientBrush(path)
+                    b.CenterPoint = center
+                    b.CenterColor = Color.FromArgb(alpha, glowColor)
+                    b.SurroundColors = {Color.FromArgb(0, glowColor)}
+                    ' Ease the falloff so the glow has no visible edge.
+                    b.Blend = New Blend() With {.Factors = {0.0F, 0.25F, 0.65F, 1.0F}, .Positions = {0.0F, 0.4F, 0.75F, 1.0F}}
+                    g.FillPath(b, path)
+                End Using
+            End Using
+        End Sub
+
+#End Region
 
         Protected Overrides Sub OnPaint(e As PaintEventArgs)
             Dim g As Graphics = e.Graphics
-            g.Clear(UiTheme.Navy)
+            EnsureBackground()
+            If _background IsNot Nothing Then g.DrawImageUnscaled(_background, 0, 0) Else g.Clear(UiTheme.Navy)
             g.SmoothingMode = SmoothingMode.AntiAlias
             g.InterpolationMode = InterpolationMode.HighQualityBicubic
+
             Dim w As Integer = Width
             Dim h As Integer = Height
-            Dim k As Double = EaseOut(_t)
-            Dim c As New PointF(w / 2.0F, h * 0.4F)
+            Dim pad As Integer = If(w < UiHelper.Dpi(520), UiHelper.Dpi(36), UiHelper.Dpi(64))
+            Dim contentW As Integer = Math.Max(0, Math.Min(w - pad * 2, UiHelper.Dpi(470)))
+            Const oneLine As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or
+                                               TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
 
-            ' Lens rings: they settle inward as the screen opens (a focus pull).
-            Dim baseR As Single = Math.Min(w, h) * 0.36F
-            For i As Integer = 0 To 4
-                Dim r As Single = baseR * (1 - i * 0.16F) + CSng(UiHelper.Dpi(30.0F) * (1 - k))
-                Using p As New Pen(Color.FromArgb(CInt(255 * k), UiTheme.NavyBorder), If(i = 0, UiHelper.Dpi(1.5F), 1.0F))
-                    g.DrawEllipse(p, c.X - r, c.Y - r, r * 2, r * 2)
-                End Using
-            Next
-
-            ' Gold viewfinder frame; its corners grow in.
-            Dim inset As Single = UiHelper.Dpi(32.0F)
-            Dim arm As Single = CSng(UiHelper.Dpi(30.0F) * k)
-            If arm > 0.5F Then DrawViewfinder(g, New RectangleF(inset, inset, w - inset * 2, h - inset * 2), UiTheme.Gold, arm, UiHelper.Dpi(2.0F))
-
-            ' Captions in the top corners; the motto gives way on a narrow panel.
-            Dim capTop As Single = inset + UiHelper.Dpi(18)
+            ' 1) Logo lockup top-left, today's date top-right.
+            Dim top As Integer = UiHelper.Dpi(48)
+            Dim pLogo As Single = Progress(0)
+            Dim markS As Integer = UiHelper.Dpi(42)
+            DrawAppMark(g, New Rectangle(pad, top, markS, markS), pLogo)
+            Dim wordX As Integer = pad + markS + UiHelper.Dpi(14)
+            Dim wordW As Integer = UiHelper.TextWidth(g, AppInfo.ProductName, UiTheme.FontBrand)
+            TextRenderer.DrawText(g, AppInfo.ProductName, UiTheme.FontBrand, New Rectangle(wordX, top, wordW + UiHelper.Dpi(4), markS),
+                                  Fade(UiTheme.White, pLogo), oneLine Or TextFormatFlags.VerticalCenter)
             Dim tracking As Single = UiHelper.Dpi(2.0F)
             Dim today As String = DateTime.Now.ToString("ddd · dd MMM yyyy", CultureInfo.GetCultureInfo("en-US")).ToUpperInvariant()
             Dim todayW As Single = UiHelper.MeasureSpaced(g, today, UiTheme.FontCaption, tracking)
-            Dim mottoW As Single = UiHelper.MeasureSpaced(g, Motto, UiTheme.FontCaption, tracking)
-            If mottoW + todayW + UiHelper.Dpi(24) <= w - inset * 2 - UiHelper.Dpi(36) Then
-                UiHelper.DrawSpaced(g, Motto, UiTheme.FontCaption, UiTheme.TextOnNavyMuted, inset + UiHelper.Dpi(18), capTop, tracking)
+            If wordX + wordW + UiHelper.Dpi(24) + todayW <= w - pad Then
+                UiHelper.DrawSpaced(g, today, UiTheme.FontCaption, Fade(UiTheme.Gold, pLogo), w - pad - todayW,
+                                    top + (markS - UiTheme.FontCaption.Height) / 2.0F, tracking)
             End If
-            UiHelper.DrawSpaced(g, today, UiTheme.FontCaption, UiTheme.Gold, w - inset - UiHelper.Dpi(18) - todayW, capTop, tracking)
 
-            ' Lens mark centered on the rings; wordmark and tagline under it.
-            Dim markS As Single = UiHelper.Dpi(58.0F)
-            DrawLensMark(g, New RectangleF(c.X - markS / 2, c.Y - markS / 2, markS, markS), UiTheme.White, UiTheme.Gold, UiHelper.Dpi(2.0F))
-            Dim wordTop As Integer = CInt(c.Y + markS / 2 + UiHelper.Dpi(30))
-            UiHelper.DrawSpaced(g, AppInfo.ProductName.ToUpperInvariant(), UiTheme.FontTitleLarge, UiTheme.White, c.X, wordTop,
-                                UiHelper.Dpi(9.0F), centered:=True)
-            Dim tagRect As New Rectangle(CInt(inset * 2), wordTop + UiTheme.FontTitleLarge.Height + UiHelper.Dpi(10),
-                                         CInt(w - inset * 4), UiTheme.FontBody.Height * 2 + 4)
-            TextRenderer.DrawText(g, Tagline, UiTheme.FontBody, tagRect, UiTheme.TextOnNavyMuted,
-                                  TextFormatFlags.HorizontalCenter Or TextFormatFlags.WordBreak Or TextFormatFlags.NoPrefix)
+            ' 2) Studio card at the bottom (from studio_settings).
+            Dim cardH As Integer = UiHelper.Dpi(72)
+            Dim cardBottom As Integer = h - UiHelper.Dpi(44)
+            Dim hasStudio As Boolean = _studio.Length > 0 OrElse _logo IsNot Nothing
+            Dim areaBottom As Integer = cardBottom - UiHelper.Dpi(32)
+            If hasStudio Then
+                Dim pCard As Single = Progress(0.5)
+                Dim cardRect As New Rectangle(pad, cardBottom - cardH + Rise(pCard), Math.Min(contentW, UiHelper.Dpi(380)), cardH)
+                DrawStudioCard(g, cardRect, pCard)
+                areaBottom = cardBottom - cardH - UiHelper.Dpi(32)
+            End If
+            Dim areaTop As Integer = top + markS + UiHelper.Dpi(32)
+            Dim avail As Integer = areaBottom - areaTop
 
-            ' Studio logo, name and address, bottom-left inside the frame (from studio_settings).
-            Dim left As Integer = CInt(inset + UiHelper.Dpi(18))
-            Dim bottom As Integer = CInt(h - inset - UiHelper.Dpi(18))
-            Dim addrH As Integer = If(_address.Length > 0, UiTheme.FontSmall.Height, 0)
-            Dim nameH As Integer = If(_studio.Length > 0, UiTheme.FontBodyBold.Height, 0)
-            Dim textLeft As Integer = left
-            If _logo IsNot Nothing Then
-                Dim logoS As Integer = UiHelper.Dpi(48)
-                Dim logoTop As Integer = bottom - Math.Max(logoS, nameH + addrH)
-                Dim scale As Single = Math.Min(logoS / CSng(_logo.Width), logoS / CSng(_logo.Height))
-                Dim lw As Integer = CInt(_logo.Width * scale), lh As Integer = CInt(_logo.Height * scale)
-                g.DrawImage(_logo, New Rectangle(left + (logoS - lw) \ 2, logoTop + (logoS - lh) \ 2, lw, lh))
-                textLeft = left + logoS + UiHelper.Dpi(12)
-                bottom = logoTop + (logoS + nameH + addrH) \ 2
+            ' 3) Hero block, centered in the space between. The big headline steps down on a narrow
+            '    panel; the feature list, then the tagline, give way on a short one.
+            Dim headFont As Font = UiTheme.FontDisplay
+            If Math.Max(UiHelper.TextWidth(g, HeadlineTop, headFont), UiHelper.TextWidth(g, HeadlineBottom, headFont)) > contentW Then
+                headFont = UiTheme.FontTitleLarge
             End If
-            Dim textW As Integer = CInt(w - inset - UiHelper.Dpi(18)) - textLeft
-            Dim nameTop As Integer = bottom - addrH - nameH
-            If nameH > 0 Then
-                TextRenderer.DrawText(g, _studio, UiTheme.FontBodyBold, New Rectangle(textLeft, nameTop, textW, nameH), UiTheme.White,
-                                      TextFormatFlags.NoPrefix Or TextFormatFlags.EndEllipsis Or TextFormatFlags.SingleLine)
+            Dim lineH As Integer = headFont.Height
+            Dim eyebrowH As Integer = UiTheme.FontCaption.Height
+            Dim bodyH As Integer = TextRenderer.MeasureText(g, Tagline, UiTheme.FontBody, New Size(contentW, 0),
+                                                           TextFormatFlags.WordBreak Or TextFormatFlags.NoPrefix).Height
+            Dim rowH As Integer = UiHelper.Dpi(44)
+            Dim rowGap As Integer = UiHelper.Dpi(16)
+            Dim featuresH As Integer = Features.Length * rowH + (Features.Length - 1) * rowGap
+            Dim heroH As Integer = eyebrowH + UiHelper.Dpi(16) + lineH * 2
+            Dim showBody As Boolean = heroH + UiHelper.Dpi(18) + bodyH <= avail
+            If showBody Then heroH += UiHelper.Dpi(18) + bodyH
+            Dim showFeatures As Boolean = heroH + UiHelper.Dpi(40) + featuresH <= avail
+            If showFeatures Then heroH += UiHelper.Dpi(40) + featuresH
+            Dim y As Integer = areaTop + Math.Max(0, (avail - heroH) \ 2)
+
+            Dim p As Single = Progress(0.08)
+            UiHelper.DrawSpaced(g, Eyebrow, UiTheme.FontCaption, Fade(UiTheme.Gold, p), pad, y + Rise(p), tracking)
+            y += eyebrowH + UiHelper.Dpi(16)
+
+            p = Progress(0.14)
+            TextRenderer.DrawText(g, HeadlineTop, headFont, New Rectangle(pad - UiHelper.Dpi(2), y + Rise(p), contentW, lineH),
+                                  Fade(UiTheme.White, p), oneLine)
+            TextRenderer.DrawText(g, HeadlineBottom, headFont, New Rectangle(pad - UiHelper.Dpi(2), y + lineH + Rise(p), contentW, lineH),
+                                  Fade(UiTheme.Gold, p), oneLine)
+            y += lineH * 2
+
+            If showBody Then
+                y += UiHelper.Dpi(18)
+                p = Progress(0.22)
+                TextRenderer.DrawText(g, Tagline, UiTheme.FontBody, New Rectangle(pad, y + Rise(p), contentW, bodyH),
+                                      Fade(UiTheme.TextOnNavyMuted, p), TextFormatFlags.WordBreak Or TextFormatFlags.NoPrefix)
+                y += bodyH
             End If
-            If addrH > 0 Then
-                TextRenderer.DrawText(g, _address, UiTheme.FontSmall, New Rectangle(textLeft, nameTop + nameH, textW, addrH), UiTheme.TextOnNavyMuted,
-                                      TextFormatFlags.NoPrefix Or TextFormatFlags.EndEllipsis Or TextFormatFlags.SingleLine)
+
+            If showFeatures Then
+                y += UiHelper.Dpi(40)
+                For i As Integer = 0 To Features.Length - 1
+                    p = Progress(0.3 + i * 0.08)
+                    DrawFeature(g, Features(i), New Rectangle(pad, y + Rise(p), contentW, rowH), p)
+                    y += rowH + rowGap
+                Next
             End If
         End Sub
 
-        ''' <summary>Four L-shaped corners of a camera viewfinder.</summary>
-        Private Shared Sub DrawViewfinder(g As Graphics, r As RectangleF, color As Color, arm As Single, stroke As Single)
-            Using p As New Pen(color, stroke) With {.StartCap = LineCap.Square, .EndCap = LineCap.Square}
-                g.DrawLines(p, {New PointF(r.Left, r.Top + arm), New PointF(r.Left, r.Top), New PointF(r.Left + arm, r.Top)})
-                g.DrawLines(p, {New PointF(r.Right - arm, r.Top), New PointF(r.Right, r.Top), New PointF(r.Right, r.Top + arm)})
-                g.DrawLines(p, {New PointF(r.Right, r.Bottom - arm), New PointF(r.Right, r.Bottom), New PointF(r.Right - arm, r.Bottom)})
-                g.DrawLines(p, {New PointF(r.Left + arm, r.Bottom), New PointF(r.Left, r.Bottom), New PointF(r.Left, r.Bottom - arm)})
+        ''' <summary>The app mark: a gold rounded square with a navy lens (two rings and a glint).</summary>
+        Private Shared Sub DrawAppMark(g As Graphics, r As Rectangle, p As Single)
+            Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(r.X, r.Y, r.Width, r.Height), UiHelper.Dpi(12.0F))
+                Using b As New SolidBrush(Fade(UiTheme.Gold, p))
+                    g.FillPath(b, path)
+                End Using
             End Using
-        End Sub
-
-        ''' <summary>The lens mark: two rings inside viewfinder brackets.</summary>
-        Private Shared Sub DrawLensMark(g As Graphics, r As RectangleF, color As Color, bracketColor As Color, stroke As Single)
-            DrawViewfinder(g, r, bracketColor, r.Width * 0.28F, stroke)
-            Using pen As New Pen(color, stroke)
-                Dim cx As Single = r.X + r.Width / 2, cy As Single = r.Y + r.Height / 2
-                Dim d1 As Single = r.Width * 0.52F, d2 As Single = r.Width * 0.24F
+            Dim cx As Single = r.X + r.Width / 2.0F, cy As Single = r.Y + r.Height / 2.0F
+            Dim d1 As Single = r.Width * 0.56F, d2 As Single = r.Width * 0.24F
+            Using pen As New Pen(UiTheme.Navy, UiHelper.Dpi(2.2F))
                 g.DrawEllipse(pen, cx - d1 / 2, cy - d1 / 2, d1, d1)
                 g.DrawEllipse(pen, cx - d2 / 2, cy - d2 / 2, d2, d2)
             End Using
+            Dim dot As Single = UiHelper.Dpi(4.0F)
+            Using b As New SolidBrush(UiTheme.Navy)
+                g.FillEllipse(b, r.X + r.Width * 0.76F - dot / 2, r.Y + r.Height * 0.24F - dot / 2, dot, dot)
+            End Using
+        End Sub
+
+        ''' <summary>A rounded frosted-glass rectangle (alpha scaled by the fade-in).</summary>
+        Private Shared Sub DrawGlass(g As Graphics, r As Rectangle, radius As Single, p As Single)
+            Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(r.X, r.Y, r.Width - 1, r.Height - 1), radius)
+                Using b As New SolidBrush(Color.FromArgb(CInt(UiTheme.GlassOnNavy.A * p), UiTheme.GlassOnNavy))
+                    g.FillPath(b, path)
+                End Using
+                Using pen As New Pen(Color.FromArgb(CInt(UiTheme.GlassBorderOnNavy.A * p), UiTheme.GlassBorderOnNavy), 1.0F)
+                    g.DrawPath(pen, path)
+                End Using
+            End Using
+        End Sub
+
+        Private Shared Sub DrawFeature(g As Graphics, feature As String(), r As Rectangle, p As Single)
+            Dim chip As New Rectangle(r.X, r.Y, r.Height, r.Height)
+            DrawGlass(g, chip, UiHelper.Dpi(12.0F), p)
+            Icons.Draw(g, feature(0), UiTheme.FontIcon, Fade(UiTheme.Gold, p), chip)
+            Dim textX As Integer = chip.Right + UiHelper.Dpi(16)
+            Dim textW As Integer = Math.Max(0, r.Right - textX)
+            Dim titleH As Integer = UiTheme.FontBodyBold.Height
+            Dim descH As Integer = UiTheme.FontSmall.Height
+            Dim textTop As Integer = r.Y + (r.Height - titleH - descH - UiHelper.Dpi(2)) \ 2
+            Const flags As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or
+                                             TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+            TextRenderer.DrawText(g, feature(1), UiTheme.FontBodyBold, New Rectangle(textX, textTop, textW, titleH),
+                                  Fade(UiTheme.White, p), flags)
+            TextRenderer.DrawText(g, feature(2), UiTheme.FontSmall, New Rectangle(textX, textTop + titleH + UiHelper.Dpi(2), textW, descH),
+                                  Fade(UiTheme.TextOnNavyMuted, p), flags)
+        End Sub
+
+        ''' <summary>Studio logo (or a camera glyph), name and address in a frosted card.</summary>
+        Private Sub DrawStudioCard(g As Graphics, r As Rectangle, p As Single)
+            DrawGlass(g, r, UiHelper.Dpi(16.0F), p)
+            Dim inner As Integer = UiHelper.Dpi(14)
+            Dim logoS As Integer = r.Height - inner * 2
+            Dim logoRect As New Rectangle(r.X + inner, r.Y + inner, logoS, logoS)
+            If _logo IsNot Nothing Then
+                Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(logoRect.X, logoRect.Y, logoS, logoS), UiHelper.Dpi(10.0F))
+                    Using b As New SolidBrush(Fade(UiTheme.White, p))
+                        g.FillPath(b, path)
+                    End Using
+                End Using
+                Dim fit As Integer = logoS - UiHelper.Dpi(8)
+                Dim scale As Single = Math.Min(fit / CSng(_logo.Width), fit / CSng(_logo.Height))
+                Dim lw As Integer = CInt(_logo.Width * scale), lh As Integer = CInt(_logo.Height * scale)
+                g.DrawImage(_logo, New Rectangle(logoRect.X + (logoS - lw) \ 2, logoRect.Y + (logoS - lh) \ 2, lw, lh))
+            Else
+                DrawGlass(g, logoRect, UiHelper.Dpi(10.0F), p)
+                Icons.Draw(g, Icons.Camera, UiTheme.FontIcon, Fade(UiTheme.Gold, p), logoRect)
+            End If
+
+            Dim textX As Integer = logoRect.Right + UiHelper.Dpi(14)
+            Dim textW As Integer = Math.Max(0, r.Right - inner - textX)
+            Dim nameH As Integer = If(_studio.Length > 0, UiTheme.FontBodyBold.Height, 0)
+            Dim addrH As Integer = If(_address.Length > 0, UiTheme.FontSmall.Height, 0)
+            Dim textTop As Integer = r.Y + (r.Height - nameH - addrH - If(addrH > 0, UiHelper.Dpi(2), 0)) \ 2
+            Const flags As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or
+                                             TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+            If nameH > 0 Then
+                TextRenderer.DrawText(g, _studio, UiTheme.FontBodyBold, New Rectangle(textX, textTop, textW, nameH), Fade(UiTheme.White, p), flags)
+            End If
+            If addrH > 0 Then
+                TextRenderer.DrawText(g, _address, UiTheme.FontSmall, New Rectangle(textX, textTop + nameH + UiHelper.Dpi(2), textW, addrH),
+                                      Fade(UiTheme.TextOnNavyMuted, p), flags)
+            End If
         End Sub
 
         Protected Overrides Sub Dispose(disposing As Boolean)
-            If disposing Then _anim.Dispose()
+            If disposing Then
+                _anim.Dispose()
+                _background?.Dispose()
+            End If
             MyBase.Dispose(disposing)
         End Sub
 

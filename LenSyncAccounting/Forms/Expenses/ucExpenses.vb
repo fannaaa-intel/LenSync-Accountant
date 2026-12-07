@@ -1,0 +1,1412 @@
+Imports System.ComponentModel
+Imports MySql.Data.MySqlClient
+
+''' <summary>
+''' Expense Monitoring, Phase 5. Purchases imported from the Inventory System (IntegrationService) and
+''' operating expenses entered here. Page (top to bottom): header (caption, title, subline; Add Operating
+''' Expense, Refresh from Inventory, Journal Entries (admin), Export menu (Export, Print), Close icon), a
+''' notice bar, the summary row (one band with the seven figures, the Daily / Weekly / Monthly / Annual list
+''' beside it), then the records card: All / Inventory / Operating tabs with Details / Verify / More, one
+''' filter bar (search, dates, category, method, payment status, review), the grid and its counts.
+''' Actions: Details and Verify as buttons; Source (purchase record or receipt), History, Flag / Unflag for
+''' everyone and Edit, Adjust, Delete for the administrator only (hidden for Staff AND re-checked by the
+''' repository) in the More menu, which right-click on a row opens too.
+''' Totals follow ReportRules (verified + posted journal lines), so they match the dashboard; Unpaid uses
+''' v_supplier_payables like the dashboard's Payables tile. Loads off the UI thread.
+''' </summary>
+Public Class ucExpenses
+    Inherits UserControl
+
+    ''' <summary>Close was pressed: the shell goes back to the dashboard.</summary>
+    Public Event CloseRequested As EventHandler
+    ''' <summary>Journal Entries was pressed (administrator).</summary>
+    Public Event JournalRequested As EventHandler
+    Public Event DataLoaded As EventHandler
+
+    Private Shared ReadOnly PresetNames As String() =
+        {"Today", "This week", "This month", "This year (fiscal)", "Last 30 days", "All dates", "Custom"}
+    Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance"}
+    Private Shared ReadOnly ReviewNames As String() = {"All reviews", "Unverified", "Verified", "Duplicates", "Deleted"}
+    Private Shared ReadOnly SourceNames As String() = {"All expenses", "Inventory purchases", "Operating expenses"}
+    Private Const AllCategories As String = "All categories"
+    Private Const AllMethods As String = "All methods"
+
+    Private Const MinContentWidth96 As Integer = 1140
+    Private Const PadX96 As Integer = 24
+    Private Const TopPad96 As Integer = 18
+    Private Const BottomPad96 As Integer = 18
+    Private Const Gap96 As Integer = 16
+    Private Const SummaryHeight96 As Integer = 136
+    Private Const PeriodWidth96 As Integer = 290
+    Private Const CardMinHeight96 As Integer = 340
+    Private Const CardPad96 As Integer = 16
+    Private Const FieldHeight96 As Integer = 40
+    Private Const FilterHeight96 As Integer = 44
+    Private Const ToolbarHeight96 As Integer = 38
+
+    ' Segments of the summary band.
+    Private Const SegTotal As Integer = 0
+    Private Const SegPaid As Integer = 1
+    Private Const SegPartial As Integer = 2
+    Private Const SegUnpaid As Integer = 3
+    Private Const SegTransactions As Integer = 4
+    Private Const SegCategory As Integer = 5
+
+    Private ReadOnly pnlPage As New Panel()
+
+    ' Header
+    Private ReadOnly btnAdd As New RoundedButton()
+    Private ReadOnly btnRefresh As New RoundedButton()
+    Private ReadOnly btnJournal As New RoundedButton()   ' administrators only
+    Private ReadOnly btnExport As New RoundedButton()    ' opens mnuExport (Export, Print)
+
+    Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
+    Private ReadOnly ntcNotice As New NoticeBar()
+
+    ' Summary band and period totals
+    Private ReadOnly bandSummary As New StatBand()
+    Private ReadOnly stripTotals As New PeriodTotalsStrip()
+
+    ' Records card: source tabs + actions, one filter bar, the grid.
+    Private ReadOnly card As New RoundedPanel()
+    Private ReadOnly swSource As New SegmentedSwitch()
+    Private ReadOnly barFilters As New FilterBar()
+    Private ReadOnly txtSearch As New RoundedTextBox()
+    Private ReadOnly cboDate As New RoundedDropDown()
+    Private ReadOnly dtpFrom As New RoundedDatePicker()
+    Private ReadOnly dtpTo As New RoundedDatePicker()
+    Private ReadOnly cboCategory As New RoundedDropDown()
+    Private ReadOnly cboMethod As New RoundedDropDown()
+    Private ReadOnly cboStatus As New RoundedDropDown()
+    Private ReadOnly cboReview As New RoundedDropDown()
+    Private ReadOnly btnClear As New RoundedButton()
+    Private ReadOnly btnDetails As New RoundedButton()
+    Private ReadOnly btnVerify As New RoundedButton()
+    Private ReadOnly btnMore As New RoundedButton()      ' opens mnuActions without Details / Verify
+    Private ReadOnly dgvExpenses As New ThemedGrid()
+
+    ' Row actions: the More button and right-click on the grid.
+    Private ReadOnly mnuActions As ContextMenuStrip = ThemedMenu.Create()
+    Private mnuDetails As ToolStripMenuItem
+    Private mnuVerify As ToolStripMenuItem
+    Private mnuSource As ToolStripMenuItem
+    Private mnuHistory As ToolStripMenuItem
+    Private mnuFlag As ToolStripMenuItem
+    Private mnuEdit As ToolStripMenuItem                 ' administrators only
+    Private mnuAdjust As ToolStripMenuItem               ' administrators only
+    Private mnuDelete As ToolStripMenuItem               ' administrators only
+    Private _menuFromGrid As Boolean
+    Private _selectionRight As Integer
+
+    Private ReadOnly tips As New ToolTip()
+    Private ReadOnly searchTimer As New System.Windows.Forms.Timer() With {.Interval = 400}
+
+    Private ReadOnly _isAdmin As Boolean
+    Private ReadOnly _context As String
+    Private _studioName As String
+    Private _data As ExpensePageData
+    Private _filter As ExpenseFilter
+    Private _loadVersion As Integer
+    Private _loading As Boolean
+    Private _loadedAt As DateTime?
+    Private _optionsLoaded As Boolean
+    Private _refreshing As Boolean
+    Private _busy As Boolean
+    Private _autoRefreshPending As Boolean
+    Private _autoAddPending As Boolean
+    Private _suppressFilterEvents As Boolean
+    Private _customFrom As Date = Date.Today
+    Private _customTo As Date = Date.Today
+    Private _headerTextRight As Integer
+
+    Public Sub New(Optional context As String = Nothing, Optional studioName As String = "")
+        _isAdmin = Session.IsAdmin
+        _context = If(context, "")
+        _studioName = If(studioName, "")
+        SuspendLayout()
+        AutoScaleMode = AutoScaleMode.None
+        BackColor = UiTheme.PageBackground
+        Font = UiTheme.FontBody
+        DoubleBuffered = True
+        AutoScroll = True
+        Padding = Padding.Empty
+
+        pnlPage.BackColor = UiTheme.PageBackground
+        pnlPage.Margin = Padding.Empty
+        UiHelper.SetDoubleBuffered(pnlPage)
+        AddHandler pnlPage.Paint, AddressOf PaintHeader
+
+        BuildHeader()
+        BuildSummary()
+        BuildCard()
+        Controls.Add(pnlPage)
+
+        _suppressFilterEvents = True
+        cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.Month)
+        cboStatus.SelectedIndex = 0
+        cboReview.SelectedIndex = 0
+        swSource.SelectedIndex = 0
+        _suppressFilterEvents = False
+        ApplyContext()
+        ApplySourceColumns()
+        ArrangeTabOrder()
+        ResumeLayout(False)
+    End Sub
+
+#Region "Public members (shell, tests and render tool)"
+
+    Public ReadOnly Property Data As ExpensePageData
+        Get
+            Return _data
+        End Get
+    End Property
+
+    Public ReadOnly Property CurrentFilter As ExpenseFilter
+        Get
+            Return _filter
+        End Get
+    End Property
+
+    Public ReadOnly Property IsLoading As Boolean
+        Get
+            Return _loading
+        End Get
+    End Property
+
+    Public ReadOnly Property SelectedPreset As ucRevenue.DatePreset
+        Get
+            Return CType(Math.Max(0, cboDate.SelectedIndex), ucRevenue.DatePreset)
+        End Get
+    End Property
+
+    Public Sub SetPreset(preset As ucRevenue.DatePreset)
+        SelectPreset(preset)
+    End Sub
+
+    ''' <summary>All / Inventory / Operating tab.</summary>
+    <Browsable(False), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)>
+    Public Property SourceTab As ExpenseSource
+        Get
+            Return CType(Math.Max(0, swSource.SelectedIndex), ExpenseSource)
+        End Get
+        Set(value As ExpenseSource)
+            swSource.SelectedIndex = CInt(value)
+        End Set
+    End Property
+
+    ''' <summary>Selects the grid row of an expense (render tool), True when found.</summary>
+    Public Function SelectRecord(transactionNo As String) As Boolean
+        For Each row As DataGridViewRow In dgvExpenses.Rows
+            Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
+            If r IsNot Nothing AndAlso r.TransactionNo = transactionNo Then
+                dgvExpenses.ClearSelection()
+                dgvExpenses.CurrentCell = row.Cells(0)
+                row.Selected = True
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+#End Region
+
+#Region "Build"
+
+    Private Sub BuildHeader()
+        SetupButton(btnAdd, "Add Operating Expense", RoundedButtonStyle.Primary,
+                    "Record rent, utilities, salaries and other costs that aren't in the Inventory System (Ctrl+N)")
+        btnAdd.IconGlyph = Icons.Add
+        SetupButton(btnRefresh, "Refresh from Inventory", RoundedButtonStyle.Secondary,
+                    "Import new purchases from the Inventory System (already imported ones are skipped)")
+        btnRefresh.IconGlyph = Icons.Refresh
+        SetupButton(btnJournal, "Journal Entries", RoundedButtonStyle.Secondary, "Administrator: post, reverse or void adjustment entries")
+        btnJournal.IconGlyph = Icons.Journal
+        SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the list")
+        btnExport.IconGlyph = Icons.Download
+        btnExport.ShowChevron = True
+
+
+        ThemedMenu.AddItem(mnuExport, "Export to Excel or PDF…", Icons.Download, Sub() ShowPhase6("Export"))
+        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() ShowPhase6("Print"))
+        AddHandler btnAdd.Click, Sub(s, e) AddExpense()
+        AddHandler btnRefresh.Click, Sub(s, e) RunRefresh()
+        AddHandler btnJournal.Click, Sub(s, e) OpenJournal()
+        AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
+
+        btnJournal.Visible = _isAdmin
+
+        ntcNotice.Visible = False
+        ntcNotice.Cursor = Cursors.Hand
+        tips.SetToolTip(ntcNotice, "Click to dismiss")
+        AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
+
+        pnlPage.Controls.AddRange(New Control() {btnAdd, btnRefresh, btnJournal, btnExport, ntcNotice})
+    End Sub
+
+    Private Sub SetupButton(b As RoundedButton, text As String, style As RoundedButtonStyle, tip As String)
+        b.Text = text
+        b.ButtonStyle = style
+        b.AccessibleName = text
+        If Not String.IsNullOrEmpty(tip) Then tips.SetToolTip(b, tip)
+    End Sub
+
+    Private Sub BuildSummary()
+        bandSummary.AddSegment("Total Expenses", Icons.Expenses,
+                               "Verified expenses plus posted journal adjustments for the dates (same as the dashboard's Expenses)")
+        bandSummary.AddSegment("Paid", Icons.CheckList, "Verified, fully paid bills dated in the range (their full amount)")
+        bandSummary.AddSegment("Partially Paid", Icons.Document, "Verified, partly paid bills dated in the range (full amount; still owed in the detail)")
+        bandSummary.AddSegment("Payables", Icons.Bell,
+                               "Everything still owed, any date, verified or not (same as the dashboard's Payables). Click to list the bills.",
+                               clickable:=True, highlight:=True)
+        bandSummary.AddSegment("Transactions", Icons.ArrowOut, "Verified expense transactions that add to the total, and the average expense per transaction")
+        bandSummary.AddSegment("Top Category", Icons.Reports, "Category with the most expenses in the range (journal adjustments included)")
+        bandSummary.SetAll("—", "Loading…")
+        AddHandler bandSummary.SegmentClicked,
+            Sub(i)
+                If i = SegUnpaid Then ShowPayables()
+            End Sub
+        pnlPage.Controls.Add(bandSummary)
+
+        stripTotals.Title = "Expense totals"
+        tips.SetToolTip(stripTotals, "Click a period to filter the list to it")
+        AddHandler stripTotals.SegmentClicked, Sub(i) SelectPreset(CType(i, ucRevenue.DatePreset))
+        pnlPage.Controls.Add(stripTotals)
+    End Sub
+
+    Private Sub BuildCard()
+        card.BackColor = UiTheme.White
+        card.Radius = UiTheme.RadiusTile
+        UiHelper.SetDoubleBuffered(card)
+        AddHandler card.Paint, AddressOf PaintCard
+
+        swSource.Items = SourceNames
+        swSource.AccessibleName = "Source"
+        tips.SetToolTip(swSource, "Inventory purchases come from the Inventory System (corrected with Adjust); " &
+                                  "operating expenses are entered here (Edit until verified, Adjust after)")
+        AddHandler swSource.SelectedIndexChanged,
+            Sub(s, e)
+                ApplySourceColumns()
+                OnFilterChanged()
+            End Sub
+
+        ' One filter bar: search | dates (| from | to while Custom) | category | method | status | review.
+        txtSearch.Borderless = True
+        txtSearch.IconGlyph = Icons.Search
+        txtSearch.PlaceholderText = "Search supplier, transaction ID, reference or item"
+        txtSearch.MaxLength = 100
+        txtSearch.AccessibleName = "Search"
+        AddHandler txtSearch.TextChanged,
+            Sub(s, e)
+                If _suppressFilterEvents Then Return
+                searchTimer.Stop()
+                searchTimer.Start()
+            End Sub
+        AddHandler txtSearch.KeyDown, AddressOf SearchKeyDown
+        AddHandler searchTimer.Tick, Sub(s, e) Reload()
+
+        cboDate.Items = PresetNames
+        cboDate.AccessibleName = "Dates"
+        cboDate.IconGlyph = Icons.Calendar
+        AddHandler cboDate.SelectedIndexChanged, Sub(s, e) OnPresetChanged()
+        dtpFrom.AccessibleName = "From date"
+        dtpTo.AccessibleName = "To date"
+        AddHandler dtpFrom.ValuePicked, Sub(s, e) OnDatePicked(fromChanged:=True)
+        AddHandler dtpTo.ValuePicked, Sub(s, e) OnDatePicked(fromChanged:=False)
+        tips.SetToolTip(dtpFrom, "From")
+        tips.SetToolTip(dtpTo, "To (inclusive)")
+
+        cboCategory.Items = {AllCategories}
+        cboCategory.SelectedIndex = 0
+        cboCategory.AccessibleName = "Category"
+        cboCategory.IconGlyph = Icons.Tag
+        cboMethod.Items = {AllMethods}
+        cboMethod.SelectedIndex = 0
+        cboMethod.AccessibleName = "Payment method"
+        cboMethod.IconGlyph = Icons.Wallet
+        cboStatus.Items = StatusNames
+        cboStatus.AccessibleName = "Payment status"
+        cboStatus.IconGlyph = Icons.CheckList
+        tips.SetToolTip(cboStatus, "Payment status (With balance = everything still owed: the Payables)")
+        cboReview.Items = ReviewNames
+        cboReview.AccessibleName = "Review"
+        cboReview.IconGlyph = Icons.Shield
+        tips.SetToolTip(cboReview, "Unverified and duplicate rows don't count in any total until they are verified")
+        For Each c In New RoundedDropDown() {cboCategory, cboMethod, cboStatus, cboReview}
+            c.HighlightActive = True
+            AddHandler c.SelectedIndexChanged, Sub(s, e) OnFilterChanged()
+        Next
+        For Each f In New RoundedField() {cboDate, dtpFrom, dtpTo, cboCategory, cboMethod, cboStatus, cboReview}
+            f.Borderless = True
+        Next
+        barFilters.AddSegment(txtSearch, 0)
+        barFilters.AddSegment(cboDate, 200)
+        barFilters.AddSegment(dtpFrom, 124)
+        barFilters.AddSegment(dtpTo, 124)
+        For Each c In New RoundedDropDown() {cboCategory, cboMethod, cboStatus, cboReview}
+            barFilters.AddSegment(c, FitWidth96(c))
+        Next
+        barFilters.SetSegmentVisible(dtpFrom, False)
+        barFilters.SetSegmentVisible(dtpTo, False)
+        SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Clear search and filters (This month)")
+        AddHandler btnClear.Click, Sub(s, e) ClearFilters()
+
+        SetupButton(btnDetails, "Details", RoundedButtonStyle.Secondary, "Full record (Enter or double-click)")
+        btnDetails.IconGlyph = Icons.Document
+        SetupButton(btnVerify, "Verify", RoundedButtonStyle.Primary, "Verify the selected records so they count in the totals")
+        btnVerify.IconGlyph = Icons.CheckList
+        SetupButton(btnMore, "More", RoundedButtonStyle.Secondary,
+                    "Source or receipt, history, flag as duplicate" & If(_isAdmin, ", edit, adjust, delete", "") & " (or right-click a row)")
+        btnMore.IconGlyph = Icons.More
+        btnMore.ShowChevron = True
+        AddHandler btnDetails.Click, Sub(s, e) OpenDetails(ExpenseDetailsTab.Details)
+        AddHandler btnVerify.Click, Sub(s, e) VerifySelected()
+        AddHandler btnMore.Click,
+            Sub(s, e)
+                _menuFromGrid = False
+                ThemedMenu.ShowBelow(mnuActions, btnMore)
+            End Sub
+        BuildActionMenu()
+
+        BuildGrid()
+        card.Controls.AddRange(New Control() {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvExpenses})
+        pnlPage.Controls.Add(card)
+    End Sub
+
+    ''' <summary>Filter width (logical px) that fits its "All ..." label; longer choices ellipsize.</summary>
+    Private Shared Function FitWidth96(c As RoundedDropDown) As Integer
+        Return CInt(Math.Ceiling(c.PreferredWidthFor(c.Items(0)) / UiHelper.DpiScale)) + 4
+    End Function
+
+    ''' <summary>Every row action. The More button shows it without Details / Verify (they have buttons).</summary>
+    Private Sub BuildActionMenu()
+        mnuDetails = ThemedMenu.AddItem(mnuActions, "Details", Icons.Document, Sub() OpenDetails(ExpenseDetailsTab.Details))
+        mnuVerify = ThemedMenu.AddItem(mnuActions, "Verify", Icons.CheckList, Sub() VerifySelected())
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuSource = ThemedMenu.AddItem(mnuActions, "Inventory record", Icons.Copy, Sub() OpenDetails(ExpenseDetailsTab.Source))
+        mnuHistory = ThemedMenu.AddItem(mnuActions, "History", Icons.Journal, Sub() OpenDetails(ExpenseDetailsTab.History))
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuFlag = ThemedMenu.AddItem(mnuActions, "Flag as duplicate…", Icons.Warning, Sub() FlagOrUnflagSelected())
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuEdit = ThemedMenu.AddItem(mnuActions, "Edit…", Icons.Document, Sub() EditSelected())
+        mnuAdjust = ThemedMenu.AddItem(mnuActions, "Adjust…", Icons.Journal, Sub() AdjustSelected())
+        mnuDelete = ThemedMenu.AddItem(mnuActions, "Delete…", Icons.Clear, Sub() DeleteSelected(), danger:=True)
+        For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuDelete}
+            m.Available = _isAdmin
+        Next
+        mnuHistory.ToolTipText = "Who added, verified, flagged or adjusted it, and when"
+        mnuDelete.ToolTipText = "Administrator: remove a record that isn't in the books (soft delete, with a reason)"
+        mnuActions.ShowItemToolTips = True
+        AddHandler mnuActions.Opening,
+            Sub(s, e)
+                mnuDetails.Available = _menuFromGrid
+                mnuVerify.Available = _menuFromGrid
+                For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuDelete}
+                    m.Available = _isAdmin
+                Next
+                ThemedMenu.TidySeparators(mnuActions)
+            End Sub
+    End Sub
+
+    Private Sub BuildGrid()
+        Dim g As ThemedGrid = dgvExpenses
+        g.MultiSelect = True
+        g.AccessibleName = "Expense records"
+        g.RowTemplate.Height = UiHelper.Dpi(38)
+        g.ColumnHeadersHeight = UiHelper.Dpi(40)
+        ' Minimum widths fit the header (plus its sort arrow) or the longest fixed value ("₱99,999.00",
+        ' "Partially Paid", "Likely duplicate"). Per tab they add up to at most 1164, the grid's width at
+        ' 1366 × 768 even with the page scroll bar showing; spare width goes to supplier and description.
+        g.AddColumn("colNo", "Transaction ID", 100, 122)
+        g.AddColumn("colSource", "Source", 88, 96)
+        g.AddColumn("colRef", "Reference", 92, 92)
+        g.AddColumn("colSupplier", "Supplier / Payee", 210, 100)
+        g.AddColumn("colItem", "Description", 260, 112)
+        g.AddColumn("colCategory", "Category", 150, 100)
+        g.AddColumn("colDate", "Date", 100, 112, GetType(Date), "MMM d, yyyy")
+        g.AddColumn("colQty", "Qty × Price", 110, 104)
+        g.AddColumn("colDue", "Due Date", 96, 96, GetType(Date), "MMM d, yyyy")
+        g.AddColumn("colTotal", "Total", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        g.AddColumn("colMethod", "Method", 90, 84)
+        g.AddColumn("colStatus", "Status", 104, 110)
+        g.AddColumn("colReview", "Review", 116, 124)
+        g.Columns("colDate").ToolTipText = "Purchase date (Inventory) or expense date (Operating)"
+        g.Columns("colTotal").ToolTipText = "Total amount of the bill"
+        g.Columns("colStatus").ToolTipText = "Payment status (the cell tooltip shows what is still owed)"
+        AddHandler g.CellFormatting, AddressOf GridCellFormatting
+        AddHandler g.CellPainting, AddressOf GridCellPainting
+        AddHandler g.SelectionChanged, Sub(s, e) UpdateActions()
+        AddHandler g.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then OpenDetails(ExpenseDetailsTab.Details)
+        AddHandler g.Sorted, Sub(s, e) card.Invalidate()
+        AddHandler g.CellMouseDown, AddressOf GridRightMouseDown
+        AddHandler g.CellMouseClick,
+            Sub(s, e)
+                If e.Button = MouseButtons.Right AndAlso e.RowIndex >= 0 Then ShowRowMenu(Cursor.Position)
+            End Sub
+        AddHandler g.KeyDown,
+            Sub(s, e)
+                If e.KeyCode = Keys.Apps OrElse (e.KeyCode = Keys.F10 AndAlso e.Shift) Then
+                    e.Handled = True
+                    ShowRowMenuAtCurrentRow()
+                End If
+            End Sub
+    End Sub
+
+    ''' <summary>Right-click on a row that isn't selected selects only that row (like Explorer).</summary>
+    Private Sub GridRightMouseDown(sender As Object, e As DataGridViewCellMouseEventArgs)
+        If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
+        Dim row As DataGridViewRow = dgvExpenses.Rows(e.RowIndex)
+        If row.Selected Then Return
+        dgvExpenses.ClearSelection()
+        dgvExpenses.CurrentCell = row.Cells(Math.Max(0, e.ColumnIndex))
+        row.Selected = True
+    End Sub
+
+    Private Sub ShowRowMenu(screenPoint As Point)
+        If SelectedRows().Count = 0 Then Return
+        _menuFromGrid = True
+        mnuActions.Show(screenPoint)
+    End Sub
+
+    Private Sub ShowRowMenuAtCurrentRow()
+        Dim row As DataGridViewRow = dgvExpenses.CurrentRow
+        If row Is Nothing Then Return
+        Dim r As Rectangle = dgvExpenses.GetRowDisplayRectangle(row.Index, cutOverflow:=True)
+        ShowRowMenu(dgvExpenses.PointToScreen(New Point(r.X + UiHelper.Dpi(24), r.Bottom)))
+    End Sub
+
+    ''' <summary>Columns and headers for the tab: All shows Source; Inventory shows Qty × Price; Operating shows Due Date.</summary>
+    Private Sub ApplySourceColumns()
+        Dim tab As ExpenseSource = SourceTab
+        Dim g As ThemedGrid = dgvExpenses
+        g.Columns("colSource").Visible = tab = ExpenseSource.All
+        g.Columns("colQty").Visible = tab = ExpenseSource.Inventory
+        g.Columns("colDue").Visible = tab = ExpenseSource.Operating
+        Select Case tab
+            Case ExpenseSource.Inventory
+                g.Columns("colSupplier").HeaderText = "Supplier"
+                g.Columns("colItem").HeaderText = "Item"
+                g.Columns("colRef").HeaderText = "Purchase Ref."
+                g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(100)
+            Case ExpenseSource.Operating
+                g.Columns("colSupplier").HeaderText = "Paid To"
+                g.Columns("colItem").HeaderText = "Expense Name"
+                g.Columns("colRef").HeaderText = "Receipt No."
+                g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(100)
+            Case Else
+                g.Columns("colSupplier").HeaderText = "Supplier / Payee"
+                g.Columns("colItem").HeaderText = "Description"
+                g.Columns("colRef").HeaderText = "Reference"
+                g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(124)
+        End Select
+    End Sub
+
+    Private Sub ArrangeTabOrder()
+        Dim order As Control() = {btnAdd, btnRefresh, btnJournal, btnExport, bandSummary, stripTotals, card}
+        For i As Integer = 0 To order.Length - 1
+            order(i).TabIndex = i
+        Next
+        Dim inCard As Control() = {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvExpenses}
+        For i As Integer = 0 To inCard.Length - 1
+            inCard(i).TabIndex = i
+        Next
+        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, cboCategory, cboMethod, cboStatus, cboReview}
+        For i As Integer = 0 To inBar.Length - 1
+            inBar(i).TabIndex = i
+        Next
+    End Sub
+
+    ''' <summary>Sets the filters for where the screen was opened from (dashboard tile, row or quick action).</summary>
+    Private Sub ApplyContext()
+        Dim c As String = _context
+        _suppressFilterEvents = True
+        If NavContexts.Is(c, NavContexts.ImportsToVerify) Then
+            cboReview.SelectedIndex = CInt(ExpenseReview.Unverified)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing unverified expenses from all dates. They don't count in any total yet: " &
+                                         "check them, select them and press Verify.")
+        ElseIf NavContexts.Is(c, NavContexts.LikelyDuplicates) Then
+            cboReview.SelectedIndex = CInt(ExpenseReview.Duplicates)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing likely duplicates from all dates. Unflag a real purchase so it can be verified" &
+                                         If(_isAdmin, ", or Delete a confirmed duplicate.", "; the administrator deletes confirmed duplicates."))
+        ElseIf NavContexts.Is(c, NavContexts.PayablesTile) OrElse NavContexts.Is(c, NavContexts.UnpaidSupplierBills) Then
+            cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing every bill with something still owed, from all dates (the Payables amount).")
+        ElseIf NavContexts.Is(c, NavContexts.ExpensesTile) Then
+            Dim p As DashboardPeriod? = NavContexts.PeriodOf(c)
+            If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)
+        ElseIf NavContexts.Is(c, NavContexts.AddOperatingExpense) Then
+            _autoAddPending = True
+        ElseIf NavContexts.Is(c, NavContexts.RefreshFromInventory) Then
+            _autoRefreshPending = True
+        End If
+        _suppressFilterEvents = False
+    End Sub
+
+#End Region
+
+#Region "Layout"
+
+    Private Shared Function Dpi(v As Integer) As Integer
+        Return UiHelper.Dpi(v)
+    End Function
+
+    Private Shared Function Dpi(v As Single) As Single
+        Return UiHelper.Dpi(v)
+    End Function
+
+    Private Shared Function HeaderHeight() As Integer
+        Return UiTheme.FontCaption.Height + Dpi(6) + UiTheme.FontGreeting.Height + Dpi(4) + UiTheme.FontSmall.Height
+    End Function
+
+    Private Function NoticeHeight(contentWidth As Integer) As Integer
+        Return If(ntcNotice.Visible, ntcNotice.PreferredHeightFor(Math.Max(Dpi(200), contentWidth)), 0)
+    End Function
+
+    Private Function CardTop(pageWidth As Integer) As Integer
+        Dim cw As Integer = pageWidth - Dpi(PadX96) * 2
+        Dim y As Integer = Dpi(TopPad96) + HeaderHeight() + Dpi(Gap96)
+        If ntcNotice.Visible Then y += NoticeHeight(cw) + Dpi(Gap96)
+        Return y + Dpi(SummaryHeight96) + Dpi(Gap96)
+    End Function
+
+    Private Function PageMinHeight(pageWidth As Integer) As Integer
+        Return CardTop(pageWidth) + Dpi(CardMinHeight96) + Dpi(BottomPad96)
+    End Function
+
+    Protected Overrides Sub OnLayout(e As LayoutEventArgs)
+        If pnlPage Is Nothing Then
+            MyBase.OnLayout(e)
+            Return
+        End If
+        Dim before As Size = ClientSize
+        LayoutPage()
+        MyBase.OnLayout(e)
+        If ClientSize <> before Then
+            LayoutPage()
+            MyBase.OnLayout(e)
+        End If
+    End Sub
+
+    Private Sub LayoutPage()
+        Dim minW As Integer = Dpi(MinContentWidth96)
+        Dim viewW As Integer = ClientSize.Width
+        Dim viewH As Integer = ClientSize.Height
+        Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
+        If minH > viewH AndAlso Not VerticalScroll.Visible Then
+            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
+            minH = PageMinHeight(Math.Max(viewW, minW))
+        End If
+        Dim pos As Point = AutoScrollPosition
+        Dim w As Integer = Math.Max(viewW, minW)
+        Dim h As Integer = Math.Max(viewH, minH)
+        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        ArrangePage(w, h)
+    End Sub
+
+    Private Sub ArrangePage(w As Integer, h As Integer)
+        Dim x As Integer = Dpi(PadX96)
+        Dim cw As Integer = w - x * 2
+        Dim gap As Integer = Dpi(Gap96)
+        Dim y As Integer = Dpi(TopPad96)
+
+        ' Header, right to left and centred on the title block: close (icon), Export menu, Journal Entries
+        ' (admin), Refresh, then the main action.
+        Dim hh As Integer = HeaderHeight()
+        Dim bh As Integer = Dpi(FieldHeight96)
+
+        Dim right As Integer = x + cw
+        For Each b In New RoundedButton() {btnExport, btnJournal, btnRefresh, btnAdd}
+            If b Is btnJournal AndAlso Not _isAdmin Then Continue For
+            Dim bw As Integer = b.PreferredWidth(If(b Is btnRefresh, "Refresh from Inventory", Nothing))
+            b.Bounds = New Rectangle(right - bw, y, bw, bh)
+            right = b.Left - Dpi(8)
+        Next
+        _headerTextRight = right - Dpi(8)
+        y += hh + gap
+
+        If ntcNotice.Visible Then
+            ntcNotice.Bounds = New Rectangle(x, y, cw, NoticeHeight(cw))
+            y += ntcNotice.Height + gap
+        End If
+
+        ' Summary: one band of figures, the period totals list on the right.
+        Dim sh As Integer = Dpi(SummaryHeight96)
+        Dim pw As Integer = Dpi(PeriodWidth96)
+        bandSummary.Bounds = New Rectangle(x, y, cw - pw - gap, sh)
+        stripTotals.Bounds = New Rectangle(x + cw - pw, y, pw, sh)
+        y += sh + gap
+
+        Dim bottom As Integer = h - Dpi(BottomPad96)
+        card.Bounds = New Rectangle(x, y, cw, Math.Max(Dpi(CardMinHeight96), bottom - y))
+        ArrangeCard()
+        pnlPage.Invalidate()
+    End Sub
+
+    Private ReadOnly Property FooterHeight As Integer
+        Get
+            Return UiTheme.FontSmall.Height
+        End Get
+    End Property
+
+    Private Sub ArrangeCard()
+        Dim pad As Integer = Dpi(CardPad96)
+        Dim inner As Integer = card.Width - pad * 2
+
+        ' Row 1: source tabs | n selected · Details · Verify · More
+        Dim rh As Integer = Dpi(ToolbarHeight96)
+        Dim y As Integer = pad
+        swSource.Bounds = New Rectangle(pad, y, Math.Max(swSource.PreferredWidth(), Dpi(440)), rh)
+        Dim right As Integer = card.Width - pad
+        For Each b In New RoundedButton() {btnMore, btnVerify, btnDetails}
+            Dim bw As Integer = b.PreferredWidth(If(b Is btnVerify, "Verify (99)", Nothing))   ' Verify / Verify (12) keep one width
+            b.Bounds = New Rectangle(right - bw, y, bw, rh)
+            right = b.Left - Dpi(8)
+        Next
+        _selectionRight = right - Dpi(6)
+        y += rh + Dpi(12)
+
+        ' Row 2: the filter bar and Clear.
+        Dim fh As Integer = Dpi(FilterHeight96)
+        Dim clearW As Integer = btnClear.PreferredWidth()
+        barFilters.Bounds = New Rectangle(pad, y, inner - clearW - Dpi(8), fh)
+        btnClear.Bounds = New Rectangle(barFilters.Right + Dpi(8), y + (fh - rh) \ 2, clearW, rh)
+
+        Dim gridTop As Integer = barFilters.Bottom + Dpi(14)
+        Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
+        dgvExpenses.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
+        card.Invalidate()
+    End Sub
+
+    ''' <summary>Pickers only while Custom; the preset shows its range ("This month  Dec 1 – 4") otherwise.</summary>
+    Private Sub UpdateDateSegment()
+        Dim custom As Boolean = SelectedPreset = ucRevenue.DatePreset.Custom
+        barFilters.SetSegmentVisible(dtpFrom, custom)
+        barFilters.SetSegmentVisible(dtpTo, custom)
+        cboDate.Note = If(custom OrElse SelectedPreset = ucRevenue.DatePreset.AllDates OrElse _filter Is Nothing, "", RangeText())
+        Dim w As Integer = cboDate.PreferredWidthFor(cboDate.SelectedItem, cboDate.Note)
+        barFilters.SetSegmentWidth(cboDate, CInt(Math.Ceiling(w / UiHelper.DpiScale)))
+    End Sub
+
+#End Region
+
+#Region "Painting"
+
+    Private Sub PaintHeader(sender As Object, e As PaintEventArgs)
+        Dim g As Graphics = e.Graphics
+        Dim x As Integer = Dpi(PadX96)
+        Dim y As Integer = Dpi(TopPad96)
+        Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+        Dim caption As String = AppInfo.ProductName.ToUpperInvariant() &
+                                If(_studioName.Length > 0, "  ·  " & _studioName.ToUpperInvariant(), "")
+        Dim textW As Integer = Math.Max(0, _headerTextRight - x)
+        UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, x, y, Dpi(1.8F))
+        y += UiTheme.FontCaption.Height + Dpi(6)
+        TextRenderer.DrawText(g, AppScreens.Title(AppScreen.Expenses), UiTheme.FontGreeting,
+                              New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, one)
+        y += UiTheme.FontGreeting.Height + Dpi(4)
+        TextRenderer.DrawText(g, Subline(), UiTheme.FontSmall, New Rectangle(x, y, textW, UiTheme.FontSmall.Height), UiTheme.TextMuted, one)
+    End Sub
+
+    Private Function Subline() As String
+        Dim parts As New List(Of String)
+        If _data IsNot Nothing Then
+            parts.Add(If(_data.LastImportAt.HasValue,
+                         "Last import " & _data.LastImportAt.Value.ToString("MMM d, yyyy h:mm tt", Formatters.Culture),
+                         "Nothing imported yet"))
+            parts.Add(If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual basis", "Cash basis"))
+        End If
+        If _refreshing Then
+            parts.Add("Refreshing from Inventory…")
+        ElseIf _loading Then
+            parts.Add("Loading…")
+        ElseIf _loadedAt.HasValue Then
+            parts.Add("Updated " & _loadedAt.Value.ToString("h:mm tt", Formatters.Culture) & " · F5 to reload")
+        End If
+        Return String.Join("  ·  ", parts)
+    End Function
+
+    ''' <summary>"n selected" by the actions, and the counts footer.</summary>
+    Private Sub PaintCard(sender As Object, e As PaintEventArgs)
+        Dim g As Graphics = e.Graphics
+        Dim pad As Integer = Dpi(CardPad96)
+        Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+        Dim selected As Integer = dgvExpenses.SelectedRows.Count
+        If selected > 1 Then
+            Dim text As String = Formatters.Count(selected, "row", "rows") & " selected"
+            Dim left As Integer = swSource.Right + Dpi(12)
+            TextRenderer.DrawText(g, text, UiTheme.FontLabel, New Rectangle(left, swSource.Top, Math.Max(0, _selectionRight - left), swSource.Height),
+                                  UiTheme.Navy, one Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Right)
+        End If
+        Dim fy As Integer = card.Height - pad - FooterHeight
+        TextRenderer.DrawText(g, FooterText(), UiTheme.FontSmall, New Rectangle(pad, fy, card.Width - pad * 2, FooterHeight), UiTheme.TextMuted, one)
+    End Sub
+
+    Private Function FooterText() As String
+        If _data Is Nothing Then Return If(_loading, "Loading…", "")
+        Dim rows As List(Of ExpenseRow) = _data.Rows
+        If rows.Count = 0 Then Return "Showing 0 records, " & RangeText()
+        Dim parts As New List(Of String) From {"Showing " & Formatters.Count(rows.Count, "record", "records") & ", " & RangeText()}
+        Dim unverified As Integer = rows.Where(Function(r) r.CanVerify).Count()
+        Dim dups As Integer = rows.Where(Function(r) r.IsDuplicate AndAlso Not r.IsDeleted).Count()
+        Dim owed As Decimal = rows.Where(Function(r) Not r.IsDeleted AndAlso Not r.IsDuplicate).Sum(Function(r) r.Balance)
+        If unverified > 0 Then parts.Add(unverified.ToString("#,##0", Formatters.Culture) & " unverified (not in totals)")
+        If dups > 0 Then parts.Add(Formatters.Count(dups, "likely duplicate", "likely duplicates"))
+        If owed > 0D Then parts.Add(Formatters.Peso(owed) & " still owed on these")
+        If _data.Truncated Then parts.Add($"only the newest {ExpenseRepository.RowLimit:#,##0} are listed: narrow the filters")
+        Return String.Join("  ·  ", parts)
+    End Function
+
+    Private Function EmptyGridText() As String
+        Dim f As ExpenseFilter = _filter
+        If f Is Nothing Then Return ""
+        Dim onlyDates As Boolean = String.IsNullOrWhiteSpace(f.Search) AndAlso String.IsNullOrEmpty(f.CategoryName) AndAlso
+                                   String.IsNullOrEmpty(f.MethodName) AndAlso f.Status = ExpenseStatusFilter.All AndAlso
+                                   f.Review = ExpenseReview.All
+        If onlyDates AndAlso f.FromDate > RevenueRepository.AllDatesFrom Then
+            Dim what As String = If(f.Source = ExpenseSource.Inventory, "Inventory purchases",
+                                    If(f.Source = ExpenseSource.Operating, "operating expenses", "expense records"))
+            Return $"No {what} for {RangeText()}. Choose a wider date range, such as This year."
+        End If
+        Return "No records match these filters. Press Clear to start over."
+    End Function
+
+    Private Function RangeText() As String
+        If _filter Is Nothing Then Return ""
+        If _filter.FromDate <= RevenueRepository.AllDatesFrom Then Return "all dates"
+        Return Formatters.DateRange(_filter.FromDate, _filter.ToExclusive.AddDays(-1))
+    End Function
+
+#End Region
+
+#Region "Grid painting"
+
+    Private Function RowAt(index As Integer) As ExpenseRow
+        If index < 0 OrElse index >= dgvExpenses.Rows.Count Then Return Nothing
+        Return TryCast(dgvExpenses.Rows(index).Tag, ExpenseRow)
+    End Function
+
+    Private Sub GridCellFormatting(sender As Object, e As DataGridViewCellFormattingEventArgs)
+        Dim r As ExpenseRow = RowAt(e.RowIndex)
+        If r Is Nothing Then Return
+        If r.IsDeleted Then
+            e.CellStyle.ForeColor = UiTheme.TextDisabled
+        ElseIf r.IsDuplicate Then
+            e.CellStyle.BackColor = UiTheme.RowDuplicate
+        ElseIf Not r.IsVerified Then
+            e.CellStyle.BackColor = UiTheme.RowUnverified
+        End If
+        Select Case dgvExpenses.Columns(e.ColumnIndex).Name
+            Case "colRef", "colMethod", "colSupplier"
+                If String.IsNullOrEmpty(TryCast(e.Value, String)) Then
+                    e.Value = "—"
+                    e.FormattingApplied = True
+                End If
+            Case "colDue"
+                If e.Value Is Nothing OrElse IsDBNull(e.Value) Then
+                    e.Value = "—"
+                    e.FormattingApplied = True
+                ElseIf r.Balance > 0D AndAlso r.DueDate.HasValue AndAlso r.DueDate.Value < Date.Today AndAlso Not r.IsDeleted Then
+                    e.CellStyle.ForeColor = UiTheme.Danger
+                End If
+        End Select
+    End Sub
+
+    Private Sub GridCellPainting(sender As Object, e As DataGridViewCellPaintingEventArgs)
+        If e.RowIndex < 0 OrElse e.ColumnIndex < 0 Then Return
+        Dim name As String = dgvExpenses.Columns(e.ColumnIndex).Name
+        If name <> "colStatus" AndAlso name <> "colReview" Then Return
+        Dim text As String = Convert.ToString(e.Value)
+        Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(text)
+        ThemedGrid.PaintPillCell(e, text, colors.Item1, colors.Item2)
+        e.Handled = True
+    End Sub
+
+#End Region
+
+#Region "Loading"
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        Reload()
+    End Sub
+
+    Private NotInheritable Class LoadResult
+        Public Settings As StudioSettings
+        Public Filter As ExpenseFilter
+        Public Page As ExpensePageData
+        Public Options As Tuple(Of List(Of String), List(Of String))
+    End Class
+
+    Public Async Sub Reload()
+        If Not IsHandleCreated AndAlso Not Created Then Return
+        searchTimer.Stop()
+        _loadVersion += 1
+        Dim version As Integer = _loadVersion
+        _loading = True
+        pnlPage.Invalidate()
+
+        Dim preset As ucRevenue.DatePreset = SelectedPreset
+        Dim customFrom As Date = _customFrom, customTo As Date = _customTo
+        Dim filter As New ExpenseFilter With {
+            .Search = txtSearch.Text.Trim(),
+            .CategoryName = If(cboCategory.SelectedIndex > 0, cboCategory.SelectedItem, ""),
+            .MethodName = If(cboMethod.SelectedIndex > 0, cboMethod.SelectedItem, ""),
+            .Status = CType(Math.Max(0, cboStatus.SelectedIndex), ExpenseStatusFilter),
+            .Review = CType(Math.Max(0, cboReview.SelectedIndex), ExpenseReview),
+            .Source = SourceTab}
+        Dim needOptions As Boolean = Not _optionsLoaded
+        Dim today As Date = Date.Today
+        Dim result As LoadResult = Nothing
+        Dim failure As String = Nothing
+        Try
+            result = Await Task.Run(
+                Function()
+                    Dim s As StudioSettings = AuthService.GetSettingsOrDefaults()
+                    s.Logo?.Dispose()
+                    s.Logo = Nothing
+                    Dim range As Tuple(Of Date, Date) = ucRevenue.PresetRange(preset, today, s.FiscalYearStartMonth, s.FiscalYearStartDay, customFrom, customTo)
+                    filter.FromDate = range.Item1
+                    filter.ToExclusive = range.Item2
+                    Dim res As New LoadResult With {.Settings = s, .Filter = filter}
+                    If needOptions Then res.Options = ExpenseRepository.LoadFilterOptions()
+                    res.Page = ExpenseRepository.LoadPage(filter, New RevenueRepository.PageOptions With {
+                        .Method = ReportRules.ParseMethod(s.AccountingMethod), .Today = today,
+                        .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay})
+                    Return res
+                End Function)
+        Catch ex As MySqlException
+            AppLog.Error("Expenses screen load failed.", ex)
+            failure = Db.FriendlyMessage(ex)
+        Catch ex As Exception
+            AppLog.Error("Expenses screen load failed.", ex)
+            failure = "The expense records could not be loaded: " & ex.Message
+        End Try
+        If IsDisposed OrElse version <> _loadVersion Then Return
+
+        _loading = False
+        If failure Is Nothing Then
+            _studioName = If(result.Settings.StudioName, "")
+            _filter = result.Filter
+            _data = result.Page
+            _loadedAt = DateTime.Now
+            If result.Options IsNot Nothing Then
+                SetOptions(result.Options.Item1, result.Options.Item2)
+                _optionsLoaded = True
+            End If
+            If ntcNotice.Visible AndAlso ntcNotice.Kind = MessageKind.Error Then HideNotice()
+            ShowData()
+        Else
+            ShowNotice(MessageKind.Error, failure & "  Press F5 to try again.")
+        End If
+        pnlPage.Invalidate()
+        card.Invalidate()
+        RaiseEvent DataLoaded(Me, EventArgs.Empty)
+
+        If failure Is Nothing Then
+            If _autoRefreshPending Then
+                _autoRefreshPending = False
+                RunRefresh()
+            ElseIf _autoAddPending Then
+                _autoAddPending = False
+                BeginInvoke(New Action(AddressOf AddExpense))
+            End If
+        End If
+    End Sub
+
+    Private Sub SetOptions(categories As List(Of String), methods As List(Of String))
+        _suppressFilterEvents = True
+        Dim keepCategory As String = cboCategory.SelectedItem
+        Dim keepMethod As String = cboMethod.SelectedItem
+        cboCategory.Items = {AllCategories}.Concat(categories).ToArray()
+        cboMethod.Items = {AllMethods}.Concat(methods).ToArray()
+        cboCategory.SelectedIndex = Math.Max(0, Array.IndexOf(cboCategory.Items, keepCategory))
+        cboMethod.SelectedIndex = Math.Max(0, Array.IndexOf(cboMethod.Items, keepMethod))
+        _suppressFilterEvents = False
+    End Sub
+
+    Private Sub ShowData()
+        Dim d As ExpensePageData = _data
+        Dim s As ExpenseSummary = d.Summary
+        Dim cash As Boolean = d.AccountingMethod <> AccountingMethod.Accrual
+
+        If _filter.FromDate <= RevenueRepository.AllDatesFrom Then
+            dtpFrom.SetDate(Date.Today, empty:=True)
+            dtpTo.SetDate(Date.Today, empty:=True)
+        Else
+            dtpFrom.SetDate(_filter.FromDate)
+            dtpTo.SetDate(_filter.ToExclusive.AddDays(-1))
+            _customFrom = _filter.FromDate
+            _customTo = _filter.ToExclusive.AddDays(-1)
+        End If
+
+        bandSummary.SetValues(SegTotal, Formatters.Peso(s.TotalExpenses), "Verified", UiTheme.Success,
+                              If(s.JournalAdjustments <> 0D, "incl. " & Formatters.Peso(s.JournalAdjustments) & " adj.",
+                                 If(s.UnverifiedInRange > 0, s.UnverifiedInRange.ToString("#,##0", Formatters.Culture) & " to verify", RangeText())))
+        bandSummary.SetValues(SegPaid, Formatters.Peso(s.PaidAmount), Formatters.Count(s.PaidCount, "bill", "bills"), UiTheme.Success)
+        ' Money first: when the segment is narrow only the first part of the caption shows.
+        Dim partialBills As String = Formatters.Count(s.PartialCount, "bill", "bills")
+        If s.PartialOwed > 0D Then
+            bandSummary.SetValues(SegPartial, Formatters.Peso(s.PartialAmount), Formatters.Peso(s.PartialOwed) & " owed", UiTheme.DarkGold, partialBills)
+        Else
+            bandSummary.SetValues(SegPartial, Formatters.Peso(s.PartialAmount), partialBills, UiTheme.DarkGold)
+        End If
+        Dim openBills As String = Formatters.Count(s.OpenBills, "open bill", "open bills")
+        If s.OverduePayables > 0D Then
+            bandSummary.SetValues(SegUnpaid, Formatters.Peso(s.Payables), Formatters.Peso(s.OverduePayables) & " overdue", UiTheme.DarkGold, openBills)
+        Else
+            bandSummary.SetValues(SegUnpaid, Formatters.Peso(s.Payables), openBills, UiTheme.DarkGold, "all dates")
+        End If
+        bandSummary.SetValues(SegTransactions, s.Transactions.ToString("#,##0", Formatters.Culture),
+                              "avg " & Formatters.Peso(s.AveragePerTransaction), UiTheme.TextPrimary)
+        If s.HighestCategory.Length > 0 Then
+            bandSummary.SetValues(SegCategory, s.HighestCategory, Formatters.Peso(s.HighestCategoryAmount), UiTheme.Danger,
+                                  "of " & s.CategoryCount.ToString("#,##0", Formatters.Culture))
+        Else
+            bandSummary.SetValues(SegCategory, "—", "Nothing verified", UiTheme.TextMuted)
+        End If
+
+        stripTotals.SetItems(d.PeriodTotals, "Verified · " & If(cash, "cash basis", "accrual basis"))
+        stripTotals.SelectedIndex = If(SelectedPreset <= ucRevenue.DatePreset.Year, CInt(SelectedPreset), -1)
+        UpdateDateSegment()
+
+        FillGrid(d.Rows)
+        UpdateActions()
+    End Sub
+
+    Private Sub FillGrid(rows As List(Of ExpenseRow))
+        Dim keep As HashSet(Of Integer) = SelectedIds()
+        Dim currentId As Integer? = RowAt(If(dgvExpenses.CurrentRow?.Index, -1))?.Id
+        Dim sortColumn As DataGridViewColumn = dgvExpenses.SortedColumn
+        Dim sortOrder As SortOrder = dgvExpenses.SortOrder
+
+        dgvExpenses.EmptyText = EmptyGridText()
+        dgvExpenses.SuspendLayout()
+        dgvExpenses.Rows.Clear()
+        Dim list As New List(Of DataGridViewRow)(rows.Count)
+        For Each r In rows
+            Dim row As DataGridViewRow = DirectCast(dgvExpenses.RowTemplate.Clone(), DataGridViewRow)   ' keeps the row height
+            Dim qty As String = If(r.IsOperating, "—",
+                                   r.Quantity.ToString("#,##0.##", Formatters.Culture) & " × " & Formatters.Peso(r.UnitPrice))
+            row.CreateCells(dgvExpenses, r.TransactionNo, r.Source, r.ReferenceNo, r.SupplierName, r.ExpenseName, r.CategoryName,
+                            r.ExpenseDate, qty, If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), r.TotalAmount, r.MethodName,
+                            r.PaymentStatus, r.ReviewText)
+            row.Tag = r
+            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid {Formatters.Peso(r.AmountPaid)} · still owed {Formatters.Peso(r.Balance)}" &
+                                        If(r.DueDate.HasValue, " · due " & r.DueDate.Value.ToString("MMM d, yyyy", Formatters.Culture), "")
+            If r.PostedAdjustments > 0 OrElse r.DraftAdjustments > 0 Then
+                row.Cells(12).ToolTipText = If(r.DraftAdjustments > 0, "An adjustment waits to be posted", "Adjusted by a posted journal entry")
+            End If
+            list.Add(row)
+        Next
+        dgvExpenses.Rows.AddRange(list.ToArray())
+        If sortColumn IsNot Nothing AndAlso sortOrder <> SortOrder.None AndAlso sortColumn.Visible Then
+            dgvExpenses.Sort(sortColumn, If(sortOrder = SortOrder.Descending, ListSortDirection.Descending, ListSortDirection.Ascending))
+        End If
+        dgvExpenses.ClearSelection()
+        If keep.Count > 0 Then
+            For Each row As DataGridViewRow In dgvExpenses.Rows
+                Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
+                If r IsNot Nothing AndAlso r.Id = currentId.GetValueOrDefault(-1) Then dgvExpenses.CurrentCell = row.Cells(0)
+            Next
+            For Each row As DataGridViewRow In dgvExpenses.Rows
+                Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
+                row.Selected = r IsNot Nothing AndAlso keep.Contains(r.Id)
+            Next
+        ElseIf dgvExpenses.Rows.Count > 0 Then
+            dgvExpenses.CurrentCell = dgvExpenses.Rows(0).Cells(0)
+            dgvExpenses.Rows(0).Selected = True
+        End If
+        dgvExpenses.ResumeLayout()
+    End Sub
+
+#End Region
+
+#Region "Filters"
+
+    Private Sub OnFilterChanged()
+        If _suppressFilterEvents Then Return
+        Reload()
+    End Sub
+
+    Private Sub OnPresetChanged()
+        If _suppressFilterEvents Then Return
+        If SelectedPreset = ucRevenue.DatePreset.Custom AndAlso _filter IsNot Nothing AndAlso _filter.FromDate <= RevenueRepository.AllDatesFrom Then
+            _customFrom = New Date(Date.Today.Year, Date.Today.Month, 1)
+            _customTo = Date.Today
+        End If
+        UpdateDateSegment()
+        Reload()
+    End Sub
+
+    Private Sub SelectPreset(preset As ucRevenue.DatePreset)
+        If cboDate.SelectedIndex = CInt(preset) Then
+            Reload()
+        Else
+            cboDate.SelectedIndex = CInt(preset)
+        End If
+    End Sub
+
+    Private Sub OnDatePicked(fromChanged As Boolean)
+        If fromChanged Then
+            _customFrom = dtpFrom.Value
+            If dtpTo.IsEmpty Then _customTo = Date.Today Else _customTo = dtpTo.Value
+            If _customTo < _customFrom Then _customTo = _customFrom
+        Else
+            _customTo = dtpTo.Value
+            If dtpFrom.IsEmpty Then _customFrom = _customTo Else _customFrom = dtpFrom.Value
+            If _customFrom > _customTo Then _customFrom = _customTo
+        End If
+        _suppressFilterEvents = True
+        cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.Custom)
+        _suppressFilterEvents = False
+        Reload()
+    End Sub
+
+    Private Sub ClearFilters()
+        _suppressFilterEvents = True
+        txtSearch.Clear()
+        cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.Month)
+        cboCategory.SelectedIndex = 0
+        cboMethod.SelectedIndex = 0
+        cboReview.SelectedIndex = 0
+        cboStatus.SelectedIndex = 0
+        _suppressFilterEvents = False
+        HideNotice()
+        Reload()
+    End Sub
+
+    ''' <summary>Unpaid (Payables) card: every bill with a balance, all dates, all sources.</summary>
+    Private Sub ShowPayables()
+        _suppressFilterEvents = True
+        cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
+        cboReview.SelectedIndex = CInt(ExpenseReview.All)
+        cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+        swSource.SelectedIndex = CInt(ExpenseSource.All)
+        ApplySourceColumns()
+        _suppressFilterEvents = False
+        Reload()
+    End Sub
+
+    Private Sub SearchKeyDown(sender As Object, e As KeyEventArgs)
+        Select Case e.KeyCode
+            Case Keys.Enter
+                e.SuppressKeyPress = True
+                Reload()
+            Case Keys.Escape
+                If txtSearch.Text.Length > 0 Then
+                    e.SuppressKeyPress = True
+                    txtSearch.Clear()
+                End If
+        End Select
+    End Sub
+
+#End Region
+
+#Region "Notices"
+
+    Private Sub ShowNotice(kind As MessageKind, message As String)
+        ntcNotice.Width = Math.Max(Dpi(200), pnlPage.Width - Dpi(PadX96) * 2)
+        ntcNotice.ShowMessage(kind, message)
+        PerformLayout()
+    End Sub
+
+    Private Sub HideNotice()
+        If Not ntcNotice.Visible Then Return
+        ntcNotice.HideMessage()
+        ntcNotice.Visible = False
+        PerformLayout()
+    End Sub
+
+    Private Sub ShowPhase6(what As String)
+        frmMessage.ShowInfo(FindForm(), what,
+                            $"{what} is built in Phase 6 (exports and printing): Excel and PDF with the studio's name and logo, " &
+                            "and printing of the list exactly as filtered here.")
+    End Sub
+
+    Private Sub OpenJournal()
+        ' Admin only: the button is hidden for Staff, and frmMain / the screen check again.
+        If Not Session.IsAdmin Then Return
+        RaiseEvent JournalRequested(Me, EventArgs.Empty)
+    End Sub
+
+#End Region
+
+#Region "Refresh from Inventory"
+
+    Public Async Sub RunRefresh()
+        If _refreshing Then Return
+        _refreshing = True
+        btnRefresh.Enabled = False
+        btnRefresh.Text = "Refreshing…"
+        pnlPage.Invalidate()
+        Dim result As InventoryImportResult = Nothing
+        Dim failure As String = Nothing
+        Try
+            result = Await Task.Run(Function() IntegrationService.RefreshFromInventory())
+        Catch ex As MySqlException
+            AppLog.Error("Refresh from Inventory failed.", ex)
+            failure = Db.FriendlyMessage(ex)
+        Catch ex As Exception
+            AppLog.Error("Refresh from Inventory failed.", ex)
+            failure = "Refresh from Inventory failed: " & ex.Message
+        End Try
+        If IsDisposed Then Return
+        _refreshing = False
+        btnRefresh.Text = "Refresh from Inventory"
+        btnRefresh.Enabled = True
+
+        If failure IsNot Nothing Then
+            ShowNotice(MessageKind.Error, failure)
+        Else
+            Dim text As String = "Refresh from Inventory: " & result.Summary & "."
+            If result.Imported > 0 Then
+                text &= " New purchases are unverified: they count in the totals once someone verifies them."
+            Else
+                text &= " Nothing new to import."
+            End If
+            If result.Flagged > 0 Then text &= " Flagged rows look like a purchase already imported: check them (Review: Duplicates)."
+            If result.NewSuppliers > 0 Then text &= " " & Formatters.Count(result.NewSuppliers, "new supplier", "new suppliers") & " added."
+            If result.UnknownCategories > 0 Then
+                text &= " " & Formatters.Count(result.UnknownCategories, "purchase was", "purchases were") &
+                        " filed under Other Operating Expenses (category not set up in Settings)."
+            End If
+            If result.Errors.Count > 0 Then text &= " Problems: " & String.Join(" ", result.Errors.Take(3))
+            Dim kind As MessageKind = If(result.Failed > 0 OrElse result.Errors.Count > 0, MessageKind.Warning,
+                                         If(result.Imported > 0, MessageKind.Success, MessageKind.Info))
+            ShowNotice(kind, text)
+        End If
+        Reload()
+    End Sub
+
+#End Region
+
+#Region "Actions"
+
+    Private Function SelectedRows() As List(Of ExpenseRow)
+        Return dgvExpenses.SelectedRows.Cast(Of DataGridViewRow)().
+               Select(Function(row) TryCast(row.Tag, ExpenseRow)).Where(Function(r) r IsNot Nothing).
+               OrderBy(Function(r) r.Id).ToList()
+    End Function
+
+    Private Function SelectedIds() As HashSet(Of Integer)
+        Return New HashSet(Of Integer)(SelectedRows().Select(Function(r) r.Id))
+    End Function
+
+    Private Function SingleSelected() As ExpenseRow
+        Dim rows As List(Of ExpenseRow) = SelectedRows()
+        Return If(rows.Count = 1, rows(0), Nothing)
+    End Function
+
+    Private Sub UpdateActions()
+        Dim rows As List(Of ExpenseRow) = SelectedRows()
+        Dim one As ExpenseRow = If(rows.Count = 1, rows(0), Nothing)
+        Dim idle As Boolean = Not _busy
+        Dim oneIdle As Boolean = idle AndAlso one IsNot Nothing
+        btnDetails.Enabled = oneIdle
+        mnuDetails.Enabled = oneIdle
+        mnuSource.Enabled = oneIdle
+        mnuSource.Text = If(one IsNot Nothing AndAlso one.IsOperating, "Receipt", "Inventory record")
+        mnuSource.ToolTipText = If(one IsNot Nothing AndAlso one.IsOperating, "The receipt attached to this operating expense",
+                                   "The purchase record in the Inventory System")
+        mnuHistory.Enabled = oneIdle
+        Dim verifiable As Integer = rows.Where(Function(r) r.CanVerify).Count()
+        btnVerify.Enabled = idle AndAlso verifiable > 0
+        btnVerify.Text = If(verifiable > 1, $"Verify ({verifiable})", "Verify")
+        mnuVerify.Enabled = btnVerify.Enabled
+        mnuVerify.Text = btnVerify.Text
+        mnuFlag.Text = If(one IsNot Nothing AndAlso one.IsDuplicate, "Remove duplicate flag", "Flag as duplicate…")
+        mnuFlag.Enabled = oneIdle AndAlso Not one.IsDeleted
+        mnuEdit.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanEdit
+        mnuAdjust.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanAdjust
+        mnuDelete.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanDelete
+        If one IsNot Nothing Then
+            mnuEdit.ToolTipText = If(one.CanEdit, "Change this operating expense (it isn't verified yet)",
+                                     If(one.IsOperating, "Verified records are corrected with Adjust", "Imported purchases are corrected with Adjust, never edited"))
+            mnuAdjust.ToolTipText = If(one.CanAdjust, "Correct the category or amount with a journal entry",
+                                       If(one.DraftAdjustments > 0, "An adjustment already waits to be posted (Journal Entries)",
+                                          "Only verified records can be adjusted"))
+        End If
+        btnMore.Enabled = oneIdle
+        card.Invalidate()
+    End Sub
+
+    Private Sub OpenDetails(tab As ExpenseDetailsTab)
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing Then Return
+        frmExpenseDetails.ShowFor(FindForm(), r.Id, tab)
+    End Sub
+
+    ''' <summary>Add Operating Expense (Admin and Staff).</summary>
+    Public Sub AddExpense()
+        If _busy OrElse IsDisposed Then Return
+        Dim no As String = frmAddOperatingExpense.ShowAdd(FindForm())
+        If no Is Nothing Then Return
+        ShowNotice(MessageKind.Success, $"Saved {no}. It is unverified: it counts in the totals once someone checks it and presses Verify.")
+        Reload()
+    End Sub
+
+    Private Sub VerifySelected()
+        Dim rows As List(Of ExpenseRow) = SelectedRows().Where(Function(r) r.CanVerify).ToList()
+        If rows.Count = 0 Then Return
+        Dim what As String = If(rows.Count = 1, rows(0).TransactionNo & " (" & Formatters.Peso(rows(0).TotalAmount) & ")",
+                                Formatters.Count(rows.Count, "record", "records") & " (" & Formatters.Peso(rows.Sum(Function(r) r.TotalAmount)) & ")")
+        If Not frmMessage.Confirm(FindForm(), "Verify expenses",
+                                  $"Verify {what}? Verified records count in the expense totals, the dashboard and Financial Reports. " &
+                                  "Check them against the receipt or the Inventory System first.", "Verify", "Cancel") Then Return
+        Dim ids As List(Of Integer) = rows.Select(Function(r) r.Id).ToList()
+        RunAction("Verify expenses",
+            Function()
+                Dim res As ExpenseActionResult = ExpenseRepository.Verify(ids)
+                If res.Done.Count = 0 Then Throw New ExpenseActionException(String.Join(Environment.NewLine, res.Refused))
+                Dim text As String = "Verified " & String.Join(", ", res.Done.Take(5)) &
+                                     If(res.Done.Count > 5, $" and {res.Done.Count - 5} more", "") & ": they now count in the totals."
+                If res.Refused.Count > 0 Then Return Tuple.Create(MessageKind.Warning, text & " Not verified: " & String.Join(" ", res.Refused))
+                Return Tuple.Create(MessageKind.Success, text)
+            End Function)
+    End Sub
+
+    Private Sub FlagOrUnflagSelected()
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing OrElse r.IsDeleted Then Return
+        If r.IsDuplicate Then
+            If Not frmMessage.Confirm(FindForm(), "Unflag duplicate",
+                                      $"Remove the duplicate flag from {r.TransactionNo}? It stays unverified until someone verifies it.",
+                                      "Unflag", "Cancel") Then Return
+            Dim id As Integer = r.Id
+            RunAction("Unflag duplicate",
+                Function()
+                    ExpenseRepository.UnflagDuplicate(id)
+                    Return Tuple.Create(MessageKind.Success, $"Unflagged {r.TransactionNo}. Verify it if it is a real expense.")
+                End Function)
+        Else
+            Dim note As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & r.TransactionNo, "Flag as likely duplicate",
+                                                   $"{r.TransactionNo} ({r.ExpenseName}, {Formatters.Peso(r.TotalAmount)}) leaves the totals until " &
+                                                   "it is unflagged and verified, or the administrator deletes it.",
+                                                   "Note", "e.g. Same purchase recorded twice in Inventory", "Flag")
+            If note Is Nothing Then Return
+            Dim id As Integer = r.Id
+            RunAction("Flag duplicate",
+                Function()
+                    ExpenseRepository.FlagDuplicate(id, note)
+                    Return Tuple.Create(MessageKind.Success, $"Flagged {r.TransactionNo} as a likely duplicate. It doesn't count in any total now.")
+                End Function)
+        End If
+    End Sub
+
+    Private Function AdminOnly(what As String) As Boolean
+        If Session.IsAdmin Then Return True
+        frmMessage.ShowWarning(FindForm(), "Administrators only", $"Only the administrator (owner) can {what} expense records.")
+        Return False
+    End Function
+
+    Private Sub EditSelected()
+        If Not AdminOnly("edit") Then Return
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing Then Return
+        If Not r.CanEdit Then
+            frmMessage.ShowInfo(FindForm(), "Edit", If(r.IsOperating,
+                $"{r.TransactionNo} is verified (or deleted), so it can't be edited. Correct a verified record with Adjust.",
+                $"{r.TransactionNo} was imported from the Inventory System, so it is never edited here. Correct it with Adjust once it is verified."))
+            Return
+        End If
+        If frmAddOperatingExpense.ShowEdit(FindForm(), r.Id) Then
+            ShowNotice(MessageKind.Success, $"Saved the changes to {r.TransactionNo}. Old and new values are in its History.")
+            Reload()
+        End If
+    End Sub
+
+    Private Sub AdjustSelected()
+        If Not AdminOnly("adjust") Then Return
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing OrElse Not r.CanAdjust Then Return
+        Dim entryNo As String = frmExpenseAdjustment.ShowFor(FindForm(), r.Id)
+        If entryNo Is Nothing Then Return
+        ShowNotice(MessageKind.Success, $"Created Draft {entryNo} for {r.TransactionNo}. Nothing changes until it is posted: " &
+                                        "open Journal Entries to review and post it.")
+        Reload()
+    End Sub
+
+    Private Sub DeleteSelected()
+        If Not AdminOnly("delete") Then Return
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing OrElse Not r.CanDelete Then Return
+        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & r.TransactionNo, "Delete expense record",
+                                                 $"{r.TransactionNo} ({r.ExpenseName}, {Formatters.Peso(r.TotalAmount)}) will be removed from the list " &
+                                                 "(soft delete: kept in the database and the audit trail with your name and reason).",
+                                                 "Reason", "e.g. Entered twice; same receipt as EXP-000041", "Delete", required:=True, destructive:=True)
+        If reason Is Nothing Then Return
+        Dim id As Integer = r.Id
+        RunAction("Delete expense",
+            Function()
+                ExpenseRepository.SoftDelete(id, reason)
+                Return Tuple.Create(MessageKind.Success, $"Deleted {r.TransactionNo} (see Review: Deleted).")
+            End Function)
+    End Sub
+
+    Private Async Sub RunAction(title As String, work As Func(Of Tuple(Of MessageKind, String)))
+        If _busy Then Return
+        _busy = True
+        UpdateActions()
+        UseWaitCursor = True
+        Dim outcome As Tuple(Of MessageKind, String) = Nothing
+        Dim refused As String = Nothing
+        Dim failure As String = Nothing
+        Try
+            outcome = Await Task.Run(work)
+        Catch ex As ActionRefusedException
+            refused = ex.Message
+        Catch ex As MySqlException
+            AppLog.Error(title & " failed.", ex)
+            failure = Db.FriendlyMessage(ex)
+        Catch ex As Exception
+            AppLog.Error(title & " failed.", ex)
+            failure = title & " failed: " & ex.Message
+        End Try
+        If IsDisposed Then Return
+        _busy = False
+        UseWaitCursor = False
+        UpdateActions()
+        If refused IsNot Nothing Then
+            frmMessage.ShowWarning(FindForm(), title, refused)
+        ElseIf failure IsNot Nothing Then
+            frmMessage.ShowError(FindForm(), title, failure)
+        Else
+            ShowNotice(outcome.Item1, outcome.Item2)
+        End If
+        Reload()
+    End Sub
+
+#End Region
+
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        Select Case keyData
+            Case Keys.F5
+                Reload()
+                Return True
+            Case Keys.Control Or Keys.F
+                txtSearch.Focus()
+                txtSearch.SelectAll()
+                Return True
+            Case Keys.Control Or Keys.N
+                AddExpense()
+                Return True
+            Case Keys.Enter
+                If dgvExpenses.Focused AndAlso SingleSelected() IsNot Nothing Then
+                    OpenDetails(ExpenseDetailsTab.Details)
+                    Return True
+                End If
+        End Select
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
+
+    Protected Overrides Sub Dispose(disposing As Boolean)
+        If disposing Then
+            searchTimer.Dispose()
+            tips.Dispose()
+        End If
+        MyBase.Dispose(disposing)
+    End Sub
+
+End Class

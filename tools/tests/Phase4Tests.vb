@@ -7,8 +7,9 @@ Imports LenSyncAccounting
 Imports MySql.Data.MySqlClient
 
 ' Phase 4 checks (Income monitoring) against the TEST database. run.ps1 rebuilds that database from
-' database\schema.sql + seed.sql first, so every run starts from the same 134 imported rows, 10 waiting
-' staging rows (BP-10135..BP-10144), REV-000117 flagged as a duplicate of REV-000116 and September 2026 closed.
+' database\schema.sql + seed.sql first: everything but the last 2 days imported, those rows waiting in
+' staging, one seeded duplicate and the oldest month closed. Row numbers and dates are read from the
+' database, so the checks hold whatever day the seed is run.
 ' Sections 1-8 call the real services and repositories as admin or staff1; sections 9-10 open the real
 ' Income screen off-screen and answer its dialogs from a timer. Exit code = number of failures.
 Module Phase4Tests
@@ -39,56 +40,77 @@ Module Phase4Tests
         LogIn(admin)
         Section("1. Refresh from Billing twice")
         Dim rev0 As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions")
+        Dim staged As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM billing_payments")
+        Dim waiting As List(Of String) = Column(
+            "SELECT b.source_ref FROM billing_payments b " &
+            "WHERE NOT EXISTS (SELECT 1 FROM revenue_transactions r WHERE r.source_ref = b.source_ref) ORDER BY b.recorded_at, b.id")
+        Dim n As Integer = waiting.Count
+        Dim inList As String = "('" & String.Join("', '", waiting) & "')"
+        Console.WriteLine($"   waiting in staging: {String.Join(", ", waiting)}")
+        Check($"the seed leaves the last 2 days ({n} rows) for Refresh", n > 0 AndAlso rev0 + n = staged AndAlso
+              Scalar(Of Integer)($"SELECT COUNT(*) FROM billing_payments WHERE source_ref IN {inList} AND recorded_at < CURDATE() - INTERVAL 2 DAY") = 0)
         Dim r1 As BillingImportResult = IntegrationService.RefreshFromBilling()
         Console.WriteLine("   first:  " & r1.Summary)
-        Check("first refresh imports the 10 waiting rows", r1.Imported = 10 AndAlso r1.Skipped = rev0 AndAlso r1.Failed = 0, r1.Summary)
+        Check($"first refresh imports the {n} waiting rows", r1.Imported = n AndAlso r1.Skipped = rev0 AndAlso r1.Failed = 0, r1.Summary)
         Check("new rows start unverified", Scalar(Of Integer)(
-              "SELECT COUNT(*) FROM revenue_transactions WHERE source_ref BETWEEN 'BP-10135' AND 'BP-10144' AND is_verified = 0") = 10)
-        Check("REV numbers continue the sequence (REV-000135..144)", Scalar(Of Integer)(
-              "SELECT COUNT(*) FROM revenue_transactions WHERE transaction_no BETWEEN 'REV-000135' AND 'REV-000144'") = 10)
+              $"SELECT COUNT(*) FROM revenue_transactions WHERE source_ref IN {inList} AND is_verified = 0") = n)
+        Dim firstNo As String = $"REV-{rev0 + 1:000000}", lastNo As String = $"REV-{rev0 + n:000000}"
+        Check($"REV numbers continue the sequence ({firstNo}..{lastNo})", Scalar(Of Integer)(
+              $"SELECT COUNT(*) FROM revenue_transactions WHERE transaction_no BETWEEN '{firstNo}' AND '{lastNo}' AND source_ref IN {inList}") = n)
         Check("each imported row has an Import audit row", Scalar(Of Integer)(
-              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND table_name = 'revenue_transactions' AND record_id IS NOT NULL") = 10)
+              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND table_name = 'revenue_transactions' AND record_id IS NOT NULL") = n)
         Dim r2 As BillingImportResult = IntegrationService.RefreshFromBilling()
         Console.WriteLine("   second: " & r2.Summary)
-        Check("second refresh imports 0 and skips all 144", r2.Imported = 0 AndAlso r2.Skipped = 144, r2.Summary)
-        Check("still 144 revenue rows", Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions") = 144)
+        Check($"second refresh imports 0 and skips all {staged}", r2.Imported = 0 AndAlso r2.Skipped = staged, r2.Summary)
+        Check($"still {staged} revenue rows", Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions") = staged)
         Check("one summary audit row per refresh", Scalar(Of Integer)(
-              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND record_id IS NULL") = 2)
+              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND table_name = 'revenue_transactions' AND record_id IS NULL") = 2)
 
-        Section("2. A staging copy of BP-10139 (as BP-10145) is imported and flagged")
+        ' A paid row that just came in, other than the one section 5 works on.
+        Dim copySrc As String = Scalar(Of String)(
+            $"SELECT source_ref FROM billing_payments WHERE source_ref IN {inList} AND amount_paid > 0 " &
+            $"ORDER BY (source_ref = '{waiting(0)}'), recorded_at DESC, id DESC LIMIT 1")
+        Dim invNo As String = Scalar(Of String)($"SELECT invoice_no FROM billing_payments WHERE source_ref = '{copySrc}'")
+        Const CopyRef As String = "BP-99999"
+        Section($"2. A staging copy of {copySrc} (as {CopyRef}) is imported and flagged")
+        Dim paidBefore As Decimal = Scalar(Of Decimal)($"SELECT total_paid FROM v_invoice_balances WHERE invoice_no = '{invNo}'")
+        Dim rowsBefore As Integer = Scalar(Of Integer)($"SELECT COUNT(*) FROM revenue_transactions WHERE invoice_no = '{invNo}' AND is_deleted = 0")
         Dim cols As String = String.Join(", ", Column("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " &
                                                        "AND TABLE_NAME = 'billing_payments' AND COLUMN_NAME NOT IN ('id', 'source_ref') ORDER BY ORDINAL_POSITION"))
-        Exec($"INSERT INTO billing_payments (source_ref, {cols}) SELECT 'BP-10145', {cols} FROM billing_payments WHERE source_ref = 'BP-10139'")
+        Exec($"INSERT INTO billing_payments (source_ref, {cols}) SELECT '{CopyRef}', {cols} FROM billing_payments WHERE source_ref = '{copySrc}'")
         Dim r3 As BillingImportResult = IntegrationService.RefreshFromBilling()
         Console.WriteLine("   third:  " & r3.Summary)
         Check("imports 1 and flags 1", r3.Imported = 1 AndAlso r3.Flagged = 1, r3.Summary)
         Dim dupOf As String = Scalar(Of String)(
             "SELECT o.source_ref FROM revenue_transactions r JOIN revenue_transactions o ON o.id = r.duplicate_of_id " &
-            "WHERE r.source_ref = 'BP-10145' AND r.is_duplicate = 1 AND r.is_verified = 0")
-        Check("BP-10145 is flagged as a duplicate of the BP-10139 row", dupOf = "BP-10139", "duplicate_of → " & If(dupOf, "(none)"))
-        Check("the duplicate is not counted in the invoice balance (INV-02110 paid stays 1,500)",
-              Scalar(Of Decimal)("SELECT total_paid FROM v_invoice_balances WHERE invoice_no = 'INV-02110'") = 1500D)
-        Dim invoiceRows As List(Of RevenueRow) = RevenueRepository.LoadRows(New RevenueFilter With {.InvoiceNo = "INV-02110"})
-        Check("View invoice lists both rows of INV-02110", invoiceRows.Count = 2 AndAlso invoiceRows.Where(Function(r) r.IsDuplicate).Count() = 1)
+            $"WHERE r.source_ref = '{CopyRef}' AND r.is_duplicate = 1 AND r.is_verified = 0")
+        Check($"{CopyRef} is flagged as a duplicate of the {copySrc} row", dupOf = copySrc, "duplicate_of → " & If(dupOf, "(none)"))
+        Check($"the duplicate is not counted in the invoice balance ({invNo} paid stays {paidBefore:#,##0.00})",
+              Scalar(Of Decimal)($"SELECT total_paid FROM v_invoice_balances WHERE invoice_no = '{invNo}'") = paidBefore)
+        Dim invoiceRows As List(Of RevenueRow) = RevenueRepository.LoadRows(New RevenueFilter With {.InvoiceNo = invNo})
+        Check($"View invoice lists the rows of {invNo} plus the duplicate", invoiceRows.Count = rowsBefore + 1 AndAlso
+              invoiceRows.Where(Function(r) r.IsDuplicate).Count() = 1, invoiceRows.Count & " rows")
 
-        Section("3. Closed period (September 2026) is read-only, with a friendly message")
+        Dim closedName As String = Scalar(Of String)("SELECT period_name FROM accounting_periods WHERE status = 'Closed' ORDER BY start_date LIMIT 1")
+        Section($"3. Closed period ({closedName}) is read-only, with a friendly message")
         Dim sepId As Integer = Scalar(Of Integer)(
-            "SELECT id FROM revenue_transactions WHERE COALESCE(payment_date, invoice_date) BETWEEN '2026-09-01' AND '2026-09-30' " &
-            "AND is_duplicate = 0 AND is_deleted = 0 ORDER BY id LIMIT 1")
+            "SELECT r.id FROM revenue_transactions r JOIN accounting_periods p ON p.status = 'Closed' " &
+            "AND COALESCE(r.payment_date, r.invoice_date) BETWEEN p.start_date AND p.end_date " &
+            "WHERE r.is_duplicate = 0 AND r.is_deleted = 0 ORDER BY r.id LIMIT 1")
         Dim auditBefore As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log")
         Dim msg As String = ExpectRefused(Sub() RevenueRepository.FlagDuplicate(sepId, "test flag"))
         Console.WriteLine("   message: " & msg)
-        Check("flagging a September row is refused with the closed-period message",
-              msg IsNot Nothing AndAlso msg.Contains("closed accounting period") AndAlso msg.Contains("read-only") AndAlso msg.Contains("September 2026"))
-        Check("the September row is unchanged", Scalar(Of Integer)($"SELECT is_duplicate FROM revenue_transactions WHERE id = {sepId}") = 0)
+        Check($"flagging a {closedName} row is refused with the closed-period message",
+              msg IsNot Nothing AndAlso msg.Contains("closed accounting period") AndAlso msg.Contains("read-only") AndAlso msg.Contains(closedName))
+        Check($"the {closedName} row is unchanged", Scalar(Of Integer)($"SELECT is_duplicate FROM revenue_transactions WHERE id = {sepId}") = 0)
         Check("no audit row was written", Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log") = auditBefore)
         ' The closed-period check runs before the state checks, so these get the closed-period message
         ' (not "already verified" / "not flagged").
         Dim v As RevenueActionResult = RevenueRepository.Verify({sepId})
-        Check("Verify on a September row is refused with the closed-period message", v.Done.Count = 0 AndAlso v.Refused.Count = 1 AndAlso
+        Check($"Verify on a {closedName} row is refused with the closed-period message", v.Done.Count = 0 AndAlso v.Refused.Count = 1 AndAlso
               v.Refused(0).Contains("closed accounting period") AndAlso v.Refused(0).Contains("can't be verified"), String.Join(" ", v.Refused))
         msg = ExpectRefused(Sub() RevenueRepository.UnflagDuplicate(sepId))
-        Check("Unflag on a September row is refused with the closed-period message",
+        Check($"Unflag on a {closedName} row is refused with the closed-period message",
               msg IsNot Nothing AndAlso msg.Contains("closed accounting period") AndAlso msg.Contains("can't be unflagged"), msg)
         Check("still no audit row", Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log") = auditBefore)
         Dim trigger As Integer = 0
@@ -100,15 +122,15 @@ Module Phase4Tests
         Check("the database trigger also refuses a direct update (error 1644)", trigger = 1644, "error " & trigger)
 
         Section("4. Resolve is administrator-only")
-        Dim rev117 As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE transaction_no = 'REV-000117'")
+        Dim rev117 As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE is_duplicate = 1 AND is_deleted = 0 ORDER BY id LIMIT 1")
         LogIn(staff)
         msg = ExpectRefused(Sub() RevenueRepository.ResolveDuplicate(rev117, "staff tries"))
         Console.WriteLine("   message: " & msg)
         Check("staff is refused", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"))
-        Check("REV-000117 is still not deleted", Scalar(Of Integer)($"SELECT is_deleted FROM revenue_transactions WHERE id = {rev117}") = 0)
+        Check("the seeded duplicate is still not deleted", Scalar(Of Integer)($"SELECT is_deleted FROM revenue_transactions WHERE id = {rev117}") = 0)
 
         Section("5. Staff can verify, flag and unflag (with audit rows)")
-        Dim newId As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE source_ref = 'BP-10135'")
+        Dim newId As Integer = Scalar(Of Integer)($"SELECT id FROM revenue_transactions WHERE source_ref = '{waiting(0)}'")
         Dim vr As RevenueActionResult = RevenueRepository.Verify({newId})
         Check("staff verifies an imported row", vr.Done.Count = 1 AndAlso
               Scalar(Of Integer)($"SELECT is_verified FROM revenue_transactions WHERE id = {newId}") = 1)
@@ -127,14 +149,14 @@ Module Phase4Tests
         Check("history has Import, Verify, Flag Duplicate, Unflag Duplicate (staff1)",
               actions = "Import/admin, Verify/staff1, Flag Duplicate/staff1, Unflag Duplicate/staff1", actions)
 
-        Section("6. Admin resolves the BP-10145 duplicate (soft delete)")
+        Section($"6. Admin resolves the {CopyRef} duplicate (soft delete)")
         LogIn(admin)
-        Dim dupId As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE source_ref = 'BP-10145'")
+        Dim dupId As Integer = Scalar(Of Integer)($"SELECT id FROM revenue_transactions WHERE source_ref = '{CopyRef}'")
         msg = ExpectRefused(Sub() RevenueRepository.ResolveDuplicate(newId, "not a duplicate"))
         Check("resolving a row that isn't flagged is refused", msg IsNot Nothing AndAlso msg.Contains("not flagged"), msg)
         msg = ExpectRefused(Sub() RevenueRepository.ResolveDuplicate(dupId, "   "))
         Check("a reason is required", msg IsNot Nothing AndAlso msg.Contains("reason"), msg)
-        RevenueRepository.ResolveDuplicate(dupId, "Same payment as BP-10139 (test)")
+        RevenueRepository.ResolveDuplicate(dupId, $"Same payment as {copySrc} (test)")
         Check("row is soft-deleted with who / when / why", Scalar(Of Integer)(
               $"SELECT is_deleted = 1 AND deleted_by = {admin.Id} AND deleted_at IS NOT NULL AND delete_reason LIKE 'Same payment%' " &
               $"FROM revenue_transactions WHERE id = {dupId}") = 1)
@@ -169,8 +191,9 @@ Module Phase4Tests
 
         Section("8. Search")
         Dim found As List(Of RevenueRow) = RevenueRepository.LoadRows(New RevenueFilter With {
-            .FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo, .Search = "INV-02110"})
-        Check("search by invoice no. finds the open rows of INV-02110 (resolved one hidden)", found.Count = 1, found.Count & " rows")
+            .FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo, .Search = invNo})
+        Check($"search by invoice no. finds the open rows of {invNo} (resolved one hidden)",
+              found.Count = rowsBefore AndAlso found.All(Function(r) r.InvoiceNo = invNo), found.Count & " rows")
         Dim pct As List(Of RevenueRow) = RevenueRepository.LoadRows(New RevenueFilter With {
             .FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo, .Search = "%"})
         Check("a % in the search is literal, not a wildcard", pct.Count = 0, pct.Count & " rows")
@@ -178,7 +201,10 @@ Module Phase4Tests
         Section("9. Income screen (UI): Flag on a closed-period row shows the friendly message")
         LogIn(admin)
         Dim rev1Id As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE transaction_no = 'REV-000001'")
-        auditBefore = Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log")
+        Dim rev1Date As Date = Scalar(Of Date)($"SELECT COALESCE(payment_date, invoice_date) FROM revenue_transactions WHERE id = {rev1Id}")
+        ' The screen imports from Billing when it opens (one summary Import row), so those rows are left out.
+        Const NotRefresh As String = "SELECT COUNT(*) FROM audit_log WHERE NOT (action = 'Import' AND record_id IS NULL)"
+        auditBefore = Scalar(Of Integer)(NotRefresh)
         Using host As Form = NewHost()
             Dim rev As ucRevenue = OpenIncome(host)
             If rev IsNot Nothing Then
@@ -187,7 +213,7 @@ Module Phase4Tests
                 rev.SetPreset(ucRevenue.DatePreset.AllDates)
                 Check("All dates preset loads", PumpUntil(Function() loaded > 0, 30) AndAlso rev.SelectedPreset = ucRevenue.DatePreset.AllDates AndAlso
                       rev.CurrentFilter.FromDate <= RevenueRepository.AllDatesFrom)
-                Check("admin sees the Resolve button", PrivateMember(Of Control)(rev, "btnResolve").Visible)
+                Check("admin has Resolve in the row menu", PrivateMember(Of ToolStripItem)(rev, "mnuResolve").Available)
 
                 Dim grid As DataGridView = PrivateMember(Of DataGridView)(rev, "dgvRevenue")
                 Dim target As DataGridViewRow = grid.Rows.Cast(Of DataGridViewRow)().
@@ -223,21 +249,21 @@ Module Phase4Tests
                     Check("the Flag prompt was shown once and accepted", prompts = 1, prompts & " prompts")
                     Check("a warning box titled ""Flag duplicate"" appears", answered AndAlso boxTitle = "Flag duplicate", boxTitle)
                     Check("its message names the row, date and closed period",
-                          boxText IsNot Nothing AndAlso boxText.StartsWith("REV-000001 is dated Sep 4, 2026, in September 2026, a closed accounting period"), boxText)
+                          boxText IsNot Nothing AndAlso boxText.StartsWith($"REV-000001 is dated {rev1Date:MMM d, yyyy}, in {closedName}, a closed accounting period"), boxText)
                     Check("REV-000001 is unchanged and no audit row was written",
                           Scalar(Of Integer)($"SELECT is_duplicate FROM revenue_transactions WHERE id = {rev1Id}") = 0 AndAlso
-                          Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log") = auditBefore)
+                          Scalar(Of Integer)(NotRefresh) = auditBefore)
                 End If
             End If
         End Using
 
-        Section("10. Income screen (UI): Staff has no Resolve button")
+        Section("10. Income screen (UI): Staff has no Resolve action")
         LogIn(staff)
         Using host As Form = NewHost()
             Dim rev As ucRevenue = OpenIncome(host)
             If rev IsNot Nothing Then
-                Dim btn As Control = PrivateMember(Of Control)(rev, "btnResolve")
-                Check("btnResolve is hidden for staff1", btn IsNot Nothing AndAlso Not btn.Visible)
+                Dim item As ToolStripItem = PrivateMember(Of ToolStripItem)(rev, "mnuResolve")
+                Check("Resolve is not in staff1's row menu", item IsNot Nothing AndAlso Not item.Available)
             End If
         End Using
     End Sub

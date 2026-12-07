@@ -26,6 +26,12 @@ Public NotInheritable Class NavContexts
     Public Const ImportsToVerify As String = "Needs attention: imports to verify"
     Public Const LikelyDuplicates As String = "Needs attention: likely duplicates"
     Public Const RefreshFromBilling As String = "Quick action: Refresh from Billing"
+    Public Const ExpensesTile As String = "Total Expenses tile"
+    Public Const PayablesTile As String = "Payables tile"
+    Public Const UnpaidSupplierBills As String = "Needs attention: unpaid supplier bills"
+    Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
+    Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
+    Public Const JournalsToPost As String = "Needs attention: journal entries to post"
 
     Private Const PeriodSeparator As String = " · "
 
@@ -91,8 +97,7 @@ Public NotInheritable Class AppScreens
     ''' <summary>Build phase (docs/PHASES.md) that delivers the screen; 0 = already built.</summary>
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
-            Case AppScreen.Dashboard, AppScreen.Income : Return 0
-            Case AppScreen.Expenses, AppScreen.JournalEntries : Return 5
+            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries : Return 0
             Case AppScreen.Reports : Return 7
             Case AppScreen.Users, AppScreen.MyAccount : Return 8
             Case Else : Return 9

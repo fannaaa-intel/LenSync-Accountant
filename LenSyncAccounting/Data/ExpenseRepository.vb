@@ -1,0 +1,1231 @@
+Imports System.Globalization
+Imports MySql.Data.MySqlClient
+
+''' <summary>
+''' Reads and changes expense_transactions for the Expenses screen (Phase 5). Never reads inventory_purchases:
+''' imports go through IntegrationService.
+''' Money totals follow ReportRules (verified, not deleted, not duplicate + posted journal lines), so they
+''' match the dashboard and Financial Reports. Payables come from v_supplier_payables, like the dashboard tile.
+'''
+''' Who may do what (checked here, not only by hiding buttons):
+'''   Admin and Staff: add operating expenses, verify, flag / unflag duplicates.
+'''   Admin only:      edit (unverified operating expenses), soft delete (records not in the books yet),
+'''                    adjust (verified records, through a Draft journal entry an admin then posts).
+''' Imported and verified rows are never edited: their corrections go through an Expense Adjustment.
+''' Every action checks the closed-period rule first, changes the row and writes the audit_log row in ONE
+''' transaction. Call everything off the UI thread.
+''' </summary>
+Public NotInheritable Class ExpenseRepository
+
+    Private Sub New()
+    End Sub
+
+    Public Const RowLimit As Integer = 2000
+    Private Const Table As String = "expense_transactions"
+    Private Const JournalTable As String = "journal_entries"
+    Public Const AccountsPayableCode As String = "2000"
+
+#Region "Page"
+
+    Public Shared Function LoadPage(filter As ExpenseFilter, o As RevenueRepository.PageOptions) As ExpensePageData
+        Dim data As New ExpensePageData With {.AccountingMethod = o.Method}
+        Using conn = Db.GetConnection()
+            Dim truncated As Boolean
+            data.Rows = LoadRows(conn, filter, truncated)
+            data.Truncated = truncated
+            data.Summary = LoadSummary(conn, o.Method, filter.FromDate, filter.ToExclusive)
+            data.PeriodTotals = LoadPeriodTotals(conn, o)
+            Using cmd As New MySqlCommand("SELECT MAX(created_at) FROM expense_transactions WHERE source = @s", conn)
+                cmd.Parameters.AddWithValue("@s", ExpenseRules.SourceInventory)
+                Dim v As Object = cmd.ExecuteScalar()
+                If v IsNot Nothing AndAlso Not IsDBNull(v) Then data.LastImportAt = Convert.ToDateTime(v)
+            End Using
+        End Using
+        Return data
+    End Function
+
+    ''' <summary>Category and payment method names for the filter lists.</summary>
+    Public Shared Function LoadFilterOptions() As Tuple(Of List(Of String), List(Of String))
+        Dim categories As New List(Of String)
+        Dim methods As New List(Of String)
+        Using conn = Db.GetConnection()
+            Using cmd As New MySqlCommand(
+                "SELECT name FROM expense_categories WHERE is_active = 1 " &
+                "UNION SELECT DISTINCT ec.name FROM expense_transactions e JOIN expense_categories ec ON ec.id = e.expense_category_id " &
+                "WHERE e.is_deleted = 0 ORDER BY 1", conn)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        categories.Add(Convert.ToString(r(0)))
+                    End While
+                End Using
+            End Using
+            Using cmd As New MySqlCommand("SELECT name FROM payment_methods WHERE is_active = 1 ORDER BY sort_order, name", conn)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        methods.Add(Convert.ToString(r(0)))
+                    End While
+                End Using
+            End Using
+        End Using
+        Return Tuple.Create(categories, methods)
+    End Function
+
+    ''' <summary>Lists for the Add / Edit and Adjustment dialogs, plus the next EXP- number (preview only).</summary>
+    Public Shared Function LoadFormOptions() As ExpenseFormOptions
+        Dim o As New ExpenseFormOptions()
+        Using conn = Db.GetConnection()
+            o.Categories = LoadCategories(conn, Nothing)
+            Using cmd As New MySqlCommand("SELECT id, name, account_id FROM payment_methods WHERE is_active = 1 ORDER BY sort_order, name", conn)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        o.Methods.Add(New LookupOption With {
+                            .Id = Convert.ToInt32(r("id")), .Name = Convert.ToString(r("name")), .AccountId = Convert.ToInt32(r("account_id"))})
+                    End While
+                End Using
+            End Using
+            o.Accounts = JournalRepository.LoadAccounts(conn)
+            Using cmd As New MySqlCommand("SELECT prefix, pad_length, next_no FROM document_sequences WHERE doc_type = 'EXP'", conn)
+                Using r = cmd.ExecuteReader()
+                    If r.Read() Then
+                        o.NextNumber = Convert.ToString(r("prefix")) &
+                            Convert.ToInt64(r("next_no")).ToString(CultureInfo.InvariantCulture).PadLeft(Convert.ToInt32(r("pad_length")), "0"c)
+                    End If
+                End Using
+            End Using
+            Using cmd As New MySqlCommand("SELECT accounting_method FROM studio_settings WHERE id = 1", conn)
+                o.AccountingMethod = ReportRules.ParseMethod(Convert.ToString(cmd.ExecuteScalar()))
+            End Using
+        End Using
+        Return o
+    End Function
+
+    Private Shared Function LoadCategories(conn As MySqlConnection, tx As MySqlTransaction) As List(Of ExpenseCategoryItem)
+        Dim list As New List(Of ExpenseCategoryItem)
+        Using cmd As New MySqlCommand(
+            "SELECT ec.id, ec.name, ec.applies_to, ec.account_id, la.account_type, ec.is_active " &
+            "FROM expense_categories ec JOIN ledger_accounts la ON la.id = ec.account_id ORDER BY ec.sort_order, ec.name", conn, tx)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    list.Add(New ExpenseCategoryItem With {
+                        .Id = Convert.ToInt32(r("id")),
+                        .Name = Convert.ToString(r("name")),
+                        .AppliesTo = Convert.ToString(r("applies_to")),
+                        .AccountId = Convert.ToInt32(r("account_id")),
+                        .AccountType = Convert.ToString(r("account_type")),
+                        .IsActive = Convert.ToBoolean(r("is_active"))})
+                End While
+            End Using
+        End Using
+        Return list
+    End Function
+
+#End Region
+
+#Region "Rows"
+
+    ' Adjustment counts: Posted entries not reversed by a posted reversal, and Draft entries.
+    Private Const RowsSelect As String =
+        "SELECT e.id, e.transaction_no, e.source, COALESCE(e.source_ref, '') AS source_ref, COALESCE(e.reference_no, '') AS reference_no, " &
+        "       e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, ec.name AS category_name, e.expense_date, e.due_date, " &
+        "       e.quantity, e.unit_price, e.total_amount, e.amount_paid, e.balance, COALESCE(pm.name, '') AS method, e.payment_status, " &
+        "       e.is_verified, e.is_duplicate, e.is_deleted, (e.attachment_path IS NOT NULL AND e.attachment_path <> '') AS has_attachment, " &
+        "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
+        "         WHERE a.expense_transaction_id = e.id AND j.status = 'Posted' " &
+        "           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = j.id AND rv.status = 'Posted')) AS posted_adj, " &
+        "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
+        "         WHERE a.expense_transaction_id = e.id AND j.status = 'Draft') AS draft_adj " &
+        "FROM expense_transactions e " &
+        "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
+        "LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id "
+
+    Public Shared Function LoadRows(filter As ExpenseFilter) As List(Of ExpenseRow)
+        Using conn = Db.GetConnection()
+            Return LoadRows(conn, filter, Nothing)
+        End Using
+    End Function
+
+    Private Shared Function LoadRows(conn As MySqlConnection, filter As ExpenseFilter, ByRef truncated As Boolean) As List(Of ExpenseRow)
+        Dim where As New List(Of String) From {"e.expense_date >= @from AND e.expense_date < @to"}
+        Select Case filter.Review
+            Case ExpenseReview.Unverified : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 0")
+            Case ExpenseReview.Verified : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1")
+            Case ExpenseReview.Duplicates : where.Add("e.is_deleted = 0 AND e.is_duplicate = 1")
+            Case ExpenseReview.Deleted : where.Add("e.is_deleted = 1")
+            Case Else : where.Add("e.is_deleted = 0")
+        End Select
+        Select Case filter.Status
+            Case ExpenseStatusFilter.Paid : where.Add("e.payment_status = 'Paid'")
+            Case ExpenseStatusFilter.PartiallyPaid : where.Add("e.payment_status = 'Partially Paid'")
+            Case ExpenseStatusFilter.Unpaid : where.Add("e.payment_status = 'Unpaid'")
+            Case ExpenseStatusFilter.WithBalance : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.balance > 0")   ' = v_supplier_payables
+        End Select
+        Select Case filter.Source
+            Case ExpenseSource.Inventory : where.Add("e.source = 'Inventory'")
+            Case ExpenseSource.Operating : where.Add("e.source = 'Operating'")
+        End Select
+        If Not String.IsNullOrEmpty(filter.CategoryName) Then where.Add("ec.name = @cat")
+        If Not String.IsNullOrEmpty(filter.MethodName) Then where.Add("pm.name = @pm")
+        If Not String.IsNullOrWhiteSpace(filter.Search) Then
+            where.Add("(e.transaction_no LIKE @q OR e.reference_no LIKE @q OR e.supplier_name LIKE @q OR e.expense_name LIKE @q OR e.source_ref LIKE @q)")
+        End If
+        Dim sql As String = RowsSelect & "WHERE " & String.Join(" AND ", where) & " ORDER BY e.expense_date DESC, e.id DESC LIMIT @limit"
+
+        Dim list As New List(Of ExpenseRow)
+        Using cmd As New MySqlCommand(sql, conn)
+            cmd.Parameters.AddWithValue("@from", filter.FromDate.Date)
+            cmd.Parameters.AddWithValue("@to", filter.ToExclusive.Date)
+            cmd.Parameters.AddWithValue("@cat", If(filter.CategoryName, ""))
+            cmd.Parameters.AddWithValue("@pm", If(filter.MethodName, ""))
+            cmd.Parameters.AddWithValue("@q", "%" & EscapeLike(If(filter.Search, "").Trim()) & "%")
+            cmd.Parameters.AddWithValue("@limit", RowLimit + 1)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    list.Add(New ExpenseRow With {
+                        .Id = Convert.ToInt32(r("id")),
+                        .TransactionNo = Convert.ToString(r("transaction_no")),
+                        .Source = Convert.ToString(r("source")),
+                        .SourceRef = Convert.ToString(r("source_ref")),
+                        .ReferenceNo = Convert.ToString(r("reference_no")),
+                        .ExpenseName = Convert.ToString(r("expense_name")),
+                        .SupplierName = Convert.ToString(r("supplier_name")),
+                        .CategoryName = Convert.ToString(r("category_name")),
+                        .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                        .DueDate = NullableDate(r("due_date")),
+                        .Quantity = Convert.ToDecimal(r("quantity")),
+                        .UnitPrice = Convert.ToDecimal(r("unit_price")),
+                        .TotalAmount = Convert.ToDecimal(r("total_amount")),
+                        .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                        .Balance = Convert.ToDecimal(r("balance")),
+                        .MethodName = Convert.ToString(r("method")),
+                        .PaymentStatus = Convert.ToString(r("payment_status")),
+                        .IsVerified = Convert.ToBoolean(r("is_verified")),
+                        .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
+                        .IsDeleted = Convert.ToBoolean(r("is_deleted")),
+                        .HasAttachment = Convert.ToInt32(r("has_attachment")) = 1,
+                        .PostedAdjustments = Convert.ToInt32(r("posted_adj")),
+                        .DraftAdjustments = Convert.ToInt32(r("draft_adj"))})
+                End While
+            End Using
+        End Using
+        truncated = list.Count > RowLimit
+        If truncated Then list.RemoveAt(list.Count - 1)
+        Return list
+    End Function
+
+    Private Shared Function EscapeLike(text As String) As String
+        Return text.Replace("\", "\\").Replace("%", "\%").Replace("_", "\_")
+    End Function
+
+#End Region
+
+#Region "Summary and period totals"
+
+    Private Shared Function LoadSummary(conn As MySqlConnection, method As AccountingMethod, fromDate As Date, toExclusive As Date) As ExpenseSummary
+        Dim s As New ExpenseSummary()
+        ' Total Expenses: exactly what the dashboard's Expenses tile adds up for the same dates.
+        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, method, fromDate, toExclusive)
+        s.TotalExpenses = ReportRules.Sum(days, fromDate, toExclusive).Expenses
+
+        Using cmd As New MySqlCommand(ReportRules.TransactionExpenseSql(method), conn)
+            cmd.Parameters.AddWithValue("@from", fromDate.Date)
+            cmd.Parameters.AddWithValue("@to", toExclusive.Date)
+            Using r = cmd.ExecuteReader()
+                r.Read()
+                s.Transactions = Convert.ToInt32(r("transactions"))
+                s.TransactionExpense = Convert.ToDecimal(r("amount"))
+            End Using
+        End Using
+        s.JournalAdjustments = s.TotalExpenses - s.TransactionExpense
+
+        ' Paid / Partially paid: verified bills of the range by status (their full amount).
+        Using cmd As New MySqlCommand(
+            "SELECT e.payment_status, COUNT(*) AS n, COALESCE(SUM(e.total_amount), 0) AS total, COALESCE(SUM(e.balance), 0) AS owed " &
+            "FROM expense_transactions e WHERE " & ReportRules.ReportableExpense & " AND e.expense_date >= @from AND e.expense_date < @to " &
+            "GROUP BY e.payment_status", conn)
+            cmd.Parameters.AddWithValue("@from", fromDate.Date)
+            cmd.Parameters.AddWithValue("@to", toExclusive.Date)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    Select Case Convert.ToString(r("payment_status"))
+                        Case ExpenseRules.StatusPaid
+                            s.PaidCount = Convert.ToInt32(r("n"))
+                            s.PaidAmount = Convert.ToDecimal(r("total"))
+                        Case ExpenseRules.StatusPartial
+                            s.PartialCount = Convert.ToInt32(r("n"))
+                            s.PartialAmount = Convert.ToDecimal(r("total"))
+                            s.PartialOwed = Convert.ToDecimal(r("owed"))
+                    End Select
+                End While
+            End Using
+        End Using
+
+        ' Unpaid = Payables: the same query as the dashboard's Payables tile (all open bills, any date).
+        Using cmd As New MySqlCommand(
+            "SELECT COALESCE(SUM(open_bills), 0) AS n, COALESCE(SUM(balance), 0) AS amount, COALESCE(SUM(overdue_balance), 0) AS overdue " &
+            "FROM v_supplier_payables", conn)
+            Using r = cmd.ExecuteReader()
+                r.Read()
+                s.OpenBills = Convert.ToInt32(r("n"))
+                s.Payables = Convert.ToDecimal(r("amount"))
+                s.OverduePayables = Convert.ToDecimal(r("overdue"))
+            End Using
+        End Using
+
+        Using cmd As New MySqlCommand(ReportRules.ExpenseByCategorySql(method), conn)
+            cmd.Parameters.AddWithValue("@from", fromDate.Date)
+            cmd.Parameters.AddWithValue("@to", toExclusive.Date)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    Dim amount As Decimal = Convert.ToDecimal(r("amount"))
+                    If amount <= 0D Then Continue While
+                    s.CategoryCount += 1
+                    If s.HighestCategory.Length = 0 Then
+                        s.HighestCategory = Convert.ToString(r("name"))
+                        s.HighestCategoryAmount = amount
+                    End If
+                End While
+            End Using
+        End Using
+
+        Using cmd As New MySqlCommand(
+            "SELECT COALESCE(SUM(is_verified = 0 AND is_duplicate = 0), 0) AS unverified, COALESCE(SUM(is_duplicate = 1), 0) AS dups " &
+            "FROM expense_transactions WHERE is_deleted = 0 AND expense_date >= @from AND expense_date < @to", conn)
+            cmd.Parameters.AddWithValue("@from", fromDate.Date)
+            cmd.Parameters.AddWithValue("@to", toExclusive.Date)
+            Using r = cmd.ExecuteReader()
+                r.Read()
+                s.UnverifiedInRange = Convert.ToInt32(r("unverified"))
+                s.DuplicatesInRange = Convert.ToInt32(r("dups"))
+            End Using
+        End Using
+        Return s
+    End Function
+
+    ''' <summary>Daily / Weekly / Monthly / Annual expenses: the dashboard switch's ranges and rules.</summary>
+    Private Shared Function LoadPeriodTotals(conn As MySqlConnection, o As RevenueRepository.PageOptions) As List(Of RevenuePeriodTotal)
+        Dim periods As DashboardPeriod() = {DashboardPeriod.Today, DashboardPeriod.Week, DashboardPeriod.Month, DashboardPeriod.Year}
+        Dim labels As String() = {"Daily", "Weekly", "Monthly", "Annual"}
+        Dim ranges As List(Of PeriodRange) = periods.Select(
+            Function(p) PeriodRange.For(p, o.Today, o.FiscalStartMonth, o.FiscalStartDay)).ToList()
+        Dim fromDate As Date = ranges.Min(Function(r) r.Start)
+        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, o.Method, fromDate, o.Today.Date.AddDays(1))
+        Dim list As New List(Of RevenuePeriodTotal)
+        For i As Integer = 0 To periods.Length - 1
+            list.Add(New RevenuePeriodTotal With {
+                .Label = labels(i), .Range = ranges(i),
+                .Amount = ReportRules.Sum(days, ranges(i).Start, ranges(i).EndExclusive).Expenses})
+        Next
+        Return list
+    End Function
+
+#End Region
+
+
+#Region "Details"
+
+    Public Shared Function GetDetail(id As Integer) As ExpenseDetail
+        Const sql As String =
+            "SELECT e.*, ec.name AS category_name, la.name AS account_name, la.account_type, COALESCE(pm.name, '') AS method_name, " &
+            "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(du.full_name, '') AS deleted_by_name, " &
+            "       COALESCE(cu.full_name, '') AS created_by_name, COALESCE(uu.full_name, '') AS updated_by_name, " &
+            "       COALESCE(o.transaction_no, '') AS duplicate_of_no, " &
+            "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
+            "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
+            "FROM expense_transactions e " &
+            "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
+            "JOIN ledger_accounts la ON la.id = ec.account_id " &
+            "LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
+            "LEFT JOIN users vu ON vu.id = e.verified_by " &
+            "LEFT JOIN users du ON du.id = e.deleted_by " &
+            "LEFT JOIN users cu ON cu.id = e.created_by " &
+            "LEFT JOIN users uu ON uu.id = e.updated_by " &
+            "LEFT JOIN expense_transactions o ON o.id = e.duplicate_of_id " &
+            "WHERE e.id = @id"
+        Using conn = Db.GetConnection()
+            Dim d As ExpenseDetail
+            Using cmd As New MySqlCommand(sql, conn)
+                cmd.Parameters.AddWithValue("@id", id)
+                Using r = cmd.ExecuteReader()
+                    If Not r.Read() Then Return Nothing
+                    d = New ExpenseDetail With {
+                        .Id = id,
+                        .TransactionNo = Str(r("transaction_no")),
+                        .Source = Str(r("source")),
+                        .SourceRef = Str(r("source_ref")),
+                        .InventoryPurchaseId = If(IsDBNull(r("inventory_purchase_id")), CType(Nothing, Integer?), Convert.ToInt32(r("inventory_purchase_id"))),
+                        .ReferenceNo = Str(r("reference_no")),
+                        .ExpenseName = Str(r("expense_name")),
+                        .Description = Str(r("description")),
+                        .SupplierName = Str(r("supplier_name")),
+                        .CategoryId = Convert.ToInt32(r("expense_category_id")),
+                        .CategoryName = Str(r("category_name")),
+                        .AccountName = Str(r("account_name")),
+                        .AccountType = Str(r("account_type")),
+                        .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                        .DueDate = NullableDate(r("due_date")),
+                        .Quantity = Convert.ToDecimal(r("quantity")),
+                        .UnitPrice = Convert.ToDecimal(r("unit_price")),
+                        .TotalAmount = Convert.ToDecimal(r("total_amount")),
+                        .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                        .Balance = Convert.ToDecimal(r("balance")),
+                        .MethodId = If(IsDBNull(r("payment_method_id")), CType(Nothing, Integer?), Convert.ToInt32(r("payment_method_id"))),
+                        .MethodName = Str(r("method_name")),
+                        .PaymentStatus = Str(r("payment_status")),
+                        .AttachmentPath = Str(r("attachment_path")),
+                        .IsVerified = Convert.ToBoolean(r("is_verified")),
+                        .VerifiedBy = Str(r("verified_by_name")),
+                        .VerifiedAt = NullableDateTime(r("verified_at")),
+                        .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
+                        .DuplicateOfNo = Str(r("duplicate_of_no")),
+                        .DuplicateNote = Str(r("duplicate_note")),
+                        .IsDeleted = Convert.ToBoolean(r("is_deleted")),
+                        .DeletedBy = Str(r("deleted_by_name")),
+                        .DeletedAt = NullableDateTime(r("deleted_at")),
+                        .DeleteReason = Str(r("delete_reason")),
+                        .CreatedBy = Str(r("created_by_name")),
+                        .CreatedAt = Convert.ToDateTime(r("created_at")),
+                        .UpdatedBy = Str(r("updated_by_name")),
+                        .UpdatedAt = NullableDateTime(r("updated_at")),
+                        .Notes = Str(r("notes")),
+                        .ClosedPeriodName = Str(r("closed_period"))}
+                End Using
+            End Using
+            Dim st As ExpenseBookState = LoadBookState(conn, Nothing, id, lockRow:=False)
+            d.EffectiveCategoryName = st.CategoryName
+            d.EffectiveAmount = st.BookedAmount
+            d.PostedAdjustments = st.PostedAdjustments
+            d.DraftAdjustments = st.DraftAdjustments
+            Return d
+        End Using
+    End Function
+
+    Public Shared Function GetHistory(id As Integer) As List(Of AuditEntry)
+        Return AuditService.GetHistory(Table, id)
+    End Function
+
+    ''' <summary>Every adjustment of one expense, oldest first.</summary>
+    Public Shared Function GetAdjustments(id As Integer) As List(Of ExpenseAdjustmentInfo)
+        Using conn = Db.GetConnection()
+            Return LoadAdjustments(conn, Nothing, id).Select(Function(a) a.Info).ToList()
+        End Using
+    End Function
+
+    Private Shared Function Str(v As Object) As String
+        Return If(v Is Nothing OrElse IsDBNull(v), "", Convert.ToString(v))
+    End Function
+
+    Private Shared Function NullableDate(v As Object) As Date?
+        Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, Date?), Convert.ToDateTime(v).Date)
+    End Function
+
+    Private Shared Function NullableDateTime(v As Object) As DateTime?
+        Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, DateTime?), Convert.ToDateTime(v))
+    End Function
+
+    Private Shared Function NullableDecimal(v As Object) As Decimal?
+        Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, Decimal?), Convert.ToDecimal(v))
+    End Function
+
+    Private Shared Function NullableInt(v As Object) As Integer?
+        Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, Integer?), Convert.ToInt32(v))
+    End Function
+
+#End Region
+
+#Region "Book state (original values + posted, unreversed adjustments)"
+
+    Private NotInheritable Class AdjustmentRow
+        Public Info As ExpenseAdjustmentInfo
+        Public OldCategoryId As Integer?
+        Public NewCategoryId As Integer?
+        Public ReadOnly Property IsActive As Boolean
+            Get
+                Return Info.Status = JournalRules.StatusPosted AndAlso Info.ReversedBy.Length = 0
+            End Get
+        End Property
+    End Class
+
+    Private Shared Function LoadAdjustments(conn As MySqlConnection, tx As MySqlTransaction, expenseId As Integer) As List(Of AdjustmentRow)
+        Const sql As String =
+            "SELECT a.id, a.journal_entry_id, a.adjustment_type, a.old_category_id, a.new_category_id, a.old_amount, a.new_amount, " &
+            "       a.reason, a.created_at, j.entry_no, j.entry_date, j.status, COALESCE(rv.entry_no, '') AS reversed_by, " &
+            "       COALESCE(oc.name, '') AS old_cat, COALESCE(nc.name, '') AS new_cat, COALESCE(u.full_name, '') AS requested_by " &
+            "FROM expense_adjustments a " &
+            "JOIN journal_entries j ON j.id = a.journal_entry_id " &
+            "LEFT JOIN journal_entries rv ON rv.reverses_entry_id = j.id AND rv.status = 'Posted' " &
+            "LEFT JOIN expense_categories oc ON oc.id = a.old_category_id " &
+            "LEFT JOIN expense_categories nc ON nc.id = a.new_category_id " &
+            "LEFT JOIN users u ON u.id = a.requested_by " &
+            "WHERE a.expense_transaction_id = @id " &
+            "ORDER BY (j.posted_at IS NULL), j.posted_at, a.id"
+        Dim list As New List(Of AdjustmentRow)
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@id", expenseId)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    list.Add(New AdjustmentRow With {
+                        .OldCategoryId = NullableInt(r("old_category_id")),
+                        .NewCategoryId = NullableInt(r("new_category_id")),
+                        .Info = New ExpenseAdjustmentInfo With {
+                            .Id = Convert.ToInt32(r("id")),
+                            .JournalEntryId = Convert.ToInt32(r("journal_entry_id")),
+                            .EntryNo = Convert.ToString(r("entry_no")),
+                            .EntryDate = Convert.ToDateTime(r("entry_date")).Date,
+                            .Status = Convert.ToString(r("status")),
+                            .ReversedBy = Convert.ToString(r("reversed_by")),
+                            .AdjustmentType = Convert.ToString(r("adjustment_type")),
+                            .OldCategory = Convert.ToString(r("old_cat")),
+                            .NewCategory = Convert.ToString(r("new_cat")),
+                            .OldAmount = NullableDecimal(r("old_amount")),
+                            .NewAmount = NullableDecimal(r("new_amount")),
+                            .Reason = Convert.ToString(r("reason")),
+                            .RequestedBy = Convert.ToString(r("requested_by")),
+                            .CreatedAt = Convert.ToDateTime(r("created_at"))}})
+                End While
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>The expense as the books see it now (for the Adjust dialog). Nothing when it doesn't exist.</summary>
+    Public Shared Function GetBookState(id As Integer) As ExpenseBookState
+        Using conn = Db.GetConnection()
+            Return LoadBookState(conn, Nothing, id, lockRow:=False)
+        End Using
+    End Function
+
+    Private Shared Function LoadBookState(conn As MySqlConnection, tx As MySqlTransaction, id As Integer, lockRow As Boolean) As ExpenseBookState
+        Dim sql As String =
+            "SELECT e.id, e.transaction_no, e.expense_name, e.expense_date, e.payment_status, e.total_amount, e.amount_paid, " &
+            "       e.is_verified, e.is_duplicate, e.is_deleted, e.expense_category_id, pm.account_id AS method_account, " &
+            "       (SELECT accounting_method FROM studio_settings WHERE id = 1) AS accounting_method, " &
+            "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
+            "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
+            "FROM expense_transactions e LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
+            "WHERE e.id = @id" & If(lockRow, " FOR UPDATE", "")
+        Dim st As ExpenseBookState
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@id", id)
+            Using r = cmd.ExecuteReader()
+                If Not r.Read() Then Return Nothing
+                st = New ExpenseBookState With {
+                    .Id = id,
+                    .TransactionNo = Convert.ToString(r("transaction_no")),
+                    .ExpenseName = Convert.ToString(r("expense_name")),
+                    .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                    .PaymentStatus = Convert.ToString(r("payment_status")),
+                    .TotalAmount = Convert.ToDecimal(r("total_amount")),
+                    .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                    .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
+                    .IsDeleted = Convert.ToBoolean(r("is_deleted")),
+                    .CategoryId = Convert.ToInt32(r("expense_category_id")),
+                    .MethodAccountId = NullableInt(r("method_account")),
+                    .Method = ReportRules.ParseMethod(Str(r("accounting_method"))),
+                    .ClosedPeriodName = Str(r("closed_period"))}
+            End Using
+        End Using
+        st.BookedAmount = If(st.Method = AccountingMethod.Accrual, st.TotalAmount, st.AmountPaid)
+        For Each a In LoadAdjustments(conn, tx, id)
+            If a.Info.Status = JournalRules.StatusDraft Then st.DraftAdjustments += 1
+            If Not a.IsActive Then Continue For
+            st.PostedAdjustments += 1
+            If a.NewCategoryId.HasValue Then st.CategoryId = a.NewCategoryId.Value
+            If a.Info.OldAmount.HasValue AndAlso a.Info.NewAmount.HasValue Then st.BookedAmount += a.Info.NewAmount.Value - a.Info.OldAmount.Value
+        Next
+        Dim cat As ExpenseCategoryItem = LoadCategories(conn, tx).FirstOrDefault(Function(c) c.Id = st.CategoryId)
+        If cat IsNot Nothing Then
+            st.CategoryName = cat.Name
+            st.AccountId = cat.AccountId
+        End If
+        Return st
+    End Function
+
+    ''' <summary>
+    ''' The journal entry an adjustment makes (the dialog's preview and CreateAdjustment use this same plan).
+    ''' Reclassification moves the booked amount from the current category's account to the new one; an amount
+    ''' correction books the difference against the balancing account (cash / bank / e-wallet / payable).
+    ''' Throws ExpenseActionException with a user message when the request doesn't make sense.
+    ''' </summary>
+    Public Shared Function PlanAdjustment(st As ExpenseBookState, input As ExpenseAdjustmentInput,
+                                          categories As IList(Of ExpenseCategoryItem), accounts As IList(Of LedgerAccount)) As AdjustmentPlan
+        Dim reclass As Boolean = input.AdjustmentType = ExpenseRules.AdjustReclassification OrElse input.AdjustmentType = ExpenseRules.AdjustBoth
+        Dim amountFix As Boolean = input.AdjustmentType = ExpenseRules.AdjustAmount OrElse input.AdjustmentType = ExpenseRules.AdjustBoth
+        If Not reclass AndAlso Not amountFix Then Throw New ExpenseActionException("Choose what to adjust: the category, the amount, or both.")
+
+        Dim oldCat As ExpenseCategoryItem = categories.FirstOrDefault(Function(c) c.Id = st.CategoryId)
+        If oldCat Is Nothing Then Throw New ExpenseActionException("The expense's current category no longer exists.")
+        Dim newCat As ExpenseCategoryItem = oldCat
+        If reclass Then
+            If Not input.NewCategoryId.HasValue Then Throw New ExpenseActionException("Choose the correct category.")
+            newCat = categories.FirstOrDefault(Function(c) c.Id = input.NewCategoryId.Value)
+            If newCat Is Nothing Then Throw New ExpenseActionException("Choose the correct category.")
+            If newCat.Id = oldCat.Id Then Throw New ExpenseActionException($"{st.TransactionNo} is already under {oldCat.Name}. Choose a different category.")
+            If st.BookedAmount <= 0D Then
+                Throw New ExpenseActionException(
+                    $"{st.TransactionNo} adds {Formatters.Peso(st.BookedAmount)} to the books now (nothing has been paid on it yet under cash basis), so there is nothing to move to another category.")
+            End If
+        End If
+
+        Dim oldAmount As Decimal = st.BookedAmount
+        Dim newAmount As Decimal = oldAmount
+        Dim balancing As LedgerAccount = Nothing
+        If amountFix Then
+            If Not input.NewAmount.HasValue Then Throw New ExpenseActionException("Type the correct amount.")
+            newAmount = Math.Round(input.NewAmount.Value, 2)
+            If newAmount < 0D Then Throw New ExpenseActionException("The correct amount can't be negative.")
+            If newAmount > ExpenseRules.MaxAmount Then Throw New ExpenseActionException("The amount is too large.")
+            If newAmount = oldAmount Then
+                Throw New ExpenseActionException($"The books already have {Formatters.Peso(oldAmount)} for {st.TransactionNo}. Type the correct amount.")
+            End If
+            If Not input.BalancingAccountId.HasValue Then Throw New ExpenseActionException("Choose the account on the other side (where the money came from or is owed).")
+            balancing = accounts.FirstOrDefault(Function(a) a.Id = input.BalancingAccountId.Value)
+            If balancing Is Nothing Then Throw New ExpenseActionException("Choose the account on the other side (where the money came from or is owed).")
+            If balancing.AccountType = ReportRules.KindRevenue OrElse balancing.AccountType = ReportRules.KindCostOfServices OrElse
+               balancing.AccountType = ReportRules.KindOperatingExpense Then
+                Throw New ExpenseActionException("The other side must be a cash, bank, e-wallet, payable or capital account, not an income or expense account.")
+            End If
+        End If
+
+        Dim plan As New AdjustmentPlan With {
+            .AdjustmentType = If(reclass AndAlso amountFix, ExpenseRules.AdjustBoth, If(reclass, ExpenseRules.AdjustReclassification, ExpenseRules.AdjustAmount)),
+            .OldCategoryId = If(reclass, oldCat.Id, CType(Nothing, Integer?)),
+            .NewCategoryId = If(reclass, newCat.Id, CType(Nothing, Integer?)),
+            .OldCategoryName = oldCat.Name, .NewCategoryName = newCat.Name,
+            .OldAmount = If(amountFix, oldAmount, CType(Nothing, Decimal?)),
+            .NewAmount = If(amountFix, newAmount, CType(Nothing, Decimal?))}
+
+        Dim accountText = Function(id As Integer) As String
+                              Dim a As LedgerAccount = accounts.FirstOrDefault(Function(x) x.Id = id)
+                              Return If(a Is Nothing, "#" & id, a.DisplayName)
+                          End Function
+        Dim addLine = Sub(accountId As Integer, amount As Decimal, text As String)
+                          If amount = 0D Then Return
+                          plan.Lines.Add(New JournalLineInput With {
+                              .AccountId = accountId, .AccountText = accountText(accountId), .Description = text,
+                              .Debit = If(amount > 0D, amount, 0D), .Credit = If(amount < 0D, -amount, 0D)})
+                      End Sub
+
+        ' Net change per account (+ = debit, - = credit).
+        Dim delta As Decimal = newAmount - oldAmount
+        If reclass Then
+            addLine(newCat.AccountId, newAmount, $"{st.TransactionNo} now under {newCat.Name}")
+            addLine(oldCat.AccountId, -oldAmount, $"{st.TransactionNo} moved out of {oldCat.Name}")
+        Else
+            addLine(oldCat.AccountId, delta, $"{st.TransactionNo} amount {Formatters.Peso(oldAmount)} → {Formatters.Peso(newAmount)}")
+        End If
+        If amountFix Then addLine(balancing.Id, -delta, If(delta > 0D, "Additional amount", "Amount reduced"))
+
+        Dim parts As New List(Of String)
+        If reclass Then parts.Add($"category {oldCat.Name} → {newCat.Name}")
+        If amountFix Then parts.Add($"amount {Formatters.Peso(oldAmount)} → {Formatters.Peso(newAmount)}")
+        plan.Description = $"Adjustment of {st.TransactionNo} ({st.ExpenseName}): {String.Join(", ", parts)}"
+        If plan.Description.Length > 400 Then plan.Description = plan.Description.Substring(0, 400)
+        Return plan
+    End Function
+
+#End Region
+
+#Region "Actions: verify, flag, unflag (Admin and Staff)"
+
+    Private NotInheritable Class RowState
+        Public Id As Integer
+        Public TransactionNo As String
+        Public Source As String
+        Public ExpenseName As String
+        Public SupplierName As String
+        Public TotalAmount As Decimal
+        Public ExpenseDate As Date
+        Public IsVerified As Boolean
+        Public IsDuplicate As Boolean
+        Public IsDeleted As Boolean
+        Public DuplicateNote As String
+        Public ClosedPeriod As String
+        Public PostedAdjustments As Integer
+        Public DraftAdjustments As Integer
+
+        Public ReadOnly Property IsClosed As Boolean
+            Get
+                Return ClosedPeriod.Length > 0
+            End Get
+        End Property
+
+        Public ReadOnly Property HasAdjustments As Boolean
+            Get
+                Return PostedAdjustments + DraftAdjustments > 0
+            End Get
+        End Property
+    End Class
+
+    ''' <summary>Verifies each row (Admin and Staff). Rows that can't be verified are listed in Refused with the reason.</summary>
+    Public Shared Function Verify(ids As IEnumerable(Of Integer)) As ExpenseActionResult
+        Dim result As New ExpenseActionResult()
+        For Each id In ids.Distinct()
+            Try
+                Dim st As RowState = RunAction(id, "verified",
+                    Sub(conn, tx, s)
+                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be verified.")
+                        If s.IsDuplicate Then
+                            Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate. Unflag it first if it is a real expense.")
+                        End If
+                        If s.IsVerified Then Throw New ExpenseActionException($"{s.TransactionNo} is already verified.")
+                        Execute(conn, tx, "UPDATE expense_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                                "@u", Session.CurrentUser.Id, "@id", s.Id)
+                        AuditService.Log(conn, tx, AuditService.Actions.Verify, Table, s.Id,
+                                         AuditService.Values("is_verified", False),
+                                         AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username, "verified_at", DateTime.Now),
+                                         $"Verified {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}): now counts in the totals.")
+                    End Sub)
+                result.Done.Add(st.TransactionNo)
+            Catch ex As ExpenseActionException
+                result.Refused.Add(ex.Message)
+            End Try
+        Next
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' Flags a row as a likely duplicate (Admin and Staff). It leaves the totals: a verified row becomes
+    ''' unverified. Rows with adjustments can't be flagged (the adjustment would be left hanging).
+    ''' </summary>
+    Public Shared Sub FlagDuplicate(id As Integer, note As String)
+        RunAction(id, "flagged",
+            Sub(conn, tx, s)
+                If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted already.")
+                If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is already flagged as a likely duplicate.")
+                If s.HasAdjustments Then
+                    Throw New ExpenseActionException(
+                        $"{s.TransactionNo} has journal adjustments. Reverse (or void) them in Journal Entries before flagging it as a duplicate.")
+                End If
+                Dim match As Tuple(Of Integer, String) = FindEarlierMatch(conn, tx, s)
+                Dim text As String = If(note, "").Trim()
+                If text.Length = 0 Then
+                    text = If(match Is Nothing, "Flagged by " & Session.CurrentUser.FullName,
+                              "Same supplier, amount and date as " & match.Item2)
+                End If
+                If text.Length > 255 Then text = text.Substring(0, 255)
+                Execute(conn, tx,
+                        "UPDATE expense_transactions SET is_duplicate = 1, duplicate_of_id = @of, duplicate_note = @note, " &
+                        "is_verified = 0, verified_by = NULL, verified_at = NULL, updated_by = @u WHERE id = @id",
+                        "@of", If(match Is Nothing, DBNull.Value, CObj(match.Item1)), "@note", text, "@u", Session.CurrentUser.Id, "@id", s.Id)
+                AuditService.Log(conn, tx, AuditService.Actions.FlagDuplicate, Table, s.Id,
+                                 AuditService.Values("is_duplicate", False, "is_verified", s.IsVerified),
+                                 AuditService.Values("is_duplicate", True, "is_verified", False,
+                                                     "duplicate_of", If(match Is Nothing, Nothing, match.Item2), "duplicate_note", text),
+                                 $"Flagged {s.TransactionNo} as a likely duplicate: {text}")
+            End Sub)
+    End Sub
+
+    ''' <summary>Removes the duplicate flag (Admin and Staff). The row stays unverified until someone verifies it.</summary>
+    Public Shared Sub UnflagDuplicate(id As Integer)
+        RunAction(id, "unflagged",
+            Sub(conn, tx, s)
+                If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be unflagged.")
+                If Not s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is not flagged as a duplicate.")
+                Execute(conn, tx,
+                        "UPDATE expense_transactions SET is_duplicate = 0, duplicate_of_id = NULL, duplicate_note = NULL, updated_by = @u WHERE id = @id",
+                        "@u", Session.CurrentUser.Id, "@id", s.Id)
+                AuditService.Log(conn, tx, AuditService.Actions.UnflagDuplicate, Table, s.Id,
+                                 AuditService.Values("is_duplicate", True, "duplicate_note", s.DuplicateNote),
+                                 AuditService.Values("is_duplicate", False),
+                                 $"Unflagged {s.TransactionNo}: not a duplicate. It still needs to be verified.")
+            End Sub)
+    End Sub
+
+#End Region
+
+#Region "Actions: delete (admin)"
+
+    ''' <summary>
+    ''' Soft delete (is_deleted = 1, who, when, why). ADMIN ONLY. Only records that are not in the books
+    ''' (unverified or flagged) and were never adjusted; a verified record is corrected with Adjust instead.
+    ''' </summary>
+    Public Shared Sub SoftDelete(id As Integer, reason As String)
+        RequireAdmin("delete expenses", id,
+                     "Only the administrator (owner) can delete expense records. Flag it as a duplicate instead if it was entered twice.")
+        Dim why As String = If(reason, "").Trim()
+        If why.Length = 0 Then Throw New ExpenseActionException("Type the reason for deleting this expense.")
+        If why.Length > 255 Then why = why.Substring(0, 255)
+        RunAction(id, "deleted",
+            Sub(conn, tx, s)
+                If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted already.")
+                If s.IsVerified Then
+                    Throw New ExpenseActionException(
+                        $"{s.TransactionNo} is verified and already counts in the books, so it can't be deleted. Correct it with Adjust instead.")
+                End If
+                If s.HasAdjustments Then
+                    Throw New ExpenseActionException($"{s.TransactionNo} has journal adjustments, so it can't be deleted. Reverse or void them first.")
+                End If
+                Execute(conn, tx,
+                        "UPDATE expense_transactions SET is_deleted = 1, deleted_by = @u, deleted_at = NOW(), delete_reason = @why, updated_by = @u WHERE id = @id",
+                        "@u", Session.CurrentUser.Id, "@why", why, "@id", s.Id)
+                AuditService.Log(conn, tx, AuditService.Actions.Delete, Table, s.Id,
+                                 AuditService.Values("is_deleted", False, "is_duplicate", s.IsDuplicate),
+                                 AuditService.Values("is_deleted", True, "deleted_by", Session.CurrentUser.Username,
+                                                     "deleted_at", DateTime.Now, "delete_reason", why),
+                                 $"Deleted {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}) (soft delete): {why}")
+            End Sub)
+    End Sub
+
+#End Region
+
+#Region "Add / edit operating expenses"
+
+    ''' <summary>Checks the input; returns the problem (written for the user) or Nothing.</summary>
+    Public Shared Function Validate(input As OperatingExpenseInput) As String
+        If input Is Nothing Then Return "Nothing to save."
+        Dim name As String = If(input.ExpenseName, "").Trim()
+        If name.Length = 0 Then Return "Type the expense name (for example ""Electric bill - November"")."
+        If name.Length > ExpenseRules.MaxNameLength Then Return $"The expense name can be up to {ExpenseRules.MaxNameLength} characters."
+        If input.CategoryId <= 0 Then Return "Choose the expense category."
+        If input.Amount <= 0D Then Return "Type the amount (more than ₱0.00)."
+        If input.Amount > ExpenseRules.MaxAmount Then Return "The amount is too large."
+        If Decimal.Round(input.Amount, 2) <> input.Amount Then Return "Amounts can have at most 2 decimal places."
+        If Not ExpenseRules.Statuses.Contains(input.PaymentStatus) Then Return "Choose the payment status."
+        If input.PaymentStatus = ExpenseRules.StatusPartial Then
+            If input.AmountPaid <= 0D OrElse input.AmountPaid >= input.Amount Then
+                Return $"For Partially Paid, the amount paid must be more than ₱0.00 and less than {Formatters.Peso(input.Amount)}."
+            End If
+            If Decimal.Round(input.AmountPaid, 2) <> input.AmountPaid Then Return "Amounts can have at most 2 decimal places."
+        End If
+        If input.PaymentStatus <> ExpenseRules.StatusUnpaid AndAlso Not input.MethodId.HasValue Then
+            Return "Choose how it was paid (payment method)."
+        End If
+        If input.DueDate.HasValue AndAlso input.DueDate.Value.Date < input.ExpenseDate.Date Then
+            Return "The due date can't be before the expense date."
+        End If
+        If input.ExpenseDate.Date > Date.Today.AddDays(1) Then Return "The expense date can't be in the future."
+        If If(input.ReferenceNo, "").Trim().Length > ExpenseRules.MaxReferenceLength Then
+            Return $"The receipt / reference no. can be up to {ExpenseRules.MaxReferenceLength} characters."
+        End If
+        If If(input.Payee, "").Trim().Length > ExpenseRules.MaxPayeeLength Then Return $"Paid to can be up to {ExpenseRules.MaxPayeeLength} characters."
+        If If(input.Description, "").Length > ExpenseRules.MaxDescriptionLength Then
+            Return $"The description can be up to {ExpenseRules.MaxDescriptionLength:#,##0} characters."
+        End If
+        If Not String.IsNullOrEmpty(input.NewAttachmentPath) Then
+            Dim why As String = AttachmentService.Problem(input.NewAttachmentPath)
+            If why IsNot Nothing Then Return why
+        End If
+        Return Nothing
+    End Function
+
+    Private Shared Function PaidAmount(input As OperatingExpenseInput) As Decimal
+        Select Case input.PaymentStatus
+            Case ExpenseRules.StatusPaid : Return input.Amount
+            Case ExpenseRules.StatusPartial : Return input.AmountPaid
+            Case Else : Return 0D
+        End Select
+    End Function
+
+    ''' <summary>Category must exist, be active and apply to operating expenses.</summary>
+    Private Shared Function CheckCategory(conn As MySqlConnection, tx As MySqlTransaction, categoryId As Integer, currentId As Integer?) As ExpenseCategoryItem
+        Dim c As ExpenseCategoryItem = LoadCategories(conn, tx).FirstOrDefault(Function(x) x.Id = categoryId)
+        If c Is Nothing Then Throw New ExpenseActionException("The chosen category no longer exists. Choose another one.")
+        If currentId.HasValue AndAlso currentId.Value = categoryId Then Return c   ' keeping the current one is always fine
+        If Not c.IsActive Then Throw New ExpenseActionException($"The category {c.Name} is turned off in Settings. Choose another one.")
+        If c.AppliesTo = ExpenseRules.SourceInventory Then
+            Throw New ExpenseActionException($"{c.Name} is for Inventory purchases only. Choose an operating expense category.")
+        End If
+        Return c
+    End Function
+
+    ''' <summary>Method must exist and be active (when given).</summary>
+    Private Shared Function MethodName(conn As MySqlConnection, tx As MySqlTransaction, methodId As Integer?) As String
+        If Not methodId.HasValue Then Return Nothing
+        Using cmd As New MySqlCommand("SELECT name FROM payment_methods WHERE id = @id", conn, tx)
+            cmd.Parameters.AddWithValue("@id", methodId.Value)
+            Dim v As Object = cmd.ExecuteScalar()
+            If v Is Nothing OrElse IsDBNull(v) Then Throw New ExpenseActionException("The chosen payment method no longer exists. Choose another one.")
+            Return Convert.ToString(v)
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' Saves a new operating expense (Admin and Staff) with the next EXP- number. It starts unverified, like
+    ''' an import: it counts once someone verifies it. Returns the new id and number.
+    ''' </summary>
+    Public Shared Function AddOperating(input As OperatingExpenseInput) As Tuple(Of Integer, String)
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        Dim problem As String = Validate(input)
+        If problem IsNot Nothing Then Throw New ExpenseActionException(problem)
+        Dim d As Date = input.ExpenseDate.Date
+        Dim stored As String = Nothing
+        Try
+            Using conn = Db.GetConnection()
+                Using tx = conn.BeginTransaction()
+                    Dim closed As String = AccountingPeriods.ClosedPeriodName(conn, tx, d)
+                    If closed IsNot Nothing Then
+                        Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("This expense", d, closed, "added there") &
+                                                         " Use a date in an open period.")
+                    End If
+                    Dim cat As ExpenseCategoryItem = CheckCategory(conn, tx, input.CategoryId, Nothing)
+                    Dim method As String = MethodName(conn, tx, input.MethodId)
+                    Dim no As String = IntegrationService.NextNumber(conn, tx, "EXP")
+                    If Not String.IsNullOrEmpty(input.NewAttachmentPath) Then stored = AttachmentService.Store(input.NewAttachmentPath, no)
+                    Dim paid As Decimal = PaidAmount(input)
+                    Dim newId As Integer
+                    Using cmd As New MySqlCommand(
+                        "INSERT INTO expense_transactions (transaction_no, source, reference_no, expense_name, description, supplier_name, " &
+                        " expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, amount_paid, payment_method_id, " &
+                        " payment_status, attachment_path, is_verified, created_by, created_at) " &
+                        "VALUES (@no, 'Operating', @ref, @name, @desc, @payee, @cat, @date, @due, 1, @amt, @amt, @paid, @pm, @status, @att, 0, @u, NOW())",
+                        conn, tx)
+                        cmd.Parameters.AddWithValue("@no", no)
+                        cmd.Parameters.AddWithValue("@ref", NullIfEmpty(input.ReferenceNo))
+                        cmd.Parameters.AddWithValue("@name", input.ExpenseName.Trim())
+                        cmd.Parameters.AddWithValue("@desc", NullIfEmpty(input.Description))
+                        cmd.Parameters.AddWithValue("@payee", NullIfEmpty(input.Payee))
+                        cmd.Parameters.AddWithValue("@cat", cat.Id)
+                        cmd.Parameters.AddWithValue("@date", d)
+                        cmd.Parameters.AddWithValue("@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@amt", input.Amount)
+                        cmd.Parameters.AddWithValue("@paid", paid)
+                        cmd.Parameters.AddWithValue("@pm", If(input.MethodId.HasValue, CObj(input.MethodId.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@status", input.PaymentStatus)
+                        cmd.Parameters.AddWithValue("@att", If(stored Is Nothing, DBNull.Value, CObj(stored)))
+                        cmd.Parameters.AddWithValue("@u", Session.CurrentUser.Id)
+                        cmd.ExecuteNonQuery()
+                        newId = CInt(cmd.LastInsertedId)
+                    End Using
+                    AuditService.Log(conn, tx, AuditService.Actions.Add, Table, newId, Nothing,
+                                     Snapshot(no, input, cat.Name, method, paid, stored),
+                                     $"Added operating expense {no}: {input.ExpenseName.Trim()}, {cat.Name}, {Formatters.Peso(input.Amount)} ({input.PaymentStatus}).")
+                    tx.Commit()
+                    Return Tuple.Create(newId, no)
+                End Using
+            End Using
+        Catch ex As MySqlException When ex.Number = 1644
+            If stored IsNot Nothing Then AttachmentService.TryDelete(stored)
+            Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("This expense", d, Nothing, "added there"))
+        Catch
+            If stored IsNot Nothing Then AttachmentService.TryDelete(stored)
+            Throw
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Changes an operating expense that isn't verified yet. ADMIN ONLY. Imported (Inventory) and verified
+    ''' records are never edited: use Adjust. Old and new values go to audit_log.
+    ''' </summary>
+    Public Shared Sub UpdateOperating(id As Integer, input As OperatingExpenseInput)
+        RequireAdmin("edit expenses", id, "Only the administrator (owner) can edit expense records.")
+        Dim problem As String = Validate(input)
+        If problem IsNot Nothing Then Throw New ExpenseActionException(problem)
+        Dim stored As String = Nothing
+        Dim newDate As Date = input.ExpenseDate.Date
+        Try
+            RunAction(id, "edited",
+                Sub(conn, tx, s)
+                    If s.Source <> ExpenseRules.SourceOperating Then
+                        Throw New ExpenseActionException(
+                            $"{s.TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust (after it is verified) or in the Inventory System.")
+                    End If
+                    If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be edited.")
+                    If s.IsVerified Then
+                        Throw New ExpenseActionException($"{s.TransactionNo} is verified and already counts in the books, so it can't be edited. Correct it with Adjust instead.")
+                    End If
+                    Dim closed As String = AccountingPeriods.ClosedPeriodName(conn, tx, newDate)
+                    If closed IsNot Nothing Then
+                        Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("The new date", newDate, closed, "used") & " Use a date in an open period.")
+                    End If
+
+                    Dim old As Dictionary(Of String, Object) = LoadSnapshot(conn, tx, s.Id)
+                    Dim cat As ExpenseCategoryItem = CheckCategory(conn, tx, input.CategoryId, CInt(old("category_id")))
+                    Dim method As String = MethodName(conn, tx, input.MethodId)
+                    Dim attachment As String = CStr(old("attachment"))
+                    If Not String.IsNullOrEmpty(input.NewAttachmentPath) Then
+                        stored = AttachmentService.Store(input.NewAttachmentPath, s.TransactionNo)
+                        attachment = stored
+                    ElseIf input.RemoveAttachment Then
+                        attachment = Nothing
+                    End If
+                    Dim paid As Decimal = PaidAmount(input)
+                    Execute(conn, tx,
+                            "UPDATE expense_transactions SET reference_no = @ref, expense_name = @name, description = @desc, supplier_name = @payee, " &
+                            "expense_category_id = @cat, expense_date = @date, due_date = @due, quantity = 1, unit_price = @amt, total_amount = @amt, " &
+                            "amount_paid = @paid, payment_method_id = @pm, payment_status = @status, attachment_path = @att, updated_by = @u " &
+                            "WHERE id = @id",
+                            "@ref", NullIfEmpty(input.ReferenceNo), "@name", input.ExpenseName.Trim(), "@desc", NullIfEmpty(input.Description),
+                            "@payee", NullIfEmpty(input.Payee), "@cat", cat.Id, "@date", newDate,
+                            "@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value),
+                            "@amt", input.Amount, "@paid", paid, "@pm", If(input.MethodId.HasValue, CObj(input.MethodId.Value), DBNull.Value),
+                            "@status", input.PaymentStatus, "@att", If(String.IsNullOrEmpty(attachment), DBNull.Value, CObj(attachment)),
+                            "@u", Session.CurrentUser.Id, "@id", s.Id)
+
+                    Dim now As Dictionary(Of String, Object) = Snapshot(s.TransactionNo, input, cat.Name, method, paid, attachment)
+                    Dim oldChanged As New Dictionary(Of String, Object)
+                    Dim newChanged As New Dictionary(Of String, Object)
+                    For Each key In now.Keys
+                        If key = "transaction_no" Then Continue For
+                        Dim before As Object = If(old.ContainsKey(key), old(key), Nothing)
+                        If Not SameValue(before, now(key)) Then
+                            oldChanged(key) = before
+                            newChanged(key) = now(key)
+                        End If
+                    Next
+                    If newChanged.Count = 0 Then Throw New ExpenseActionException("Nothing was changed.")
+                    AuditService.Log(conn, tx, AuditService.Actions.Edit, Table, s.Id, oldChanged, newChanged,
+                                     $"Edited {s.TransactionNo}: changed {String.Join(", ", newChanged.Keys)}.")
+                End Sub)
+        Catch
+            If stored IsNot Nothing Then AttachmentService.TryDelete(stored)
+            Throw
+        End Try
+    End Sub
+
+    ''' <summary>The values audit_log records for an operating expense (same keys as LoadSnapshot).</summary>
+    Private Shared Function Snapshot(no As String, input As OperatingExpenseInput, categoryName As String, methodName As String,
+                                     paid As Decimal, attachment As String) As Dictionary(Of String, Object)
+        Return AuditService.Values(
+            "transaction_no", no,
+            "expense_name", input.ExpenseName.Trim(),
+            "category", categoryName,
+            "expense_date", input.ExpenseDate.Date,
+            "due_date", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), Nothing),
+            "total_amount", input.Amount,
+            "amount_paid", paid,
+            "payment_status", input.PaymentStatus,
+            "payment_method", methodName,
+            "reference_no", Blank(input.ReferenceNo),
+            "paid_to", Blank(input.Payee),
+            "description", Blank(input.Description),
+            "attachment", If(String.IsNullOrEmpty(attachment), Nothing, attachment))
+    End Function
+
+    Private Shared Function LoadSnapshot(conn As MySqlConnection, tx As MySqlTransaction, id As Integer) As Dictionary(Of String, Object)
+        Using cmd As New MySqlCommand(
+            "SELECT e.*, ec.name AS category_name, pm.name AS method_name FROM expense_transactions e " &
+            "JOIN expense_categories ec ON ec.id = e.expense_category_id LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
+            "WHERE e.id = @id", conn, tx)
+            cmd.Parameters.AddWithValue("@id", id)
+            Using r = cmd.ExecuteReader()
+                r.Read()
+                Dim d As Dictionary(Of String, Object) = AuditService.Values(
+                    "expense_name", Str(r("expense_name")),
+                    "category", Str(r("category_name")),
+                    "expense_date", Convert.ToDateTime(r("expense_date")).Date,
+                    "due_date", If(IsDBNull(r("due_date")), Nothing, CObj(Convert.ToDateTime(r("due_date")).Date)),
+                    "total_amount", Convert.ToDecimal(r("total_amount")),
+                    "amount_paid", Convert.ToDecimal(r("amount_paid")),
+                    "payment_status", Str(r("payment_status")),
+                    "payment_method", If(IsDBNull(r("method_name")), Nothing, Str(r("method_name"))),
+                    "reference_no", Blank(Str(r("reference_no"))),
+                    "paid_to", Blank(Str(r("supplier_name"))),
+                    "description", Blank(Str(r("description"))),
+                    "attachment", If(IsDBNull(r("attachment_path")), Nothing, Str(r("attachment_path"))))
+                d("category_id") = Convert.ToInt32(r("expense_category_id"))
+                Return d
+            End Using
+        End Using
+    End Function
+
+    Private Shared Function Blank(s As String) As String
+        Dim t As String = If(s, "").Trim()
+        Return If(t.Length = 0, Nothing, t)
+    End Function
+
+    Private Shared Function SameValue(a As Object, b As Object) As Boolean
+        If a Is Nothing OrElse b Is Nothing Then Return a Is Nothing AndAlso b Is Nothing
+        If TypeOf a Is Decimal AndAlso TypeOf b Is Decimal Then Return CDec(a) = CDec(b)
+        If TypeOf a Is Date AndAlso TypeOf b Is Date Then Return CDate(a) = CDate(b)
+        Return String.Equals(Convert.ToString(a, CultureInfo.InvariantCulture), Convert.ToString(b, CultureInfo.InvariantCulture), StringComparison.Ordinal)
+    End Function
+
+    Private Shared Function NullIfEmpty(value As String) As Object
+        Return If(String.IsNullOrWhiteSpace(value), DBNull.Value, CObj(value.Trim()))
+    End Function
+
+#End Region
+
+#Region "Adjust (admin): Draft journal entry + expense_adjustments row"
+
+    ''' <summary>
+    ''' Creates an Expense Adjustment: a Draft journal entry with balanced lines and an expense_adjustments
+    ''' row. ADMIN ONLY. The expense row itself never changes; the totals change only when an admin posts the
+    ''' entry (Journal Entries). Returns the new JE- number.
+    ''' </summary>
+    Public Shared Function CreateAdjustment(input As ExpenseAdjustmentInput) As String
+        RequireAdmin("adjust expenses", input.ExpenseId,
+                     "Only the administrator (owner) can adjust expense records. Ask the administrator to correct it.")
+        Dim why As String = If(input.Reason, "").Trim()
+        If why.Length = 0 Then Throw New ExpenseActionException("Type the reason for the adjustment (it goes to the audit trail).")
+        If why.Length > ExpenseRules.MaxReasonLength Then why = why.Substring(0, ExpenseRules.MaxReasonLength)
+        Dim entryDate As Date = input.EntryDate.Date
+        If entryDate > Date.Today Then Throw New ExpenseActionException("The entry date can't be in the future.")
+        Try
+            Using conn = Db.GetConnection()
+                Using tx = conn.BeginTransaction()
+                    Dim st As ExpenseBookState = LoadBookState(conn, tx, input.ExpenseId, lockRow:=True)
+                    If st Is Nothing Then Throw New ExpenseActionException("This record no longer exists. Press F5 to reload the list.")
+                    If st.IsDeleted Then Throw New ExpenseActionException($"{st.TransactionNo} was deleted; it can't be adjusted.")
+                    If st.IsDuplicate Then Throw New ExpenseActionException($"{st.TransactionNo} is flagged as a likely duplicate; it isn't in the books, so there is nothing to adjust.")
+                    If Not st.IsVerified Then
+                        Throw New ExpenseActionException(
+                            $"{st.TransactionNo} isn't verified yet, so it isn't in the books. Check it and verify it first (an unverified operating expense can simply be edited).")
+                    End If
+                    If st.DraftAdjustments > 0 Then
+                        Throw New ExpenseActionException($"{st.TransactionNo} already has an adjustment waiting to be posted. Post or void it in Journal Entries first.")
+                    End If
+                    Dim closed As String = AccountingPeriods.ClosedPeriodName(conn, tx, entryDate)
+                    If closed IsNot Nothing Then
+                        Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("The adjustment", entryDate, closed, "dated there") &
+                                                         " Use a date in an open period (today, for example).")
+                    End If
+
+                    Dim plan As AdjustmentPlan = PlanAdjustment(st, input, LoadCategories(conn, tx), JournalRepository.LoadAccounts(conn, tx))
+                    Dim entryNo As String = IntegrationService.NextNumber(conn, tx, "JE")
+                    Dim entryId As Integer
+                    Using cmd As New MySqlCommand(
+                        "INSERT INTO journal_entries (entry_no, entry_date, reference, description, entry_type, related_expense_id, status, created_by) " &
+                        "VALUES (@no, @d, @ref, @desc, @type, @exp, 'Draft', @u)", conn, tx)
+                        cmd.Parameters.AddWithValue("@no", entryNo)
+                        cmd.Parameters.AddWithValue("@d", entryDate)
+                        cmd.Parameters.AddWithValue("@ref", st.TransactionNo)
+                        cmd.Parameters.AddWithValue("@desc", plan.Description & ". Reason: " & If(why.Length > 80, why.Substring(0, 80) & "…", why))
+                        cmd.Parameters.AddWithValue("@type", JournalRules.TypeAdjustment)
+                        cmd.Parameters.AddWithValue("@exp", st.Id)
+                        cmd.Parameters.AddWithValue("@u", Session.CurrentUser.Id)
+                        cmd.ExecuteNonQuery()
+                        entryId = CInt(cmd.LastInsertedId)
+                    End Using
+                    JournalRepository.InsertLines(conn, tx, entryId, plan.Lines)
+                    Using cmd As New MySqlCommand(
+                        "INSERT INTO expense_adjustments (expense_transaction_id, journal_entry_id, adjustment_type, old_category_id, new_category_id, " &
+                        " old_amount, new_amount, reason, requested_by) VALUES (@exp, @je, @type, @oc, @nc, @oa, @na, @why, @u)", conn, tx)
+                        cmd.Parameters.AddWithValue("@exp", st.Id)
+                        cmd.Parameters.AddWithValue("@je", entryId)
+                        cmd.Parameters.AddWithValue("@type", plan.AdjustmentType)
+                        cmd.Parameters.AddWithValue("@oc", If(plan.OldCategoryId.HasValue, CObj(plan.OldCategoryId.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@nc", If(plan.NewCategoryId.HasValue, CObj(plan.NewCategoryId.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@oa", If(plan.OldAmount.HasValue, CObj(plan.OldAmount.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@na", If(plan.NewAmount.HasValue, CObj(plan.NewAmount.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@why", why)
+                        cmd.Parameters.AddWithValue("@u", Session.CurrentUser.Id)
+                        cmd.ExecuteNonQuery()
+                    End Using
+
+                    Dim values As Dictionary(Of String, Object) = AuditService.Values(
+                        "journal_entry", entryNo, "status", JournalRules.StatusDraft, "adjustment_type", plan.AdjustmentType,
+                        "old_category", If(plan.OldCategoryId.HasValue, plan.OldCategoryName, Nothing),
+                        "new_category", If(plan.NewCategoryId.HasValue, plan.NewCategoryName, Nothing),
+                        "old_amount", plan.OldAmount, "new_amount", plan.NewAmount, "entry_date", entryDate, "reason", why)
+                    AuditService.Log(conn, tx, AuditService.Actions.Adjust, Table, st.Id, Nothing, values,
+                                     $"{plan.Description}. " &
+                                     $"Draft {entryNo} waits for posting. Reason: {why}")
+                    AuditService.Log(conn, tx, AuditService.Actions.Add, JournalTable, entryId, Nothing,
+                                     AuditService.Values("entry_no", entryNo, "entry_date", entryDate, "entry_type", JournalRules.TypeAdjustment,
+                                                         "status", JournalRules.StatusDraft, "reference", st.TransactionNo,
+                                                         "total_debit", plan.TotalDebit, "total_credit", plan.TotalCredit),
+                                     $"Draft {entryNo} created by Adjust on {st.TransactionNo} ({plan.Lines.Count} lines, {Formatters.Peso(plan.TotalDebit)}).")
+                    tx.Commit()
+                    Return entryNo
+                End Using
+            End Using
+        Catch ex As MySqlException When ex.Number = 1644
+            Throw New ExpenseActionException(ex.Message)
+        End Try
+    End Function
+
+#End Region
+
+#Region "Helpers"
+
+    Private Shared Sub RequireAdmin(what As String, id As Integer, message As String)
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        If Not Session.IsAdmin Then
+            AppLog.Warn($"{Session.CurrentUser.Username} was refused: {what} (expense #{id}); administrators only.")
+            Throw New ExpenseActionException(message)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Runs one action in a transaction: locks the row, refuses it when the row is in a closed accounting
+    ''' period (friendly message instead of the trigger error), runs the change + audit row, commits.
+    ''' </summary>
+    Private Shared Function RunAction(id As Integer, verb As String,
+                                      work As Action(Of MySqlConnection, MySqlTransaction, RowState)) As RowState
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        Dim st As RowState = Nothing
+        Try
+            Using conn = Db.GetConnection()
+                Using tx = conn.BeginTransaction()
+                    st = LockRow(conn, tx, id)
+                    If st Is Nothing Then Throw New ExpenseActionException("This record no longer exists. Press F5 to reload the list.")
+                    If st.IsClosed Then Throw New ExpenseActionException(AccountingPeriods.ClosedMessage(st.TransactionNo, st.ExpenseDate, st.ClosedPeriod, verb))
+                    work(conn, tx, st)
+                    tx.Commit()
+                End Using
+            End Using
+        Catch ex As MySqlException When ex.Number = 1644
+            Throw New ExpenseActionException(If(st IsNot Nothing,
+                                                AccountingPeriods.ClosedMessage(st.TransactionNo, st.ExpenseDate, st.ClosedPeriod, verb),
+                                                "This record is in a closed accounting period. Closed periods are read-only."))
+        End Try
+        Return st
+    End Function
+
+    Private Shared Function LockRow(conn As MySqlConnection, tx As MySqlTransaction, id As Integer) As RowState
+        Const sql As String =
+            "SELECT e.id, e.transaction_no, e.source, e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, e.total_amount, " &
+            "       e.expense_date, e.is_verified, e.is_duplicate, e.is_deleted, COALESCE(e.duplicate_note, '') AS duplicate_note, " &
+            "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
+            "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period, " &
+            "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
+            "         WHERE a.expense_transaction_id = e.id AND j.status = 'Posted' " &
+            "           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = j.id AND rv.status = 'Posted')) AS posted_adj, " &
+            "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
+            "         WHERE a.expense_transaction_id = e.id AND j.status = 'Draft') AS draft_adj " &
+            "FROM expense_transactions e WHERE e.id = @id FOR UPDATE"
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@id", id)
+            Using r = cmd.ExecuteReader()
+                If Not r.Read() Then Return Nothing
+                Return New RowState With {
+                    .Id = Convert.ToInt32(r("id")),
+                    .TransactionNo = Convert.ToString(r("transaction_no")),
+                    .Source = Convert.ToString(r("source")),
+                    .ExpenseName = Convert.ToString(r("expense_name")),
+                    .SupplierName = Convert.ToString(r("supplier_name")),
+                    .TotalAmount = Convert.ToDecimal(r("total_amount")),
+                    .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                    .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
+                    .IsDeleted = Convert.ToBoolean(r("is_deleted")),
+                    .DuplicateNote = Convert.ToString(r("duplicate_note")),
+                    .ClosedPeriod = Str(r("closed_period")),
+                    .PostedAdjustments = Convert.ToInt32(r("posted_adj")),
+                    .DraftAdjustments = Convert.ToInt32(r("draft_adj"))}
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>Earlier row with the same supplier / payee, amount and date (the import's duplicate rule).</summary>
+    Private Shared Function FindEarlierMatch(conn As MySqlConnection, tx As MySqlTransaction, s As RowState) As Tuple(Of Integer, String)
+        Const sql As String =
+            "SELECT id, transaction_no FROM expense_transactions " &
+            "WHERE COALESCE(supplier_name, '') = @sup AND total_amount = @amt AND expense_date = @d AND id < @id AND is_deleted = 0 " &
+            "ORDER BY is_duplicate, id LIMIT 1"
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            cmd.Parameters.AddWithValue("@sup", s.SupplierName)
+            cmd.Parameters.AddWithValue("@amt", s.TotalAmount)
+            cmd.Parameters.AddWithValue("@d", s.ExpenseDate)
+            cmd.Parameters.AddWithValue("@id", s.Id)
+            Using r = cmd.ExecuteReader()
+                If r.Read() Then Return Tuple.Create(Convert.ToInt32(r("id")), Convert.ToString(r("transaction_no")))
+            End Using
+        End Using
+        Return Nothing
+    End Function
+
+    Private Shared Sub Execute(conn As MySqlConnection, tx As MySqlTransaction, sql As String, ParamArray pairs As Object())
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            For i As Integer = 0 To pairs.Length - 2 Step 2
+                cmd.Parameters.AddWithValue(Convert.ToString(pairs(i), CultureInfo.InvariantCulture), pairs(i + 1))
+            Next
+            If cmd.ExecuteNonQuery() <> 1 Then Throw New ExpenseActionException("The record changed while you were working. Press F5 and try again.")
+        End Using
+    End Sub
+
+#End Region
+
+End Class

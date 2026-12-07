@@ -31,6 +31,18 @@ Public NotInheritable Class Icons
     Public Const Construction As String = ChrW(&HE822)  ' Placeholder screens
     Public Const ChevronDown As String = ChrW(&HE70D)   ' Drop-down lists
     Public Const Calendar As String = ChrW(&HE787)      ' Date pickers
+    Public Const Lock As String = ChrW(&HE72E)          ' Password fields
+    Public Const View As String = ChrW(&HE890)          ' Show password
+    Public Const Hide As String = ChrW(&HED1A)          ' Hide password
+    Public Const Camera As String = ChrW(&HE722)        ' Studio placeholder when there is no logo
+    Public Const More As String = ChrW(&HE712)          ' Ellipsis: overflow menus
+    Public Const Download As String = ChrW(&HE896)      ' Export
+    Public Const Print As String = ChrW(&HE749)
+    Public Const Close As String = ChrW(&HE8BB)         ' ChromeClose: close a screen
+    Public Const Filter As String = ChrW(&HE71C)
+    Public Const Tag As String = ChrW(&HE8EC)           ' Category / service filters
+    Public Const Wallet As String = ChrW(&HE8C7)        ' Payment method filter
+    Public Const Shield As String = ChrW(&HEA18)        ' Review (verified) filter
 
     ''' <summary>Draws a glyph centered in a rectangle.</summary>
     Public Shared Sub Draw(g As Graphics, glyph As String, font As Font, color As Color, bounds As Rectangle)

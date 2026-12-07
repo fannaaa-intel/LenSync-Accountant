@@ -271,7 +271,7 @@ End Class
 
 ''' <summary>An action the rules don't allow (closed period, wrong state, admin only). Message is written for users.</summary>
 Public Class RevenueActionException
-    Inherits Exception
+    Inherits ActionRefusedException
 
     Public Sub New(message As String)
         MyBase.New(message)

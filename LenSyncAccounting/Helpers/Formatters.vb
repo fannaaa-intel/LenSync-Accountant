@@ -56,6 +56,26 @@ Public NotInheritable Class Formatters
         Return ShortDate(first) & " – " & ShortDate(last)
     End Function
 
+    ''' <summary>
+    ''' Reads a typed amount: "1500", "1,500.50", "₱1,500" (spaces, commas and the peso sign are ignored).
+    ''' False for anything else, negatives or more than 2 decimal places.
+    ''' </summary>
+    Public Shared Function TryParseAmount(text As String, ByRef value As Decimal) As Boolean
+        value = 0D
+        Dim t As String = If(text, "").Replace("₱", "").Replace(",", "").Replace(" ", "").Trim()
+        If t.Length = 0 Then Return False
+        Dim v As Decimal
+        If Not Decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, v) Then Return False
+        If Decimal.Round(v, 2) <> v Then Return False
+        value = v
+        Return True
+    End Function
+
+    ''' <summary>An amount for an input box: "1,500.00" (no peso sign).</summary>
+    Public Shared Function AmountInput(amount As Decimal) As String
+        Return amount.ToString("#,##0.00", Culture)
+    End Function
+
     ''' <summary>"1 invoice" / "3 invoices".</summary>
     Public Shared Function Count(n As Integer, singular As String, plural As String) As String
         Return n.ToString("#,##0", Culture) & " " & If(n = 1, singular, plural)

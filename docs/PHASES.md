@@ -48,8 +48,10 @@ Goal: `database/schema.sql` + `seed.sql` create the whole DB in one run.
       deletes of financial records and make `audit_log` append-only)_
 - [x] Seed: 1 admin (admin / change on first login), 2 staff, all categories from SPEC,
       ~3 months of sample billing + inventory data so charts have something to show
-      _(dates are relative to the day it runs; rows older than 7 days are already imported,
-      the last 7 days wait in staging for Refresh; oldest month is a Closed period;
+      _(dates are relative to the day it runs; rows older than 2 days are already imported,
+      the last 2 days wait in staging for Refresh; imports and operating expenses older than
+      21 days or 3–6 days old are verified, the ones in between wait for Verify (so "This month"
+      has verified totals even early in the month); oldest month is a Closed period;
       JE-000001 Posted, JE-000002 Draft; one flagged duplicate payment and purchase)_
 - [x] Run both scripts in phpMyAdmin with no errors
       _(run with XAMPP's `mysql.exe` (same server), twice, no errors; rule-breaking tests all
@@ -66,7 +68,14 @@ Goal: log in, sign up, reset password.
       Differences: right side is navy with a white rounded card (CLAUDE.md), extra Show password /
       Remember me / Clear / Sign up (spec), accounting motto + tagline, studio logo, lock lasts until
       unlocked (not 5 min), forgot password takes username OR email)_
-- [x] Login window maximized: full navy background, login card centered, stays centered on resize
+      _(2026-12-04: redesigned at the user's request for a more modern look, so it no longer
+      mirrors the reference form. Split screen: 46% navy gradient brand panel (glows, dot grid,
+      lens rings, logo lockup + date, "Every peso, in sharp focus." headline, three feature rows,
+      frosted studio card, staggered fade-in) and a white right pane with the form: 380 px column,
+      fields with icons + focus halo + soft fill, eye button for show/hide (Alt+F8) instead of the
+      checkbox, Remember me `ToggleSwitch`, Forgot password link, Log in + Clear side by side,
+      "New to LenSync? Create an account")_
+- [x] Login window maximized: split screen (navy brand panel + white form pane), form stays centered on resize
 - [x] frmLogin: username, password, show/hide, remember me (saves username only), clear,
       error message, blocks Inactive/Pending/Suspended, locks after 5 failed tries
       _(limit from `studio_settings.max_failed_logins`; a locked account stays locked until an admin
@@ -166,20 +175,64 @@ Goal: role-based navigation and the home screen.
       tile can't show every bar; service totals add up to the transaction revenue)_
 - [x] Opened from the dashboard with context (Revenue tile period, Imports to verify, Likely
       duplicates, Balances due / Receivables, Refresh from Billing quick action): `NavContexts`
-- [x] Tests: `tools/tests/run.ps1`, 49 checks, all passing. Screenshots: `tools/render/run.ps1`.
+- [x] Tests: `tools/tests/run.ps1`, 50 checks, all passing. Screenshots: `tools/render/run.ps1`.
       Checklist and manual UI checks in `docs/TESTS_PHASE4.md`
 - Export / Print buttons are present and say Phase 6 builds them.
+- _2026-12-04: Income and Expense screens redesigned at the user's request (less crowded). Header:
+  one primary action, Export menu (Export, Print), Close as an ✕ icon. Summary: one `StatBand` card
+  with every spec figure (Expenses: Transactions + Average share a segment) and the period totals as
+  a compact list beside it (`PeriodTotalsStrip`, now titled per screen). Records card: tabs (Income:
+  payment status; Expenses: source) with Details / Verify / More; one `FilterBar` (search, dates,
+  filters; From / To only while Custom; filters in use drawn bold navy); 38 px grid rows. Less used
+  row actions moved to the More menu, also on right-click / Shift+F10 (`ThemedMenu`). Tests now
+  check `mnuResolve` instead of `btnResolve`. `tools/render` gained an `expenses` target._
 
 ## Phase 5 — Expense Monitoring
-- [ ] Import from Inventory (staging table) on Refresh
-- [ ] Grid + tabs: All / Inventory / Operating
-- [ ] frmAddOperatingExpense (all fields in SPEC, receipt attachment copied to an app folder)
-- [ ] View, Edit, Delete (admin only, soft delete), Verify
-- [ ] Expense Adjustment creates a **journal entry** (Draft → admin Posts it); only Posted entries
+- [x] Import from Inventory (staging table) on Refresh
+      _(`IntegrationService.RefreshFromInventory`: match on source + source_ref, closed-period rows
+      skipped, unknown suppliers created, unknown category names go to a fallback category. Same
+      supplier + amount + date as an earlier purchase = flagged "likely duplicate". New rows start
+      unverified; one Import audit row per record + one summary row. A 2nd Refresh imports 0)_
+- [x] Grid + tabs: All / Inventory / Operating
+      _(Transaction ID, Source, Reference, Supplier / Payee, Description, Category, Date, Total,
+      Method, Status, Review; unverified rows gold, duplicates red-tinted; newest 2,000 rows)_
+- [x] frmAddOperatingExpense (all fields in SPEC, receipt attachment copied to an app folder)
+      _(EXP- number from `document_sequences`, shown as a preview. Receipt: JPG / PNG / PDF up to
+      10 MB, file signature checked, COPIED to `%ProgramData%\LenSync\Attachmentseceipts\yyyy-MM\`
+      (or appSettings `AttachmentsFolder`); only the relative path is stored. Same dialog edits.
+      New operating expenses start unverified, like imports)_
+- [x] View, Edit, Delete (admin only, soft delete), Verify
+      _(`frmExpenseDetails`: Details | Purchase record (imported) or Receipt (operating) | Adjustments | History. Edit = admin,
+      unverified operating expenses only (imported or verified rows go through Adjust); "Nothing was
+      changed" when nothing changed; old → new values in audit_log; an edit with a new receipt keeps
+      the old file. Delete = admin, soft delete with a reason, only rows not in the books and never
+      adjusted. Verify / Flag / Unflag = Admin + Staff. Closed-period rows refused with a friendly
+      message before the trigger)_
+- [x] Expense Adjustment creates a **journal entry** (Draft → admin Posts it); only Posted entries
       affect reports; audit trail on every step
-- [ ] Journal Entries list (admin): view, post, reverse a posted entry (no editing posted entries)
-- [ ] Summary cards + period totals + highest category
-- [ ] Search + filters
+      _(`frmExpenseAdjustment`, admin only, verified rows only: Category / Amount / Category and
+      amount, entry date, reason, live preview of the balanced lines. Creates a Draft JE + an
+      `expense_adjustments` row; the expense row never changes. One draft at a time per expense.
+      Audit: Adjust, Add (JE), Post, Reverse, Void, on both the expense and the entry)_
+- [x] Journal Entries list (admin): view, post, reverse a posted entry (no editing posted entries)
+      _(`ucJournalEntries`, no sidebar item: opened from Expenses (Journal Entries button, admin)
+      or the dashboard's "journal entries to post"; Expenses stays lit. Tabs All / Draft / Posted /
+      Void, search, dates, lines of the selected entry with debit / credit totals. Post (balanced
+      drafts), Reverse (new posted Reversal entry dated today, debits and credits swapped; once only;
+      a reversal can't be reversed), **Void** for drafts that shouldn't count (kept with the reason).
+      Posted entries are frozen by the trigger (error 1644); closed periods refused with a friendly
+      message)_
+- [x] Summary cards + period totals + highest category
+      _(`StatBand`: Total Expenses (same `ReportRules` number as the dashboard, incl. posted
+      adjustments), Paid, Partially Paid, Payables (all open bills = dashboard Payables, click to
+      list them), Transactions + average, Top Category; Daily / Weekly / Monthly / Annual list beside it)_
+- [x] Search + filters
+      _(supplier, transaction ID, reference, item; dates as on Income; category, method, payment
+      status, review. % and _ are literal)_
+- [x] Tests: `tools/tests/run.ps1` runs Phase 4 (50 checks) and Phase 5 (76 checks), each on a
+      freshly reset test database, all passing. Screenshots: `tools/render/run.ps1` (Expenses tabs,
+      Journal Entries, the three dialogs, admin and staff, 1366 × 697 and 1920 × 1001).
+      Checklist in `docs/TESTS_PHASE5.md`
 
 ## Phase 6 — Exports & printing (shared)
 - [ ] NuGet: ClosedXML, PDFsharp-MigraDoc

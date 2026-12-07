@@ -4,7 +4,8 @@ Imports System.Drawing.Drawing2D
 ''' <summary>
 ''' A clickable row for "Needs attention" and "Quick actions": icon chip, title, muted detail, and on the
 ''' right either a count badge or a chevron. A real Button (Tab / Enter / Space).
-''' Tone: Normal = navy chip; Warning = light gold chip with dark gold icon; Done = muted (count 0).
+''' Tone: Normal = navy chip; Warning = light gold chip with dark gold icon; Danger = soft red chip (overdue);
+''' Done = muted (count 0).
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
 Public Class ActionRow
@@ -13,6 +14,7 @@ Public Class ActionRow
     Public Enum RowTone
         Normal
         Warning
+        Danger
         Done
     End Enum
 
@@ -21,6 +23,7 @@ Public Class ActionRow
     Private _badge As String = ""
     Private _tone As RowTone = RowTone.Normal
     Private _hover As Boolean
+    Private Shared ReadOnly Tip As New ToolTip()
 
     Public Sub New()
         SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
@@ -43,6 +46,7 @@ Public Class ActionRow
         _tone = tone
         AccessibleName = title
         AccessibleDescription = $"{_badge} {_detail}".Trim()
+        Tip.SetToolTip(Me, If(_detail.Length > 0, $"{title}: {_detail}", title))
         Invalidate()
     End Sub
 
@@ -71,6 +75,7 @@ Public Class ActionRow
         Dim chipFill As Color = UiTheme.Navy, iconColor As Color = UiTheme.Gold
         Select Case _tone
             Case RowTone.Warning : chipFill = UiTheme.LightGold : iconColor = UiTheme.DarkGold
+            Case RowTone.Danger : chipFill = UiTheme.DangerSoft : iconColor = UiTheme.Danger
             Case RowTone.Done : chipFill = UiTheme.PageBackground : iconColor = UiTheme.TextMuted
         End Select
         Using path = UiHelper.RoundedRect(chipRect, UiHelper.Dpi(8.0F))
@@ -86,8 +91,12 @@ Public Class ActionRow
             Dim bw As Integer = UiHelper.TextWidth(g, _badge, UiTheme.FontLabel) + UiHelper.Dpi(14)
             Dim bh As Integer = UiTheme.FontLabel.Height + UiHelper.Dpi(4)
             Dim badgeRect As New Rectangle(Width - padX - bw, (Height - bh) \ 2, bw, bh)
-            Dim badgeFill As Color = If(_tone = RowTone.Warning, UiTheme.Gold, If(_tone = RowTone.Done, UiTheme.PageBackground, UiTheme.Navy))
-            Dim badgeText As Color = If(_tone = RowTone.Warning, UiTheme.Navy, If(_tone = RowTone.Done, UiTheme.TextMuted, UiTheme.TextOnNavy))
+            Dim badgeFill As Color = UiTheme.Navy, badgeText As Color = UiTheme.TextOnNavy
+            Select Case _tone
+                Case RowTone.Warning : badgeFill = UiTheme.Gold : badgeText = UiTheme.Navy
+                Case RowTone.Danger : badgeFill = UiTheme.Danger : badgeText = UiTheme.White
+                Case RowTone.Done : badgeFill = UiTheme.PageBackground : badgeText = UiTheme.TextMuted
+            End Select
             Using path = UiHelper.RoundedRect(badgeRect, bh / 2.0F)
                 Using b As New SolidBrush(badgeFill)
                     g.FillPath(b, path)

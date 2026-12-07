@@ -6,8 +6,10 @@ Imports MySql.Data.MySqlClient
 ''' IntegrationService: refresh, search and filter, verify, flag / unflag likely duplicates, resolve them
 ''' (administrator only), details / invoice / history, and revenue by service, package, method, customer.
 ''' Page (top to bottom): header (caption, title, subline; Records | Breakdowns, Refresh from Billing,
-''' Export, Print, Close), a notice bar, five summary cards, the Daily / Weekly / Monthly / Annual strip,
-''' then either the records card (filters, actions, grid, counts) or the four breakdown tiles.
+''' Export menu (Export, Print), Close icon), a notice bar, the summary row (one band with the four figures,
+''' the Daily / Weekly / Monthly / Annual list beside it), then either the records card (status tabs and
+''' Details / Verify / More; one filter bar; grid; counts) or the four breakdown tiles. Less used row actions
+''' (invoice, history, flag, resolve) are in the More menu, which right-click on a row opens too.
 ''' Totals follow ReportRules (verified only), so they match the dashboard and Financial Reports.
 ''' Data loads off the UI thread; a newer load makes older ones drop their results.
 ''' </summary>
@@ -47,13 +49,22 @@ Public Class ucRevenue
     Private Const PadX96 As Integer = 24
     Private Const TopPad96 As Integer = 18
     Private Const BottomPad96 As Integer = 18
-    Private Const Gap96 As Integer = 12
-    Private Const KpiHeight96 As Integer = 112
-    Private Const StripHeight96 As Integer = 64
-    Private Const CardMinHeight96 As Integer = 360
+    Private Const Gap96 As Integer = 16
+    Private Const SummaryHeight96 As Integer = 136
+    Private Const PeriodWidth96 As Integer = 290
+    Private Const CardMinHeight96 As Integer = 340
     Private Const TilesMinHeight96 As Integer = 260
     Private Const CardPad96 As Integer = 16
     Private Const FieldHeight96 As Integer = 40
+    Private Const FilterHeight96 As Integer = 44
+    Private Const ToolbarHeight96 As Integer = 38
+
+    ' Segments of the summary band.
+    Private Const SegRevenue As Integer = 0
+    Private Const SegOutstanding As Integer = 1
+    Private Const SegPayments As Integer = 2
+    Private Const SegReview As Integer = 3
+
 
     ' Page: sized in OnLayout so the UserControl scrolls it (same approach as ucDashboard).
     Private ReadOnly pnlPage As New Panel()
@@ -61,21 +72,18 @@ Public Class ucRevenue
     ' Header
     Private ReadOnly swView As New SegmentedSwitch()
     Private ReadOnly btnRefresh As New RoundedButton()
-    Private ReadOnly btnExport As New RoundedButton()
-    Private ReadOnly btnPrint As New RoundedButton()
-    Private ReadOnly btnClose As New RoundedButton()
+    Private ReadOnly btnExport As New RoundedButton()      ' opens mnuExport (Export, Print)
+
+    Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
     Private ReadOnly ntcNotice As New NoticeBar()
 
-    ' Summary cards and period totals
-    Private ReadOnly kpiRevenue As New KpiTile()
-    Private ReadOnly kpiPayments As New KpiTile()
-    Private ReadOnly kpiOutstanding As New KpiTile()
-    Private ReadOnly kpiTransactions As New KpiTile()
-    Private ReadOnly kpiAverage As New KpiTile()
+    ' Summary band and period totals
+    Private ReadOnly bandSummary As New StatBand()
     Private ReadOnly stripTotals As New PeriodTotalsStrip()
 
-    ' Records card
+    ' Records card: status tabs + actions, one filter bar, the grid.
     Private ReadOnly card As New RoundedPanel()
+    Private ReadOnly barFilters As New FilterBar()
     Private ReadOnly txtSearch As New RoundedTextBox()
     Private ReadOnly cboDate As New RoundedDropDown()
     Private ReadOnly dtpFrom As New RoundedDatePicker()
@@ -86,13 +94,19 @@ Public Class ucRevenue
     Private ReadOnly btnClear As New RoundedButton()
     Private ReadOnly swStatus As New SegmentedSwitch()
     Private ReadOnly btnDetails As New RoundedButton()
-    Private ReadOnly btnInvoice As New RoundedButton()
     Private ReadOnly btnVerify As New RoundedButton()
-    Private ReadOnly btnFlag As New RoundedButton()
-    Private ReadOnly btnHistory As New RoundedButton()
-    Private ReadOnly btnResolve As New RoundedButton()   ' administrators only
+    Private ReadOnly btnMore As New RoundedButton()        ' opens mnuActions without Details / Verify
     Private ReadOnly dgvRevenue As New ThemedGrid()
-    Private ReadOnly actionButtons As New List(Of RoundedButton)
+
+    ' Row actions: the More button and right-click on the grid.
+    Private ReadOnly mnuActions As ContextMenuStrip = ThemedMenu.Create()
+    Private mnuDetails As ToolStripMenuItem
+    Private mnuVerify As ToolStripMenuItem
+    Private mnuInvoice As ToolStripMenuItem
+    Private mnuHistory As ToolStripMenuItem
+    Private mnuFlag As ToolStripMenuItem
+    Private mnuResolve As ToolStripMenuItem                ' administrators only
+    Private _menuFromGrid As Boolean
 
     ' Breakdowns view
     Private ReadOnly breakdownTiles As New List(Of DashboardTile)
@@ -150,7 +164,7 @@ Public Class ucRevenue
         _suppressFilterEvents = False
         ApplyContext()
         ArrangeTabOrder()
-        ResumeLayout(False)
+        ResumeLayout(False) : AddHandler refreshTimer.Tick, AddressOf RefreshTick : _autoRefreshPending = True
     End Sub
 
 #Region "Public members (shell and render tool)"
@@ -208,20 +222,25 @@ Public Class ucRevenue
 
         SetupButton(btnRefresh, "Refresh from Billing", RoundedButtonStyle.Primary,
                     "Import new payments from the Billing System (already imported ones are skipped)")
-        SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export the list to Excel or PDF")
-        SetupButton(btnPrint, "Print", RoundedButtonStyle.Secondary, "Print the list")
-        SetupButton(btnClose, "Close", RoundedButtonStyle.Secondary, "Back to the dashboard")
-        AddHandler btnRefresh.Click, Sub(s, e) RunRefresh()
-        AddHandler btnExport.Click, Sub(s, e) ShowPhase6("Export")
-        AddHandler btnPrint.Click, Sub(s, e) ShowPhase6("Print")
-        AddHandler btnClose.Click, Sub(s, e) RaiseEvent CloseRequested(Me, EventArgs.Empty)
+        btnRefresh.IconGlyph = Icons.Refresh
+        SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the list")
+        btnExport.IconGlyph = Icons.Download
+        btnExport.ShowChevron = True
+
+
+
+        ThemedMenu.AddItem(mnuExport, "Export to Excel or PDF…", Icons.Download, Sub() ShowPhase6("Export"))
+        ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() ShowPhase6("Print"))
+        AddHandler btnRefresh.Click, Sub(s, e) RunRefresh(manual:=True)
+        AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
+
 
         ntcNotice.Visible = False
         ntcNotice.Cursor = Cursors.Hand
         tips.SetToolTip(ntcNotice, "Click to dismiss")
         AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
 
-        pnlPage.Controls.AddRange(New Control() {swView, btnRefresh, btnExport, btnPrint, btnClose, ntcNotice})
+        pnlPage.Controls.AddRange(New Control() {swView, btnRefresh, btnExport, ntcNotice})
     End Sub
 
     Private Sub SetupButton(b As RoundedButton, text As String, style As RoundedButtonStyle, tip As String)
@@ -232,25 +251,23 @@ Public Class ucRevenue
     End Sub
 
     Private Sub BuildSummary()
-        kpiRevenue.SetContent("Total Revenue", Icons.Income)
-        kpiPayments.SetContent("Payments Received", Icons.ArrowIn)
-        kpiOutstanding.SetContent("Outstanding", Icons.Document)
-        kpiOutstanding.Highlight = True
-        kpiTransactions.SetContent("Transactions", Icons.CheckList)
-        kpiAverage.SetContent("Average per Transaction", Icons.Reports)
-        For Each k In New KpiTile() {kpiRevenue, kpiPayments, kpiTransactions, kpiAverage}
-            k.Cursor = Cursors.Default
-            k.TabStop = False
-        Next
-        tips.SetToolTip(kpiOutstanding, "Every open invoice, any date, verified or not (same as the dashboard's Receivables). Click to list them.")
-        AddHandler kpiOutstanding.Click, Sub(s, e) ShowBalancesDue()
-        For Each k In New KpiTile() {kpiRevenue, kpiPayments, kpiOutstanding, kpiTransactions, kpiAverage}
-            k.SetValues("—", "Loading…", UiTheme.TextMuted)
-            pnlPage.Controls.Add(k)
-        Next
+        bandSummary.AddSegment("Revenue", Icons.Income, "Verified income for the dates (same as the dashboard's Revenue)")
+        bandSummary.AddSegment("Outstanding", Icons.Document,
+                               "Every open invoice, any date, verified or not. Click to list them.",
+                               clickable:=True)
+        bandSummary.AddSegment("Payments", Icons.CheckList, "Verified payments that add to the total")
+        bandSummary.AddSegment("To verify", Icons.Shield,
+                               "Imported payments in these dates that are not in any total yet. Click to review them.",
+                               clickable:=True)
+        bandSummary.SetAll("—", "Loading…")
+        AddHandler bandSummary.SegmentClicked,
+            Sub(i)
+                If i = SegOutstanding Then ShowBalancesDue()
+                If i = SegReview Then ShowUnverified()
+            End Sub
+        pnlPage.Controls.Add(bandSummary)
 
-        stripTotals.BackColor = UiTheme.White
-        stripTotals.Radius = UiTheme.RadiusTile
+        stripTotals.Title = "Revenue totals"
         tips.SetToolTip(stripTotals, "Click a period to filter the list to it")
         AddHandler stripTotals.SegmentClicked, Sub(i) SelectPreset(CType(i, DatePreset))
         pnlPage.Controls.Add(stripTotals)
@@ -262,6 +279,9 @@ Public Class ucRevenue
         UiHelper.SetDoubleBuffered(card)
         AddHandler card.Paint, AddressOf PaintCard
 
+        ' One filter bar: search | dates (| from | to while Custom) | service | method | review.
+        txtSearch.Borderless = True
+        txtSearch.IconGlyph = Icons.Search
         txtSearch.PlaceholderText = "Search customer, invoice, transaction or reference no."
         txtSearch.MaxLength = 100
         txtSearch.AccessibleName = "Search"
@@ -276,26 +296,43 @@ Public Class ucRevenue
 
         cboDate.Items = PresetNames
         cboDate.AccessibleName = "Dates"
+        cboDate.IconGlyph = Icons.Calendar
         AddHandler cboDate.SelectedIndexChanged, Sub(s, e) OnPresetChanged()
         dtpFrom.AccessibleName = "From date"
         dtpTo.AccessibleName = "To date"
         AddHandler dtpFrom.ValuePicked, Sub(s, e) OnDatePicked(fromChanged:=True)
         AddHandler dtpTo.ValuePicked, Sub(s, e) OnDatePicked(fromChanged:=False)
-        tips.SetToolTip(dtpFrom, "From (picking a date switches to Custom)")
+        tips.SetToolTip(dtpFrom, "From")
         tips.SetToolTip(dtpTo, "To (inclusive)")
 
         cboService.Items = {AllServices}
         cboService.SelectedIndex = 0
         cboService.AccessibleName = "Service"
+        cboService.IconGlyph = Icons.Tag
         cboMethod.Items = {AllMethods}
         cboMethod.SelectedIndex = 0
         cboMethod.AccessibleName = "Payment method"
+        cboMethod.IconGlyph = Icons.Wallet
         cboReview.Items = ReviewNames
         cboReview.AccessibleName = "Review"
+        cboReview.IconGlyph = Icons.Shield
         tips.SetToolTip(cboReview, "Unverified and duplicate rows don't count in any total until they are verified")
         For Each c In New RoundedDropDown() {cboService, cboMethod, cboReview}
+            c.HighlightActive = True
             AddHandler c.SelectedIndexChanged, Sub(s, e) OnFilterChanged()
         Next
+        For Each f In New RoundedField() {cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview}
+            f.Borderless = True
+        Next
+        barFilters.AddSegment(txtSearch, 0)
+        barFilters.AddSegment(cboDate, 200)
+        barFilters.AddSegment(dtpFrom, 132)
+        barFilters.AddSegment(dtpTo, 132)
+        For Each c In New RoundedDropDown() {cboService, cboMethod, cboReview}
+            barFilters.AddSegment(c, FitWidth96(c))
+        Next
+        barFilters.SetSegmentVisible(dtpFrom, False)
+        barFilters.SetSegmentVisible(dtpTo, False)
         SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Clear search and filters (This month)")
         AddHandler btnClear.Click, Sub(s, e) ClearFilters()
 
@@ -305,34 +342,64 @@ Public Class ucRevenue
         AddHandler swStatus.SelectedIndexChanged, Sub(s, e) OnFilterChanged()
 
         SetupButton(btnDetails, "Details", RoundedButtonStyle.Secondary, "Full record (Enter or double-click)")
-        SetupButton(btnInvoice, "Invoice", RoundedButtonStyle.Secondary, "Every payment of this invoice")
+        btnDetails.IconGlyph = Icons.Document
         SetupButton(btnVerify, "Verify", RoundedButtonStyle.Primary, "Verify the selected records so they count in the totals")
-        SetupButton(btnFlag, "Flag", RoundedButtonStyle.Secondary, "Flag as a likely duplicate (or remove the flag)")
-        SetupButton(btnHistory, "History", RoundedButtonStyle.Secondary, "Who imported, verified or flagged it, and when")
-        SetupButton(btnResolve, "Resolve", RoundedButtonStyle.Danger, "Administrator: remove a confirmed duplicate (soft delete, with a reason)")
+        btnVerify.IconGlyph = Icons.CheckList
+        SetupButton(btnMore, "More", RoundedButtonStyle.Secondary,
+                    "Invoice, history, flag as duplicate" & If(_isAdmin, ", resolve", "") & " (or right-click a row)")
+        btnMore.IconGlyph = Icons.More
+        btnMore.ShowChevron = True
         AddHandler btnDetails.Click, Sub(s, e) OpenDetails(RevenueDetailsTab.Details)
-        AddHandler btnInvoice.Click, Sub(s, e) OpenDetails(RevenueDetailsTab.Invoice)
-        AddHandler btnHistory.Click, Sub(s, e) OpenDetails(RevenueDetailsTab.History)
         AddHandler btnVerify.Click, Sub(s, e) VerifySelected()
-        AddHandler btnFlag.Click, Sub(s, e) FlagOrUnflagSelected()
-        AddHandler btnResolve.Click, Sub(s, e) ResolveSelected()
-        actionButtons.AddRange({btnDetails, btnInvoice, btnVerify, btnFlag, btnHistory})
-        If _isAdmin Then actionButtons.Add(btnResolve)
-        btnResolve.Visible = _isAdmin
+        AddHandler btnMore.Click,
+            Sub(s, e)
+                _menuFromGrid = False
+                ThemedMenu.ShowBelow(mnuActions, btnMore)
+            End Sub
+        BuildActionMenu()
 
         BuildGrid()
-        card.Controls.AddRange(New Control() {txtSearch, cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview, btnClear,
-                                              swStatus, btnDetails, btnInvoice, btnVerify, btnFlag, btnHistory, btnResolve, dgvRevenue})
+        card.Controls.AddRange(New Control() {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvRevenue})
         pnlPage.Controls.Add(card)
+    End Sub
+
+    ''' <summary>Filter width (logical px) that fits its "All ..." label; longer choices ellipsize.</summary>
+    Private Shared Function FitWidth96(c As RoundedDropDown) As Integer
+        Return CInt(Math.Ceiling(c.PreferredWidthFor(c.Items(0)) / UiHelper.DpiScale)) + 4
+    End Function
+
+    ''' <summary>Every row action. The More button shows it without Details / Verify (they have buttons).</summary>
+    Private Sub BuildActionMenu()
+        mnuDetails = ThemedMenu.AddItem(mnuActions, "Details", Icons.Document, Sub() OpenDetails(RevenueDetailsTab.Details))
+        mnuVerify = ThemedMenu.AddItem(mnuActions, "Verify", Icons.CheckList, Sub() VerifySelected())
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuInvoice = ThemedMenu.AddItem(mnuActions, "Invoice payments", Icons.Income, Sub() OpenDetails(RevenueDetailsTab.Invoice))
+        mnuHistory = ThemedMenu.AddItem(mnuActions, "History", Icons.Journal, Sub() OpenDetails(RevenueDetailsTab.History))
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuFlag = ThemedMenu.AddItem(mnuActions, "Flag as duplicate…", Icons.Warning, Sub() FlagOrUnflagSelected())
+        ThemedMenu.AddSeparator(mnuActions)
+        mnuResolve = ThemedMenu.AddItem(mnuActions, "Resolve duplicate…", Icons.Clear, Sub() ResolveSelected(), danger:=True)
+        mnuResolve.Available = _isAdmin
+        mnuInvoice.ToolTipText = "Every payment of this invoice"
+        mnuHistory.ToolTipText = "Who imported, verified or flagged it, and when"
+        mnuResolve.ToolTipText = "Administrator: remove a confirmed duplicate (soft delete, with a reason)"
+        mnuActions.ShowItemToolTips = True
+        AddHandler mnuActions.Opening,
+            Sub(s, e)
+                mnuDetails.Available = _menuFromGrid
+                mnuVerify.Available = _menuFromGrid
+                mnuResolve.Available = _isAdmin
+                ThemedMenu.TidySeparators(mnuActions)
+            End Sub
     End Sub
 
     Private Sub BuildGrid()
         Dim g As ThemedGrid = dgvRevenue
         g.MultiSelect = True
         g.AccessibleName = "Income records"
-        ' Minimum widths fit the header (plus its sort arrow) and a ₱99,999.00 amount; spare width goes mostly
-        ' to Customer and Service / Package. Below ~1180 px the grid scrolls sideways instead of cutting text.
-        ' Minimums fit the header (with its sort-glyph space) or the longest fixed value ("₱99,999.00",
+        g.RowTemplate.Height = UiHelper.Dpi(38)
+        g.ColumnHeadersHeight = UiHelper.Dpi(40)
+        ' Minimum widths fit the header (with its sort-glyph space) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate") and add up to 1164: the grid's width at 1366 × 768 even with
         ' the page scroll bar showing. Fixed-content columns have weights near their minimums, so extra
         ' width (1920) goes to Customer and Service / Package. At 1366 the names get the room and
@@ -357,6 +424,41 @@ Public Class ucRevenue
         AddHandler g.SelectionChanged, Sub(s, e) UpdateActions()
         AddHandler g.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then OpenDetails(RevenueDetailsTab.Details)
         AddHandler g.Sorted, Sub(s, e) card.Invalidate()
+        AddHandler g.CellMouseDown, AddressOf GridRightMouseDown
+        AddHandler g.CellMouseClick,
+            Sub(s, e)
+                If e.Button = MouseButtons.Right AndAlso e.RowIndex >= 0 Then ShowRowMenu(Cursor.Position)
+            End Sub
+        AddHandler g.KeyDown,
+            Sub(s, e)
+                If e.KeyCode = Keys.Apps OrElse (e.KeyCode = Keys.F10 AndAlso e.Shift) Then
+                    e.Handled = True
+                    ShowRowMenuAtCurrentRow()
+                End If
+            End Sub
+    End Sub
+
+    ''' <summary>Right-click on a row that isn't selected selects only that row (like Explorer).</summary>
+    Private Sub GridRightMouseDown(sender As Object, e As DataGridViewCellMouseEventArgs)
+        If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
+        Dim row As DataGridViewRow = dgvRevenue.Rows(e.RowIndex)
+        If row.Selected Then Return
+        dgvRevenue.ClearSelection()
+        dgvRevenue.CurrentCell = row.Cells(Math.Max(0, e.ColumnIndex))
+        row.Selected = True
+    End Sub
+
+    Private Sub ShowRowMenu(screenPoint As Point)
+        If SelectedRows().Count = 0 Then Return
+        _menuFromGrid = True
+        mnuActions.Show(screenPoint)
+    End Sub
+
+    Private Sub ShowRowMenuAtCurrentRow()
+        Dim row As DataGridViewRow = dgvRevenue.CurrentRow
+        If row Is Nothing Then Return
+        Dim r As Rectangle = dgvRevenue.GetRowDisplayRectangle(row.Index, cutOverflow:=True)
+        ShowRowMenu(dgvRevenue.PointToScreen(New Point(r.X + UiHelper.Dpi(24), r.Bottom)))
     End Sub
 
     Private Sub BuildBreakdowns()
@@ -373,14 +475,17 @@ Public Class ucRevenue
     End Sub
 
     Private Sub ArrangeTabOrder()
-        Dim order As Control() = {swView, btnRefresh, btnExport, btnPrint, btnClose, kpiOutstanding, stripTotals, card}
+        Dim order As Control() = {swView, btnRefresh, btnExport, bandSummary, stripTotals, card}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inCard As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview, btnClear,
-                                   swStatus, dgvRevenue, btnDetails, btnInvoice, btnVerify, btnFlag, btnHistory, btnResolve}
+        Dim inCard As Control() = {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvRevenue}
         For i As Integer = 0 To inCard.Length - 1
             inCard(i).TabIndex = i
+        Next
+        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview}
+        For i As Integer = 0 To inBar.Length - 1
+            inBar(i).TabIndex = i
         Next
     End Sub
 
@@ -427,16 +532,16 @@ Public Class ucRevenue
         Return If(ntcNotice.Visible, ntcNotice.PreferredHeightFor(Math.Max(Dpi(200), contentWidth)), 0)
     End Function
 
-    ''' <summary>y where the card starts: header, notice, summary cards and the period strip above it.</summary>
+    ''' <summary>y where the card starts: header, notice and the summary row above it.</summary>
     Private Function CardTop(pageWidth As Integer) As Integer
         Dim cw As Integer = pageWidth - Dpi(PadX96) * 2
-        Dim y As Integer = Dpi(TopPad96) + HeaderHeight() + Dpi(Gap96) + Dpi(4)
+        Dim y As Integer = Dpi(TopPad96) + HeaderHeight() + Dpi(Gap96)
         If ntcNotice.Visible Then y += NoticeHeight(cw) + Dpi(Gap96)
-        Return y + Dpi(KpiHeight96) + Dpi(Gap96) + Dpi(StripHeight96) + Dpi(Gap96)
+        Return y + Dpi(SummaryHeight96) + Dpi(Gap96)
     End Function
 
     Private Shared Function BreakdownCardHeight() As Integer
-        Return Dpi(CardPad96) + Dpi(FieldHeight96) + Dpi(10) + UiTheme.FontSmall.Height + Dpi(CardPad96)
+        Return Dpi(CardPad96) + Dpi(FilterHeight96) + Dpi(10) + UiTheme.FontSmall.Height + Dpi(CardPad96)
     End Function
 
     Private Function PageMinHeight(pageWidth As Integer) As Integer
@@ -483,37 +588,35 @@ Public Class ucRevenue
         Dim gap As Integer = Dpi(Gap96)
         Dim y As Integer = Dpi(TopPad96)
 
-        ' Header buttons, right to left, centred on the title block.
+        ' Header, right to left and centred on the title block: close (icon), Export menu, the main action, view switch.
         Dim hh As Integer = HeaderHeight()
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
+
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnClose, btnPrint, btnExport, btnRefresh}
-            Dim bw As Integer = ButtonWidth(b.Text, b.Font, 30)
+        For Each b In New RoundedButton() {btnExport, btnRefresh}
+            Dim bw As Integer = b.PreferredWidth(If(b Is btnRefresh, "Refresh from Billing", Nothing))
             b.Bounds = New Rectangle(right - bw, by, bw, bh)
             right = b.Left - Dpi(8)
         Next
         Dim sw As Integer = Math.Max(swView.PreferredWidth(), Dpi(210))
         swView.Bounds = New Rectangle(right - Dpi(8) - sw, by, sw, bh)
         _headerTextRight = swView.Left - Dpi(16)
-        y += hh + gap + Dpi(4)
+        y += hh + gap
 
         If ntcNotice.Visible Then
             ntcNotice.Bounds = New Rectangle(x, y, cw, NoticeHeight(cw))
             y += ntcNotice.Height + gap
         End If
 
-        Dim kpis As KpiTile() = {kpiRevenue, kpiPayments, kpiOutstanding, kpiTransactions, kpiAverage}
-        Dim tileGap As Integer = Dpi(UiTheme.TileGap)
-        Dim kw As Integer = (cw - tileGap * (kpis.Length - 1)) \ kpis.Length
-        For i As Integer = 0 To kpis.Length - 1
-            Dim left As Integer = x + i * (kw + tileGap)
-            kpis(i).Bounds = New Rectangle(left, y, If(i = kpis.Length - 1, x + cw - left, kw), Dpi(KpiHeight96))
-        Next
-        y += Dpi(KpiHeight96) + gap
-        stripTotals.Bounds = New Rectangle(x, y, cw, Dpi(StripHeight96))
-        y += Dpi(StripHeight96) + gap
+        ' Summary: one band of figures, the period totals list on the right.
+        Dim sh As Integer = Dpi(SummaryHeight96)
+        Dim pw As Integer = Dpi(PeriodWidth96)
+        bandSummary.Bounds = New Rectangle(x, y, cw - pw - gap, sh)
+        stripTotals.Bounds = New Rectangle(x + cw - pw, y, pw, sh)
+        y += sh + gap
 
+        Dim tileGap As Integer = Dpi(UiTheme.TileGap)
         Dim bottom As Integer = h - Dpi(BottomPad96)
         If ShowBreakdowns Then
             card.Bounds = New Rectangle(x, y, cw, BreakdownCardHeight())
@@ -530,58 +633,62 @@ Public Class ucRevenue
         pnlPage.Invalidate()
     End Sub
 
-    Private Shared Function ButtonWidth(text As String, font As Font, extra96 As Integer) As Integer
-        Return TextRenderer.MeasureText(text, font).Width + Dpi(extra96)
-    End Function
-
     Private ReadOnly Property FooterHeight As Integer
         Get
             Return UiTheme.FontSmall.Height
         End Get
     End Property
 
+    ''' <summary>Right edge of the "n selected" text painted left of the action buttons.</summary>
+    Private _selectionRight As Integer
+
     Private Sub ArrangeCard()
         Dim pad As Integer = Dpi(CardPad96)
-        Dim fh As Integer = Dpi(FieldHeight96)
-        Dim gap As Integer = Dpi(8)
         Dim inner As Integer = card.Width - pad * 2
-
-        ' Row 1: search (flexible) | dates | from | to | service | method | review | clear
-        Dim dateW As Integer = Math.Max(Dpi(150), PresetNames.Max(Function(t) TextRenderer.MeasureText(t, UiTheme.FontBody).Width) + Dpi(48))
-        Dim fixedRow As Control() = {cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview, btnClear}
-        Dim widths As Integer() = {dateW, Dpi(130), Dpi(130), Dpi(150), Dpi(124), Dpi(132), ButtonWidth(btnClear.Text, btnClear.Font, 28)}
-        Dim searchW As Integer = Math.Max(Dpi(110), inner - widths.Sum() - gap * fixedRow.Length)
-        txtSearch.Bounds = New Rectangle(pad, pad, searchW, fh)
-        Dim x As Integer = txtSearch.Right + gap
-        For i As Integer = 0 To fixedRow.Length - 1
-            fixedRow(i).Bounds = New Rectangle(x, pad, widths(i), fh)
-            x += widths(i) + gap
-        Next
-
         Dim records As Boolean = Not ShowBreakdowns
-        For Each c As Control In New Control() {swStatus, dgvRevenue, btnDetails, btnInvoice, btnVerify, btnFlag, btnHistory}
+        For Each c As Control In New Control() {swStatus, dgvRevenue, btnDetails, btnVerify, btnMore}
             c.Visible = records
         Next
-        btnResolve.Visible = records AndAlso _isAdmin
-        If Not records Then Return
+        Dim y As Integer = pad
 
-        ' Row 2: status switch | actions (right-aligned)
-        Dim y2 As Integer = pad + fh + Dpi(10)
-        Dim rh As Integer = Dpi(38)
-        swStatus.Bounds = New Rectangle(pad, y2, Math.Max(swStatus.PreferredWidth(), Dpi(400)), rh)
-        Dim right As Integer = card.Width - pad
-        For i As Integer = actionButtons.Count - 1 To 0 Step -1
-            Dim b As RoundedButton = actionButtons(i)
-            Dim label As String = If(b Is btnFlag, "Unflag", b.Text)   ' Flag / Unflag keep one width
-            Dim bw As Integer = ButtonWidth(label, b.Font, 28)
-            b.Bounds = New Rectangle(right - bw, y2, bw, rh)
-            right = b.Left - gap
-        Next
+        ' Row 1 (records): status tabs | n selected · Details · Verify · More
+        If records Then
+            Dim rh As Integer = Dpi(ToolbarHeight96)
+            swStatus.Bounds = New Rectangle(pad, y, Math.Max(swStatus.PreferredWidth(), Dpi(380)), rh)
+            Dim right As Integer = card.Width - pad
+            For Each b In New RoundedButton() {btnMore, btnVerify, btnDetails}
+                Dim bw As Integer = b.PreferredWidth(If(b Is btnVerify, "Verify (99)", Nothing))   ' Verify / Verify (12) keep one width
+                b.Bounds = New Rectangle(right - bw, y, bw, rh)
+                right = b.Left - Dpi(8)
+            Next
+            _selectionRight = right - Dpi(6)
+            y += rh + Dpi(12)
+        End If
 
-        Dim gridTop As Integer = y2 + rh + Dpi(12)
-        Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
-        dgvRevenue.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
+        ' Row 2: the filter bar and Clear. In Breakdowns only the dates apply, so the bar shrinks to them.
+        Dim fh As Integer = Dpi(FilterHeight96)
+        Dim clearW As Integer = btnClear.PreferredWidth()
+        Dim barW As Integer = inner - clearW - Dpi(8)
+        If Not records Then barW = Math.Min(barW, barFilters.NaturalWidth())
+        barFilters.Bounds = New Rectangle(pad, y, barW, fh)
+        btnClear.Bounds = New Rectangle(barFilters.Right + Dpi(8), y + (fh - Dpi(ToolbarHeight96)) \ 2, clearW, Dpi(ToolbarHeight96))
+        If records Then
+            Dim gridTop As Integer = barFilters.Bottom + Dpi(14)
+            Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
+            dgvRevenue.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
+        End If
         card.Invalidate()
+    End Sub
+
+    ''' <summary>Pickers only while Custom; the preset shows its range ("This month  Dec 1 – 4") otherwise.</summary>
+    Private Sub UpdateDateSegment()
+        Dim custom As Boolean = SelectedPreset = DatePreset.Custom
+        barFilters.SetSegmentVisible(dtpFrom, custom)
+        barFilters.SetSegmentVisible(dtpTo, custom)
+        cboDate.Note = If(custom OrElse SelectedPreset = DatePreset.AllDates OrElse _filter Is Nothing, "", RangeText())
+        Dim w As Integer = cboDate.PreferredWidthFor(cboDate.SelectedItem, cboDate.Note)
+        barFilters.SetSegmentWidth(cboDate, CInt(Math.Ceiling(w / UiHelper.DpiScale)))
+        ArrangeCard()   ' in Breakdowns the bar is as wide as its segments
     End Sub
 
 #End Region
@@ -626,28 +733,27 @@ Public Class ucRevenue
         Return String.Join("  ·  ", parts)
     End Function
 
-    ''' <summary>Records: counts footer under the grid. Breakdowns: what the tiles count.</summary>
+    ''' <summary>Records: "n selected" by the actions and the counts footer. Breakdowns: what the tiles count.</summary>
     Private Sub PaintCard(sender As Object, e As PaintEventArgs)
         Dim g As Graphics = e.Graphics
         Dim pad As Integer = Dpi(CardPad96)
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         If ShowBreakdowns Then
-            Dim y As Integer = pad + Dpi(FieldHeight96) + Dpi(10)
+            Dim y As Integer = barFilters.Bottom + Dpi(10)
             Dim text As String = "Verified income only, " & RangeText() &
                                  ". Breakdowns follow the dates; search, service, method and review apply to Records."
             TextRenderer.DrawText(g, text, UiTheme.FontSmall, New Rectangle(pad, y, card.Width - pad * 2, FooterHeight), UiTheme.TextMuted, one)
             Return
         End If
-        Dim fy As Integer = card.Height - pad - FooterHeight
-        Dim left As String = FooterText()
         Dim selected As Integer = dgvRevenue.SelectedRows.Count
-        Dim rightText As String = If(selected > 1, Formatters.Count(selected, "row", "rows") & " selected", "")
-        Dim rw As Integer = If(rightText.Length > 0, TextRenderer.MeasureText(rightText, UiTheme.FontLabel).Width, 0)
-        TextRenderer.DrawText(g, left, UiTheme.FontSmall, New Rectangle(pad, fy, card.Width - pad * 2 - rw - Dpi(12), FooterHeight),
-                              UiTheme.TextMuted, one)
-        If rw > 0 Then
-            TextRenderer.DrawText(g, rightText, UiTheme.FontLabel, New Rectangle(card.Width - pad - rw, fy, rw, FooterHeight), UiTheme.Navy, one)
+        If selected > 1 Then
+            Dim text As String = Formatters.Count(selected, "row", "rows") & " selected"
+            Dim left As Integer = swStatus.Right + Dpi(12)
+            TextRenderer.DrawText(g, text, UiTheme.FontLabel, New Rectangle(left, swStatus.Top, Math.Max(0, _selectionRight - left), swStatus.Height),
+                                  UiTheme.Navy, one Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Right)
         End If
+        Dim fy As Integer = card.Height - pad - FooterHeight
+        TextRenderer.DrawText(g, FooterText(), UiTheme.FontSmall, New Rectangle(pad, fy, card.Width - pad * 2, FooterHeight), UiTheme.TextMuted, one)
     End Sub
 
     Private Function FooterText() As String
@@ -734,7 +840,7 @@ Public Class ucRevenue
 #Region "Loading"
 
     Protected Overrides Sub OnLoad(e As EventArgs)
-        MyBase.OnLoad(e)
+        MyBase.OnLoad(e) : refreshTimer.Start()
         Reload()
     End Sub
 
@@ -869,21 +975,20 @@ Public Class ucRevenue
             _customTo = _filter.ToExclusive.AddDays(-1)
         End If
 
-        Dim verified As String = "Verified only"
-        kpiRevenue.SetValues(Formatters.Peso(s.TotalRevenue), verified, UiTheme.Success,
-                             If(s.UnverifiedInRange > 0, "· " & s.UnverifiedInRange.ToString("#,##0", Formatters.Culture) & " not verified yet",
-                                If(s.JournalAdjustments <> 0D, "· incl. " & Formatters.Peso(s.JournalAdjustments) & " adjustments", "· " & RangeText())))
-        kpiPayments.SetValues(Formatters.Peso(s.PaymentsReceived), verified, UiTheme.Success,
-                              "· " & Formatters.Count(s.PaymentsCount, "payment", "payments"))
-        kpiOutstanding.SetValues(Formatters.Peso(s.Outstanding), Formatters.Count(s.OpenInvoices, "open invoice", "open invoices"),
-                                 UiTheme.DarkGold, "· all records")
-        kpiTransactions.SetValues(s.Transactions.ToString("#,##0", Formatters.Culture), verified, UiTheme.Success,
-                                  If(cash, "· payments received", "· invoices issued"))
-        kpiAverage.SetValues(Formatters.Peso(s.AveragePerTransaction), verified, UiTheme.Success,
-                             If(cash, "· per payment", "· per invoice"))
+        Dim unverified As Integer = s.UnverifiedInRange
+        bandSummary.SetValues(SegRevenue, Formatters.Peso(s.TotalRevenue), "Verified", UiTheme.Success,
+                              If(s.JournalAdjustments <> 0D, "incl. " & Formatters.Peso(s.JournalAdjustments) & " adj.", RangeText()))
+        bandSummary.SetValues(SegOutstanding, Formatters.Peso(s.Outstanding),
+                              Formatters.Count(s.OpenInvoices, "open invoice", "open invoices"), UiTheme.DarkGold, "all dates")
+        bandSummary.SetValues(SegPayments, s.Transactions.ToString("#,##0", Formatters.Culture), "Verified", UiTheme.Success,
+                              If(cash, "payments received", "invoices issued"))
+        bandSummary.SetValues(SegReview, unverified.ToString("#,##0", Formatters.Culture),
+                              If(unverified > 0, "Needs review", "All clear"),
+                              If(unverified > 0, UiTheme.DarkGold, UiTheme.Success), "not in totals yet")
 
-        stripTotals.SetItems(d.PeriodTotals, "Verified only · " & If(cash, "cash basis", "accrual basis"))
+        stripTotals.SetItems(d.PeriodTotals, "Verified · " & If(cash, "cash basis", "accrual basis"))
         stripTotals.SelectedIndex = If(SelectedPreset <= DatePreset.Year, CInt(SelectedPreset), -1)
+        UpdateDateSegment()
 
         FillGrid(d.Rows)
         Dim empty As String = "No verified income " & If(RangeText() = "all dates", "yet.", "in " & RangeText() & ".")
@@ -895,7 +1000,6 @@ Public Class ucRevenue
         Next
         UpdateActions()
     End Sub
-
     Private Sub FillGrid(rows As List(Of RevenueRow))
         Dim keep As HashSet(Of Integer) = SelectedIds()
         Dim currentId As Integer? = RowAt(If(dgvRevenue.CurrentRow?.Index, -1))?.Id
@@ -907,7 +1011,7 @@ Public Class ucRevenue
         dgvRevenue.Rows.Clear()
         Dim list As New List(Of DataGridViewRow)(rows.Count)
         For Each r In rows
-            Dim row As New DataGridViewRow()
+            Dim row As DataGridViewRow = DirectCast(dgvRevenue.RowTemplate.Clone(), DataGridViewRow)   ' keeps the row height
             row.CreateCells(dgvRevenue, r.TransactionNo, r.InvoiceNo, r.CustomerName, r.ServicePackage,
                             If(r.PaymentDate.HasValue, CObj(r.PaymentDate.Value), Nothing), r.MethodName,
                             r.InvoiceTotal, r.InvoicePaid, r.InvoiceBalance, r.Status, r.ReviewText)
@@ -965,6 +1069,7 @@ Public Class ucRevenue
             _customFrom = New Date(Date.Today.Year, Date.Today.Month, 1)
             _customTo = Date.Today
         End If
+        UpdateDateSegment()
         Reload()
     End Sub
 
@@ -1031,6 +1136,16 @@ Public Class ucRevenue
         End Select
     End Sub
 
+    Private Sub ShowUnverified()
+        _suppressFilterEvents = True
+        cboReview.SelectedIndex = CInt(RevenueReview.Unverified)
+        swStatus.SelectedIndex = 0
+        swView.SelectedIndex = 0
+        _suppressFilterEvents = False
+        PerformLayout()
+        Reload()
+    End Sub
+
     Private Sub OnViewChanged()
         Dim breakdowns As Boolean = ShowBreakdowns
         For Each t In breakdownTiles
@@ -1038,7 +1153,7 @@ Public Class ucRevenue
         Next
         ' Breakdowns follow the dates only; the other filters are for the record list.
         For Each c As Control In New Control() {txtSearch, cboService, cboMethod, cboReview}
-            c.Enabled = Not breakdowns
+            barFilters.SetSegmentVisible(c, Not breakdowns)
         Next
         PerformLayout()
         card.Invalidate()
@@ -1072,7 +1187,7 @@ Public Class ucRevenue
 #Region "Refresh from Billing"
 
     ''' <summary>Imports new Billing payments (IntegrationService, off the UI thread), shows the result, reloads.</summary>
-    Public Async Sub RunRefresh()
+    Public Async Sub RunRefresh(Optional manual As Boolean = False)
         If _refreshing Then Return
         _refreshing = True
         btnRefresh.Enabled = False
@@ -1108,7 +1223,7 @@ Public Class ucRevenue
             If result.Errors.Count > 0 Then text &= " Problems: " & String.Join(" ", result.Errors.Take(3))
             Dim kind As MessageKind = If(result.Failed > 0 OrElse result.Errors.Count > 0, MessageKind.Warning,
                                          If(result.Imported > 0, MessageKind.Success, MessageKind.Info))
-            ShowNotice(kind, text)
+            If manual OrElse kind <> MessageKind.Info Then ShowNotice(kind, text)
         End If
         Reload()
     End Sub
@@ -1137,16 +1252,21 @@ Public Class ucRevenue
         Dim rows As List(Of RevenueRow) = SelectedRows()
         Dim one As RevenueRow = If(rows.Count = 1, rows(0), Nothing)
         Dim idle As Boolean = Not _busy
-        btnDetails.Enabled = idle AndAlso one IsNot Nothing
-        btnInvoice.Enabled = idle AndAlso one IsNot Nothing
-        btnHistory.Enabled = idle AndAlso one IsNot Nothing
+        Dim oneIdle As Boolean = idle AndAlso one IsNot Nothing
+        btnDetails.Enabled = oneIdle
+        mnuDetails.Enabled = oneIdle
+        mnuInvoice.Enabled = oneIdle
+        mnuHistory.Enabled = oneIdle
         Dim verifiable As Integer = rows.Where(Function(r) r.CanVerify).Count()
         btnVerify.Enabled = idle AndAlso verifiable > 0
         btnVerify.Text = If(verifiable > 1, $"Verify ({verifiable})", "Verify")
-        btnFlag.Text = If(one IsNot Nothing AndAlso one.IsDuplicate, "Unflag", "Flag")
-        btnFlag.Enabled = idle AndAlso one IsNot Nothing AndAlso Not one.IsDeleted
-        btnResolve.Enabled = idle AndAlso _isAdmin AndAlso one IsNot Nothing AndAlso one.IsDuplicate AndAlso Not one.IsDeleted
-        ArrangeCard()
+        mnuVerify.Enabled = btnVerify.Enabled
+        mnuVerify.Text = btnVerify.Text
+        mnuFlag.Text = If(one IsNot Nothing AndAlso one.IsDuplicate, "Remove duplicate flag", "Flag as duplicate…")
+        mnuFlag.Enabled = oneIdle AndAlso Not one.IsDeleted
+        mnuResolve.Enabled = oneIdle AndAlso _isAdmin AndAlso one.IsDuplicate AndAlso Not one.IsDeleted
+        btnMore.Enabled = oneIdle
+        card.Invalidate()
     End Sub
 
     Private Sub OpenDetails(tab As RevenueDetailsTab)
@@ -1265,6 +1385,14 @@ Public Class ucRevenue
 
 #End Region
 
+
+    Private ReadOnly refreshTimer As New System.Windows.Forms.Timer() With {.Interval = 120000}   ' auto-import every 2 minutes
+
+    Private Sub RefreshTick(sender As Object, e As EventArgs)
+        If IsDisposed OrElse _busy OrElse _loading OrElse _refreshing Then Return
+        RunRefresh()
+    End Sub
+
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         Select Case keyData
             Case Keys.F5
@@ -1288,6 +1416,7 @@ Public Class ucRevenue
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
             searchTimer.Dispose()
+            refreshTimer.Dispose()
             tips.Dispose()
         End If
         MyBase.Dispose(disposing)

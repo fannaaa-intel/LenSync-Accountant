@@ -26,6 +26,10 @@ Public NotInheritable Class AuditService
         Public Const FlagDuplicate As String = "Flag Duplicate"
         Public Const UnflagDuplicate As String = "Unflag Duplicate"
         Public Const Delete As String = "Delete"
+        Public Const Adjust As String = "Adjust"
+        Public Const Post As String = "Post"
+        Public Const Reverse As String = "Reverse"
+        Public Const Void As String = "Void"
     End Class
 
     ''' <summary>

@@ -12,6 +12,7 @@ Public Class RoundedDatePicker
     Private _value As Date = Date.Today
     Private _empty As Boolean
     Private _emptyText As String = "Any date"
+    Private _allowEmpty As Boolean
     Private ReadOnly _calendar As New MonthCalendar()
     Private ReadOnly _drop As New ToolStripDropDown()
 
@@ -62,6 +63,21 @@ Public Class RoundedDatePicker
         End Set
     End Property
 
+    ''' <summary>
+    ''' The user may clear the date (optional dates such as a due date): while it has a date, the glyph is an
+    ''' X that clears it, and Delete / Backspace clear it too. Clearing raises ValuePicked.
+    ''' </summary>
+    <Category("Behavior"), DefaultValue(False)>
+    Public Property AllowEmpty As Boolean
+        Get
+            Return _allowEmpty
+        End Get
+        Set(value As Boolean)
+            _allowEmpty = value
+            Invalidate()
+        End Set
+    End Property
+
     ''' <summary>Sets the date from code (no event). empty = show EmptyText.</summary>
     Public Sub SetDate(value As Date, Optional empty As Boolean = False)
         _value = value.Date
@@ -86,9 +102,36 @@ Public Class RoundedDatePicker
 
     Protected Overrides ReadOnly Property Glyph As String
         Get
-            Return Icons.Calendar
+            Return If(_allowEmpty AndAlso Not _empty, Icons.Clear, Icons.Calendar)
         End Get
     End Property
+
+    Private Sub ClearValue()
+        If _empty Then Return
+        _empty = True
+        RefreshText()
+        RaiseEvent ValuePicked(Me, EventArgs.Empty)
+    End Sub
+
+    Protected Overrides Sub OnMouseDown(e As MouseEventArgs)
+        ' The X on the right clears an optional date instead of opening the calendar.
+        If _allowEmpty AndAlso Not _empty AndAlso Enabled AndAlso e.Button = MouseButtons.Left AndAlso
+           e.X >= Width - UiHelper.Dpi(36) Then
+            Focus()
+            ClearValue()
+            Return
+        End If
+        MyBase.OnMouseDown(e)
+    End Sub
+
+    Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
+        If _allowEmpty AndAlso (e.KeyCode = Keys.Delete OrElse e.KeyCode = Keys.Back) Then
+            e.Handled = True
+            ClearValue()
+            Return
+        End If
+        MyBase.OnKeyDown(e)
+    End Sub
 
     Protected Overrides Sub StepValue(delta As Integer)
         Pick(If(_empty, Date.Today, _value.AddDays(delta)))

@@ -134,6 +134,28 @@ Public NotInheritable Class ReportRules
                "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to"
     End Function
 
+    ''' <summary>
+    ''' Count and amount of the expense transactions that count in [@from, @to), journal lines left out
+    ''' (cash: amount_paid, accrual: total_amount; rows adding nothing are not counted). Columns: transactions, amount.
+    ''' </summary>
+    Public Shared Function TransactionExpenseSql(method As AccountingMethod) As String
+        Dim expense As String = String.Format(ExpenseSqlTemplate, If(method = AccountingMethod.Accrual, "e.total_amount", "e.amount_paid"))
+        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(x.amount), 0) AS amount FROM (" & expense & ") x WHERE x.amount > 0"
+    End Function
+
+    ''' <summary>
+    ''' Expenses per ledger account in [@from, @to), journal lines included, biggest first. Columns: name
+    ''' (the expense category on that account, else the account name), amount.
+    ''' </summary>
+    Public Shared Function ExpenseByCategorySql(method As AccountingMethod) As String
+        Return "SELECT COALESCE(ec.name, la.name) AS name, t.amount " &
+               "FROM (SELECT f.account_id, SUM(f.amount) AS amount FROM (" & FactsSql(method) & ") f " &
+               "      WHERE f.kind IN ('Cost of Services', 'Operating Expense') GROUP BY f.account_id) t " &
+               "JOIN ledger_accounts la ON la.id = t.account_id " &
+               "LEFT JOIN expense_categories ec ON ec.account_id = la.id " &
+               "WHERE t.amount <> 0 ORDER BY t.amount DESC, name"
+    End Function
+
 #End Region
 
     ''' <summary>Totals per day and kind for [fromDate, toExclusive). Uses the caller's open connection.</summary>
