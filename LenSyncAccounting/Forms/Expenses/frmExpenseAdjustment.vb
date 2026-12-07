@@ -281,7 +281,7 @@ Public Class frmExpenseAdjustment
         If idx < 0 Then idx = _balancing.FindIndex(Function(a) a.Code = ExpenseRepository.AccountsPayableCode)
         cboAccount.SelectedIndex = Math.Max(0, idx)
         txtAmount.Text = Formatters.AmountInput(_state.BookedAmount)
-        dtpDate.SetDate(If(_state.ClosedPeriodName.Length > 0 OrElse _state.ExpenseDate > Date.Today, Date.Today, _state.ExpenseDate))
+        dtpDate.SetDate(ExpenseRules.DefaultAdjustmentDate(_state.ExpenseDate, _state.ClosedPeriodName.Length > 0, Date.Today))
         btnCreate.Enabled = True
         UpdatePlan()
         cboCategory.Focus()

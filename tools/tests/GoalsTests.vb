@@ -102,38 +102,52 @@ Module GoalsTests
 
         ' ---------------------------------------------------------------------------------------------
         Section("2. Expense traceability: Inventory purchase, operating expense, posted adjustment")
+        ' Phase 7.5: an expense reaches the cash-basis report through its verified payments (one fact per payment,
+        ' line_id = payment id). The first payment of an Inventory purchase is Inventory's amount paid.
         Dim invId As Integer = Scalar(Of Integer)(
-            "SELECT MIN(e.id) FROM expense_transactions e WHERE e.source = 'Inventory' AND e.is_verified = 1 AND e.is_deleted = 0 " &
-            $"AND e.is_duplicate = 0 AND e.amount_paid > 0 AND e.expense_date BETWEEN {r} " &
+            "SELECT MIN(e.id) FROM expense_transactions e JOIN expense_payments p ON p.expense_transaction_id = e.id AND p.is_initial = 1 " &
+            "  AND p.is_verified = 1 AND p.is_voided = 0 " &
+            "WHERE e.source = 'Inventory' AND e.is_verified = 1 AND e.is_deleted = 0 " &
+            $"AND e.is_duplicate = 0 AND p.payment_date BETWEEN {r} " &
+            "AND NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id) " &
             "AND NOT EXISTS (SELECT 1 FROM expense_adjustments a WHERE a.expense_transaction_id = e.id)")
         Dim inv As Dictionary(Of String, Object) = Row1(
             "SELECT p.id AS ip_id, p.source_ref AS ip_ref, p.purchase_ref_no, p.total_amount AS ip_total, p.amount_paid AS ip_paid, p.purchase_date, " &
-            "       e.transaction_no, e.source_ref, e.total_amount, e.amount_paid, e.expense_date, ec.name AS category, ec.account_id " &
+            "       e.transaction_no, e.source_ref, e.total_amount, e.expense_date, ec.name AS category, ec.account_id, " &
+            "       y.id AS pay_id, y.payment_no, y.amount AS pay_amount, y.payment_date AS pay_date, y.source AS pay_source, y.source_ref AS pay_ref " &
             "FROM expense_transactions e JOIN expense_categories ec ON ec.id = e.expense_category_id " &
+            "JOIN expense_payments y ON y.expense_transaction_id = e.id AND y.is_initial = 1 AND y.is_voided = 0 " &
             $"LEFT JOIN inventory_purchases p ON p.id = e.inventory_purchase_id WHERE e.id = {invId}")
-        Dim invFact As ReportFact = FindFact(st, ReportRules.SourceExpense, invId, Nothing)
+        Dim invFact As ReportFact = FindFact(st, ReportRules.SourceExpense, invId, CInt(inv("pay_id")))
         Dim invLine As StatementLine = LineOf(st, invFact)
         Console.WriteLine($"   inventory_purchases #{inv("ip_id")} {inv("ip_ref")} {inv("purchase_ref_no")} ₱{inv("ip_paid"):#,##0.00} paid {CDate(inv("purchase_date")):yyyy-MM-dd} → " &
-                          $"expense_transactions #{invId} {inv("transaction_no")} ({inv("category")}) → line ""{invLine?.Label}"" ₱{invLine?.Amount:#,##0.00} → drill-down {invFact?.RefNo} ₱{invFact?.Amount:#,##0.00}")
-        Check($"{inv("transaction_no")}: same source_ref, total, paid and date as inventory_purchases #{inv("ip_id")}",
+                          $"expense_transactions #{invId} {inv("transaction_no")} ({inv("category")}) → expense_payments {inv("payment_no")} ₱{inv("pay_amount"):#,##0.00} " &
+                          $"→ line ""{invLine?.Label}"" ₱{invLine?.Amount:#,##0.00} → drill-down {invFact?.RefNo} ₱{invFact?.Amount:#,##0.00}")
+        Check($"{inv("transaction_no")}: same source_ref, total and date as inventory_purchases #{inv("ip_id")}; its first payment = Inventory's amount paid, same date and ref",
               Not IsDBNull(inv("ip_id")) AndAlso CStr(inv("ip_ref")) = CStr(inv("source_ref")) AndAlso CDec(inv("ip_total")) = CDec(inv("total_amount")) AndAlso
-              CDec(inv("ip_paid")) = CDec(inv("amount_paid")) AndAlso CDate(inv("purchase_date")) = CDate(inv("expense_date")))
-        Check($"{inv("transaction_no")}: in the drill-down of its category's line for ₱{CDec(inv("amount_paid")):#,##0.00}",
-              invFact IsNot Nothing AndAlso invFact.Amount = CDec(inv("amount_paid")) AndAlso invLine IsNot Nothing AndAlso invLine.AccountId = CInt(inv("account_id")))
+              CDate(inv("purchase_date")) = CDate(inv("expense_date")) AndAlso CDec(inv("ip_paid")) = CDec(inv("pay_amount")) AndAlso
+              CDate(inv("pay_date")) = CDate(inv("purchase_date")) AndAlso CStr(inv("pay_source")) = "Inventory" AndAlso CStr(inv("pay_ref")) = CStr(inv("ip_ref")))
+        Check($"{inv("transaction_no")}: payment {inv("payment_no")} is in the drill-down of its category's line for ₱{CDec(inv("pay_amount")):#,##0.00}",
+              invFact IsNot Nothing AndAlso invFact.Amount = CDec(inv("pay_amount")) AndAlso invLine IsNot Nothing AndAlso invLine.AccountId = CInt(inv("account_id")))
 
         Dim opId As Integer = Scalar(Of Integer)(
-            "SELECT MIN(e.id) FROM expense_transactions e WHERE e.source = 'Operating' AND e.is_verified = 1 AND e.is_deleted = 0 " &
-            $"AND e.is_duplicate = 0 AND e.amount_paid > 0 AND e.expense_date BETWEEN {r}")
+            "SELECT MIN(e.id) FROM expense_transactions e JOIN expense_payments p ON p.expense_transaction_id = e.id AND p.is_initial = 1 " &
+            "  AND p.is_verified = 1 AND p.is_voided = 0 " &
+            "WHERE e.source = 'Operating' AND e.is_verified = 1 AND e.is_deleted = 0 " &
+            $"AND e.is_duplicate = 0 AND p.payment_date BETWEEN {r}")
         Dim op As Dictionary(Of String, Object) = Row1(
-            "SELECT e.transaction_no, e.expense_name, e.reference_no, e.amount_paid, e.expense_date, ec.name AS category, ec.account_id, u.username " &
+            "SELECT e.transaction_no, e.expense_name, e.reference_no, e.expense_date, ec.name AS category, ec.account_id, u.username, " &
+            "       y.id AS pay_id, y.payment_no, y.amount AS pay_amount, y.payment_date AS pay_date " &
             "FROM expense_transactions e JOIN expense_categories ec ON ec.id = e.expense_category_id LEFT JOIN users u ON u.id = e.created_by " &
+            "JOIN expense_payments y ON y.expense_transaction_id = e.id AND y.is_initial = 1 AND y.is_voided = 0 " &
             $"WHERE e.id = {opId}")
-        Dim opFact As ReportFact = FindFact(st, ReportRules.SourceExpense, opId, Nothing)
+        Dim opFact As ReportFact = FindFact(st, ReportRules.SourceExpense, opId, CInt(op("pay_id")))
         Dim opLine As StatementLine = LineOf(st, opFact)
-        Console.WriteLine($"   operating expense #{opId} {op("transaction_no")} ""{op("expense_name")}"" receipt {op("reference_no")} by {op("username")} ₱{op("amount_paid"):#,##0.00} " &
-                          $"{CDate(op("expense_date")):yyyy-MM-dd} ({op("category")}) → line ""{opLine?.Label}"" ₱{opLine?.Amount:#,##0.00} → drill-down {opFact?.RefNo} ₱{opFact?.Amount:#,##0.00}")
-        Check($"{op("transaction_no")}: entered by a user, in the drill-down of its category's line for ₱{CDec(op("amount_paid")):#,##0.00}",
-              Not IsDBNull(op("username")) AndAlso opFact IsNot Nothing AndAlso opFact.Amount = CDec(op("amount_paid")) AndAlso
+        Console.WriteLine($"   operating expense #{opId} {op("transaction_no")} ""{op("expense_name")}"" receipt {op("reference_no")} by {op("username")} " &
+                          $"paid {op("payment_no")} ₱{op("pay_amount"):#,##0.00} {CDate(op("pay_date")):yyyy-MM-dd} ({op("category")}) → line ""{opLine?.Label}"" ₱{opLine?.Amount:#,##0.00} " &
+                          $"→ drill-down {opFact?.RefNo} ₱{opFact?.Amount:#,##0.00}")
+        Check($"{op("transaction_no")}: entered by a user, its payment {op("payment_no")} is in the drill-down of its category's line for ₱{CDec(op("pay_amount")):#,##0.00}",
+              Not IsDBNull(op("username")) AndAlso opFact IsNot Nothing AndAlso opFact.Amount = CDec(op("pay_amount")) AndAlso
               opLine IsNot Nothing AndAlso opLine.AccountId = CInt(op("account_id")))
 
         Dim jeId As Integer = Scalar(Of Integer)($"SELECT MIN(id) FROM journal_entries WHERE status = 'Posted' AND entry_date BETWEEN {r}")
@@ -160,7 +174,10 @@ Module GoalsTests
         Dim untracedExp As Integer = Scalar(Of Integer)(
             "SELECT COUNT(*) FROM expense_transactions e LEFT JOIN inventory_purchases p ON p.id = e.inventory_purchase_id " &
             "WHERE e.is_deleted = 0 AND ((e.source = 'Inventory' AND (p.id IS NULL OR p.source_ref <> e.source_ref " &
-            "      OR p.total_amount <> e.total_amount OR p.amount_paid <> e.amount_paid OR p.purchase_date <> e.expense_date)) " &
+            "      OR p.total_amount <> e.total_amount OR p.purchase_date <> e.expense_date " &
+            "      OR LEAST(p.amount_paid, p.total_amount) <> (SELECT COALESCE(SUM(y.amount), 0) FROM expense_payments y " &
+            "                                                 WHERE y.expense_transaction_id = e.id AND y.is_initial = 1 AND y.is_voided = 0 " &
+            "                                                   AND y.source = 'Inventory' AND y.source_ref = p.source_ref AND y.payment_date = p.purchase_date))) " &
             "   OR (e.source = 'Operating' AND (e.created_by IS NULL OR e.source_ref IS NOT NULL)))")
         Check("every Inventory row links to its staging row with the same amounts; every operating row has who entered it (0 that don't)",
               untracedExp = 0, untracedExp.ToString())
@@ -199,12 +216,17 @@ Module GoalsTests
             "WHERE source_ref NOT IN (SELECT source_ref FROM revenue_transactions WHERE is_duplicate = 1) GROUP BY invoice_no) t")
         Console.WriteLine($"      (all of Billing's rows, incl. the 2 days not refreshed yet: ₱{pending:#,##0.00})")
 
+        ' Phase 7.5: paid = the bill's verified, non-voided payments (worked out here without v_expense_balances); only verified
+        ' bills with something left to pay are owed.
         Dim apSql As List(Of Dictionary(Of String, Object)) = Rows(
-            "SELECT COALESCE(supplier_name, '(No supplier)') AS supplier, SUM(total_amount) AS owed, SUM(amount_paid) AS paid, " &
-            "       SUM(total_amount) - SUM(amount_paid) AS balance, " &
-            "       SUM(CASE WHEN due_date < CURDATE() THEN total_amount - amount_paid ELSE 0 END) AS overdue " &
-            "FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 " &
-            "GROUP BY supplier_id, COALESCE(supplier_name, '(No supplier)') HAVING SUM(total_amount) - SUM(amount_paid) <> 0 ORDER BY balance DESC")
+            "SELECT COALESCE(e.supplier_name, '(No supplier)') AS supplier, SUM(e.total_amount) AS owed, SUM(x.paid) AS paid, " &
+            "       SUM(e.total_amount - x.paid) AS balance, " &
+            "       SUM(CASE WHEN e.due_date < CURDATE() THEN e.total_amount - x.paid ELSE 0 END) AS overdue " &
+            "FROM expense_transactions e " &
+            "JOIN (SELECT t.id, (SELECT COALESCE(SUM(y.amount), 0) FROM expense_payments y WHERE y.expense_transaction_id = t.id " &
+            "                      AND y.is_verified = 1 AND y.is_voided = 0) AS paid FROM expense_transactions t) x ON x.id = e.id " &
+            "WHERE e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1 AND e.total_amount - x.paid > 0 " &
+            "GROUP BY e.supplier_id, COALESCE(e.supplier_name, '(No supplier)') ORDER BY balance DESC")
         Dim apView As Dictionary(Of String, Decimal) = Rows("SELECT supplier_name, balance FROM v_supplier_payables").
             ToDictionary(Function(x) CStr(x("supplier_name")), Function(x) CDec(x("balance")))
         For Each rw In apSql
@@ -216,11 +238,17 @@ Module GoalsTests
               apMismatch.Count = 0 AndAlso apSql.Count = apView.Count, String.Join(", ", apMismatch))
         Dim apTotal As Decimal = apSql.Sum(Function(x) CDec(x("balance")))
         Dim apOverdue As Decimal = apSql.Sum(Function(x) CDec(x("overdue")))
+        ' Inventory's own rows (total − what it says was paid) minus the later payments recorded in LenSync.
         Dim apStaging As Decimal = Scalar(Of Decimal)(
-            "SELECT COALESCE(SUM(p.total_amount - p.amount_paid), 0) FROM inventory_purchases p " &
-            "JOIN expense_transactions e ON e.inventory_purchase_id = p.id AND e.is_deleted = 0 AND e.is_duplicate = 0")
+            "SELECT COALESCE(SUM(z.bal), 0) FROM (SELECT p.total_amount - LEAST(p.amount_paid, p.total_amount) " &
+            "   - (SELECT COALESCE(SUM(y.amount), 0) FROM expense_payments y WHERE y.expense_transaction_id = e.id AND y.is_initial = 0 " &
+            "        AND y.is_verified = 1 AND y.is_voided = 0) AS bal " &
+            " FROM inventory_purchases p " &
+            " JOIN expense_transactions e ON e.inventory_purchase_id = p.id AND e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1) z WHERE z.bal > 0")
         Dim apOperating As Decimal = Scalar(Of Decimal)(
-            "SELECT COALESCE(SUM(total_amount - amount_paid), 0) FROM expense_transactions WHERE source = 'Operating' AND is_deleted = 0 AND is_duplicate = 0")
+            "SELECT COALESCE(SUM(z.bal), 0) FROM (SELECT e.total_amount - (SELECT COALESCE(SUM(y.amount), 0) FROM expense_payments y " &
+            "   WHERE y.expense_transaction_id = e.id AND y.is_verified = 1 AND y.is_voided = 0) AS bal FROM expense_transactions e " &
+            " WHERE e.source = 'Operating' AND e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1) z WHERE z.bal > 0")
         Check($"Payables ₱{apTotal:#,##0.00} (Inventory's own rows ₱{apStaging:#,##0.00} + operating ₱{apOperating:#,##0.00}) = dashboard tile ₱{d.Attention.PayableBalance:#,##0.00}, " &
               $"overdue ₱{apOverdue:#,##0.00} = ₱{d.Attention.OverduePayables:#,##0.00}",
               apTotal = d.Attention.PayableBalance AndAlso apTotal = apStaging + apOperating AndAlso apOverdue = d.Attention.OverduePayables)
@@ -231,9 +259,10 @@ Module GoalsTests
             "SELECT 'Revenue' AS kind, la.name AS account, r.amount_paid AS amount FROM revenue_transactions r " &
             "JOIN revenue_categories c ON c.id = r.revenue_category_id JOIN ledger_accounts la ON la.id = c.account_id " &
             $"WHERE r.is_verified = 1 AND r.is_deleted = 0 AND r.is_duplicate = 0 AND r.amount_paid > 0 AND r.payment_date BETWEEN {r} " &
-            "UNION ALL SELECT la.account_type, la.name, e.amount_paid FROM expense_transactions e " &
+            "UNION ALL SELECT la.account_type, la.name, p.amount FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
             "JOIN expense_categories c ON c.id = e.expense_category_id JOIN ledger_accounts la ON la.id = c.account_id " &
-            $"WHERE e.is_verified = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND e.amount_paid > 0 AND e.expense_date BETWEEN {r} " &
+            $"WHERE p.is_verified = 1 AND p.is_voided = 0 AND e.is_verified = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND p.payment_date BETWEEN {r} " &
+            "  AND NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id) " &
             "  AND la.account_type IN ('Cost of Services', 'Operating Expense') " &
             "UNION ALL SELECT la.account_type, la.name, IF(la.account_type = 'Revenue', l.credit - l.debit, l.debit - l.credit) FROM journal_entry_lines l " &
             "JOIN journal_entries je ON je.id = l.journal_entry_id JOIN ledger_accounts la ON la.id = l.account_id " &

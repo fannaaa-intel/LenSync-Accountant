@@ -168,6 +168,7 @@ Public Class frmMain
             Dim expenses As New ucExpenses(context, _studioName)
             AddHandler expenses.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler expenses.JournalRequested, Sub(s, e) Navigate(AppScreen.JournalEntries)
+            AddHandler expenses.FixedAssetsRequested, Sub(s, e) Navigate(AppScreen.FixedAssets)
             view = expenses
         ElseIf screen = AppScreen.JournalEntries Then
             If TypeOf _current Is ucJournalEntries AndAlso String.IsNullOrEmpty(context) Then Return
@@ -175,6 +176,13 @@ Public Class frmMain
             AddHandler journal.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler journal.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
             view = journal
+        ElseIf screen = AppScreen.FixedAssets Then
+            If TypeOf _current Is ucFixedAssets AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim assets As New ucFixedAssets(context, _studioName)
+            AddHandler assets.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            AddHandler assets.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
+            AddHandler assets.JournalRequested, Sub(s, e) Navigate(AppScreen.JournalEntries)
+            view = assets
         ElseIf screen = AppScreen.Reports Then
             If TypeOf _current Is ucFinancialReports AndAlso String.IsNullOrEmpty(context) Then Return
             Dim reports As New ucFinancialReports(context, _studioName)
@@ -206,8 +214,8 @@ Public Class frmMain
         End If
 
         _currentScreen = screen
-        ' Journal Entries has no sidebar button: it is opened from Expenses, so Expenses stays lit.
-        Dim lit As AppScreen = If(screen = AppScreen.JournalEntries, AppScreen.Expenses, screen)
+        ' Journal Entries and Fixed Assets have no sidebar button: they are opened from Expenses, so Expenses stays lit.
+        Dim lit As AppScreen = If(screen = AppScreen.JournalEntries OrElse screen = AppScreen.FixedAssets, AppScreen.Expenses, screen)
         For Each kv In navButtons
             kv.Value.IsActive = kv.Key = lit
         Next

@@ -92,7 +92,7 @@ Module Phase5Tests
         ' A verified, fully paid expense in an open period, never adjusted (Adjust / Post / Reverse work on it).
         Dim verifiedId As Integer = Scalar(Of Integer)(
             "SELECT e.id FROM expense_transactions e WHERE e.is_verified = 1 AND e.is_duplicate = 0 AND e.is_deleted = 0 " &
-            "AND e.payment_status = 'Paid' AND e.source = 'Operating' " &
+            "AND EXISTS (SELECT 1 FROM v_expense_balances b WHERE b.expense_id = e.id AND b.payment_status = 'Paid') AND e.source = 'Operating' " &
             "AND NOT EXISTS (SELECT 1 FROM accounting_periods ap WHERE ap.status = 'Closed' AND e.expense_date BETWEEN ap.start_date AND ap.end_date) " &
             "AND NOT EXISTS (SELECT 1 FROM expense_adjustments a WHERE a.expense_transaction_id = e.id) ORDER BY e.id DESC LIMIT 1")
 
@@ -335,7 +335,10 @@ Module Phase5Tests
               $"SELECT COUNT(DISTINCT action) FROM audit_log WHERE table_name = 'journal_entries' AND id > {auditStart} AND action IN ('Add', 'Post', 'Reverse', 'Void')") = 4)
         Dim history As String = String.Join(", ", ExpenseRepository.GetHistory(idA).Select(Function(h) h.Action & "/" & h.Username))
         Console.WriteLine("   history: " & history)
-        Check($"{added.Item2} history: Add/staff1, Edit/admin, Verify/admin", history = "Add/staff1, Edit/admin, Verify/admin", history)
+        ' Phase 7.5: the history also lists the bill's payments. The edit changed the amount of a Paid bill, so its
+        ' payment was replaced (old one voided, new one recorded); Verify also verified the new payment.
+        Const expectedHistory As String = "Add/staff1, Record Payment/staff1, Void/admin, Edit/admin, Record Payment/admin, Verify/admin, Verify/admin"
+        Check($"{added.Item2} history: {expectedHistory}", history = expectedHistory, history)
 
         ' ---------------------------------------------------------------------------------------------
         Section("10. Search and tabs")

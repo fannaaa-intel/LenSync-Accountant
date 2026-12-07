@@ -5,15 +5,17 @@ Imports MySql.Data.MySqlClient
 Public Enum ExpenseDetailsTab
     Details
     Source
+    Payments
     Adjustments
     History
 End Enum
 
 ''' <summary>
-''' Read-only view of one expense record (Expenses screen: Details, Purchase record / Receipt, History):
-''' the full record in three columns, where it came from (the Inventory System's purchase record through
-''' IntegrationService, or the operating expense's receipt), its adjustments (journal entries) and its audit
-''' trail with the old → new values. Fixed-size modal; everything loads off the UI thread.
+''' View of one expense record (Expenses screen: Details, Purchase record / Receipt, Payments, Adjustments,
+''' History): the full record in three columns, where it came from (the Inventory System's purchase record through
+''' IntegrationService, or the operating expense's receipt), its payments (record / verify: Admin and Staff; void:
+''' administrator), its adjustments (journal entries) and its audit trail with the old → new values. Fixed-size
+''' modal; everything loads off the UI thread. Changed is True after a payment action (the caller reloads).
 ''' </summary>
 Public Class frmExpenseDetails
     Inherits frmBaseDialog
@@ -27,14 +29,23 @@ Public Class frmExpenseDetails
     Private _purchase As InventoryPurchase
     Private _adjustments As List(Of ExpenseAdjustmentInfo)
     Private _history As List(Of AuditEntry)
+    Private _payments As New List(Of ExpensePayment)
     Private _error As String
     Private _loading As Boolean = True
+    Private _busy As Boolean
+    Private _changed As Boolean
 
     Private ReadOnly swTabs As New SegmentedSwitch()
     Private ReadOnly fields As New DetailFieldColumns()
     Private ReadOnly pnlSource As New Panel()
     Private ReadOnly sourceFields As New DetailFieldColumns()
     Private ReadOnly btnOpenReceipt As New RoundedButton()
+    Private ReadOnly pnlPayments As New Panel()
+    Private ReadOnly dgvPayments As New ThemedGrid()
+    Private ReadOnly lblPayments As New Label()
+    Private ReadOnly btnRecord As New RoundedButton()
+    Private ReadOnly btnVerifyPay As New RoundedButton()
+    Private ReadOnly btnVoidPay As New RoundedButton()
     Private ReadOnly dgvAdjust As New ThemedGrid()
     Private ReadOnly pnlHistory As New Panel()
     Private ReadOnly dgvHistory As New ThemedGrid()
@@ -51,7 +62,7 @@ Public Class frmExpenseDetails
         Text = "Expense record"
         KeyPreview = True
 
-        swTabs.Items = {"Details", "Source", "Adjustments", "History"}
+        swTabs.Items = {"Details", "Source", "Payments", "Adjustments", "History"}
         swTabs.AccessibleName = "Section"
         swTabs.SelectedIndex = CInt(startTab)
         AddHandler swTabs.SelectedIndexChanged, Sub(s, e) ShowTab()
@@ -64,6 +75,35 @@ Public Class frmExpenseDetails
         btnOpenReceipt.Visible = False
         AddHandler btnOpenReceipt.Click, Sub(s, e) OpenReceipt()
         pnlSource.Controls.AddRange(New Control() {sourceFields, btnOpenReceipt})
+
+        pnlPayments.BackColor = UiTheme.White
+        dgvPayments.AccessibleName = "Payments"
+        dgvPayments.EmptyText = "No payments recorded against this bill yet."
+        dgvPayments.AddColumn("colNo", "Payment No.", 12, 96)
+        dgvPayments.AddColumn("colDate", "Date", 11, 96, GetType(Date), "MMM d, yyyy")
+        dgvPayments.AddColumn("colAmount", "Amount", 12, 100, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        dgvPayments.AddColumn("colMethod", "Method", 11, 90)
+        dgvPayments.AddColumn("colRef", "Reference", 12, 90)
+        dgvPayments.AddColumn("colOrigin", "Origin", 15, 110)
+        dgvPayments.AddColumn("colBy", "Recorded / verified by", 16, 120)
+        dgvPayments.AddColumn("colState", "Status", 11, 90)
+        AddHandler dgvPayments.CellPainting, AddressOf PillCellPainting
+        AddHandler dgvPayments.CellFormatting, AddressOf PaymentFormatting
+        AddHandler dgvPayments.SelectionChanged, Sub(s, e) UpdatePaymentButtons()
+        lblPayments.Font = UiTheme.FontSmall
+        lblPayments.ForeColor = UiTheme.TextMuted
+        lblPayments.AutoEllipsis = True
+        btnRecord.Text = "Record payment…"
+        btnRecord.ButtonStyle = RoundedButtonStyle.Primary
+        AddHandler btnRecord.Click, Sub(s, e) RecordPayment()
+        btnVerifyPay.Text = "Verify payment"
+        btnVerifyPay.ButtonStyle = RoundedButtonStyle.Secondary
+        AddHandler btnVerifyPay.Click, Sub(s, e) VerifyPayment()
+        btnVoidPay.Text = "Void payment…"
+        btnVoidPay.ButtonStyle = RoundedButtonStyle.Danger
+        btnVoidPay.Visible = Session.IsAdmin
+        AddHandler btnVoidPay.Click, Sub(s, e) VoidPayment()
+        pnlPayments.Controls.AddRange(New Control() {dgvPayments, lblPayments, btnRecord, btnVerifyPay, btnVoidPay})
 
         dgvAdjust.AccessibleName = "Adjustments"
         dgvAdjust.EmptyText = "No adjustments. An administrator can correct a verified record with Adjust."
@@ -100,17 +140,25 @@ Public Class frmExpenseDetails
         btnClose.DialogResult = DialogResult.Cancel
         CancelButton = btnClose
 
-        Controls.AddRange(New Control() {swTabs, fields, pnlSource, dgvAdjust, pnlHistory, btnClose})
+        Controls.AddRange(New Control() {swTabs, fields, pnlSource, pnlPayments, dgvAdjust, pnlHistory, btnClose})
         ArrangeControls()
         ShowTab()
         ResumeLayout(False)
     End Sub
 
-    Public Shared Sub ShowFor(owner As IWin32Window, id As Integer, tab As ExpenseDetailsTab)
+    ''' <summary>Shows the record. Returns True when a payment was recorded, verified or voided (reload the list).</summary>
+    Public Shared Function ShowFor(owner As IWin32Window, id As Integer, Optional tab As ExpenseDetailsTab = ExpenseDetailsTab.Details) As Boolean
         Using dlg As New frmExpenseDetails(id, tab)
             dlg.ShowDialog(owner)
+            Return dlg._changed
         End Using
-    End Sub
+    End Function
+
+    Public ReadOnly Property Changed As Boolean
+        Get
+            Return _changed
+        End Get
+    End Property
 
     Public ReadOnly Property Detail As ExpenseDetail
         Get
@@ -134,7 +182,7 @@ Public Class frmExpenseDetails
         Dim pad As Integer = Dpi(Pad96)
         Dim w As Integer = ClientSize.Width - pad * 2
         Dim y As Integer = HeaderBottom + Dpi(16)
-        swTabs.Bounds = New Rectangle(pad, y, Math.Max(swTabs.PreferredWidth(), Dpi(420)), Dpi(38))
+        swTabs.Bounds = New Rectangle(pad, y, Math.Max(swTabs.PreferredWidth(), Dpi(520)), Dpi(38))
         y = swTabs.Bottom + Dpi(16)
         Dim btnH As Integer = Dpi(40)
         Dim btnW As Integer = Dpi(110)
@@ -144,6 +192,17 @@ Public Class frmExpenseDetails
         pnlSource.Bounds = content
         dgvAdjust.Bounds = content
         pnlHistory.Bounds = content
+        pnlPayments.Bounds = content
+        Dim bh As Integer = Dpi(40)
+        Dim bx As Integer = content.Width
+        For Each b In New RoundedButton() {btnVoidPay, btnVerifyPay, btnRecord}
+            If b Is btnVoidPay AndAlso Not Session.IsAdmin Then Continue For
+            Dim bw As Integer = TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30)
+            b.Bounds = New Rectangle(bx - bw, content.Height - bh, bw, bh)
+            bx = b.Left - Dpi(8)
+        Next
+        dgvPayments.Bounds = New Rectangle(0, 0, content.Width, content.Height - bh - Dpi(14))
+        lblPayments.Bounds = New Rectangle(0, content.Height - bh, Math.Max(0, bx - Dpi(8)), bh)
         sourceFields.Bounds = New Rectangle(0, 0, content.Width, content.Height - Dpi(52))
         btnOpenReceipt.Bounds = New Rectangle(0, content.Height - Dpi(40), Dpi(140), Dpi(40))
         Dim changeH As Integer = Dpi(96)
@@ -155,6 +214,7 @@ Public Class frmExpenseDetails
         Dim tab As ExpenseDetailsTab = CType(Math.Max(0, swTabs.SelectedIndex), ExpenseDetailsTab)
         fields.Visible = tab = ExpenseDetailsTab.Details
         pnlSource.Visible = tab = ExpenseDetailsTab.Source
+        pnlPayments.Visible = tab = ExpenseDetailsTab.Payments
         dgvAdjust.Visible = tab = ExpenseDetailsTab.Adjustments
         pnlHistory.Visible = tab = ExpenseDetailsTab.History
     End Sub
@@ -177,7 +237,7 @@ Public Class frmExpenseDetails
         TextRenderer.DrawText(g, title, UiTheme.FontTitle, New Point(pad - Dpi(2), y), UiTheme.TextPrimary, one)
         If d IsNot Nothing Then
             Dim x As Integer = pad + UiHelper.TextWidth(g, title, UiTheme.FontTitle) + Dpi(12)
-            For Each pillText In New String() {d.ReviewText, d.PaymentStatus}
+            For Each pillText In New String() {d.ReviewText, d.StatusText}
                 Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(pillText)
                 Dim pw As Integer = UiHelper.TextWidth(g, pillText, UiTheme.FontLabel) + Dpi(22)
                 Dim ph As Integer = Dpi(26)
@@ -195,7 +255,7 @@ Public Class frmExpenseDetails
 
     Private Sub PillCellPainting(sender As Object, e As DataGridViewCellPaintingEventArgs)
         If e.RowIndex < 0 OrElse e.ColumnIndex < 0 Then Return
-        If dgvAdjust.Columns(e.ColumnIndex).Name <> "colState" Then Return
+        If CType(sender, DataGridView).Columns(e.ColumnIndex).Name <> "colState" Then Return
         Dim text As String = Convert.ToString(e.Value)
         Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(text)
         ThemedGrid.PaintPillCell(e, text, colors.Item1, colors.Item2)
@@ -213,14 +273,16 @@ Public Class frmExpenseDetails
             Dim loaded = Await Task.Run(
                 Function()
                     Dim d As ExpenseDetail = ExpenseRepository.GetDetail(id)
-                    If d Is Nothing Then Return Tuple.Create(d, CType(Nothing, InventoryPurchase), New List(Of ExpenseAdjustmentInfo), New List(Of AuditEntry))
+                    If d Is Nothing Then Return Tuple.Create(d, CType(Nothing, InventoryPurchase), New List(Of ExpenseAdjustmentInfo), New List(Of AuditEntry),
+                                                             New List(Of ExpensePayment))
                     Dim p As InventoryPurchase = If(d.IsOperating, Nothing, IntegrationService.GetInventoryPurchase(d.SourceRef))
-                    Return Tuple.Create(d, p, ExpenseRepository.GetAdjustments(id), ExpenseRepository.GetHistory(id))
+                    Return Tuple.Create(d, p, ExpenseRepository.GetAdjustments(id), ExpenseRepository.GetHistory(id), ExpenseRepository.GetPayments(id))
                 End Function)
             _detail = loaded.Item1
             _purchase = loaded.Item2
             _adjustments = loaded.Item3
             _history = loaded.Item4
+            _payments = loaded.Item5
             If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Expenses screen."
         Catch ex As MySqlException
             AppLog.Error("Expense record load failed.", ex)
@@ -244,9 +306,12 @@ Public Class frmExpenseDetails
             Return
         End If
         Text = "Expense record " & d.TransactionNo
+        Dim live As Integer = _payments.Where(Function(p) Not p.IsVoided).Count()
         swTabs.Items = {"Details", If(d.IsOperating, "Receipt", "Purchase record"),
+                        "Payments" & If(live > 0, $" ({live})", ""),
                         "Adjustments" & If(_adjustments.Count > 0, $" ({_adjustments.Count})", ""), "History"}
-        swTabs.Width = Math.Max(swTabs.PreferredWidth(), Dpi(420))
+        swTabs.Width = Math.Max(swTabs.PreferredWidth(), Dpi(520))
+        FillPayments()
         fields.SetColumns(BuildFields(d))
         sourceFields.SetColumns(If(d.IsOperating, BuildReceiptFields(d), BuildPurchaseFields(d, _purchase)))
         btnOpenReceipt.Visible = d.IsOperating AndAlso d.AttachmentPath.Length > 0
@@ -336,10 +401,14 @@ Public Class frmExpenseDetails
             payment.Add(New DetailField("Unit price", Formatters.Peso(d.UnitPrice)))
         End If
         payment.Add(New DetailField("Total amount", Formatters.Peso(d.TotalAmount), UiTheme.Danger))
-        payment.Add(New DetailField("Amount paid", Formatters.Peso(d.AmountPaid)))
+        payment.Add(New DetailField("Paid (verified)", Formatters.Peso(d.AmountPaid)))
+        If d.PendingAmount > 0D Then payment.Add(New DetailField("To verify", Formatters.Peso(d.PendingAmount), UiTheme.DarkGold))
         payment.Add(New DetailField("Balance", Formatters.Peso(d.Balance), If(d.Balance > 0D, UiTheme.Danger, UiTheme.TextPrimary)))
-        payment.Add(New DetailField("Payment status", d.PaymentStatus))
-        payment.Add(New DetailField("Method", OrDash(d.MethodName)))
+        payment.Add(New DetailField("Payment status", d.StatusText))
+        payment.Add(New DetailField("Last method", OrDash(d.MethodName)))
+        If d.AssetNo.Length > 0 Then
+            payment.Add(New DetailField("Fixed asset", d.AssetNo & " (capitalised: not an expense; depreciated instead)", UiTheme.DarkGold, wrap:=True))
+        End If
         If d.PostedAdjustments > 0 OrElse d.DraftAdjustments > 0 Then
             payment.Add(DetailField.Heading("In the books now"))
             payment.Add(New DetailField("Category", d.EffectiveCategoryName))
@@ -386,8 +455,7 @@ Public Class frmExpenseDetails
         Dim same = Function(a As String, b As String) String.Equals(a, b, StringComparison.OrdinalIgnoreCase)
         Dim differs As New List(Of String)
         If p.TotalAmount <> d.TotalAmount Then differs.Add("total amount")
-        If p.AmountPaid <> d.AmountPaid Then differs.Add("amount paid")
-        If Not same(p.PaymentStatus, d.PaymentStatus) Then differs.Add("payment status")
+        If p.AmountPaid <> d.InitialPaid Then differs.Add("amount paid with the purchase")
         If p.PurchaseDate <> d.ExpenseDate Then differs.Add("date")
         If Not same(p.SupplierName, d.SupplierName) Then differs.Add("supplier")
 
@@ -412,6 +480,7 @@ Public Class frmExpenseDetails
         Dim compare As New List(Of DetailField) From {DetailField.Heading("Compared with " & d.TransactionNo)}
         If differs.Count = 0 Then
             compare.Add(New DetailField("Match", "Same as imported", UiTheme.Success))
+            compare.Add(New DetailField("Payments", "Inventory's amount paid is the first payment; later payments are recorded here (Payments tab).", wrap:=True))
         Else
             compare.Add(New DetailField("Changed there", String.Join(", ", differs), UiTheme.Danger, wrap:=True))
             compare.Add(New DetailField("What to do", "LenSync keeps the imported values. Correct the books with Adjust (administrator).", wrap:=True))
@@ -441,6 +510,144 @@ Public Class frmExpenseDetails
             New DetailField("Corrections", If(d.IsVerified, "Adjust (administrator)", "Edit (administrator)"), wrap:=True)}
         Return New List(Of List(Of DetailField)) From {receipt, note}
     End Function
+
+#End Region
+
+#Region "Payments"
+
+    Private Sub FillPayments()
+        dgvPayments.Rows.Clear()
+        For Each p In _payments
+            Dim by As String = p.RecordedBy & If(p.IsVerified AndAlso p.VerifiedBy.Length > 0 AndAlso p.VerifiedBy <> p.RecordedBy, " / " & p.VerifiedBy, "")
+            If p.IsVoided Then by = "Voided by " & p.VoidedBy
+            Dim i As Integer = dgvPayments.Rows.Add(p.PaymentNo, p.PaymentDate, p.Amount, OrDash(p.MethodName), OrDash(p.ReferenceNo), p.OriginText,
+                                                    OrDash(by), p.StateText)
+            dgvPayments.Rows(i).Tag = p
+            If p.IsVoided Then dgvPayments.Rows(i).Cells(7).ToolTipText = "Void: " & p.VoidReason
+            If p.Notes.Length > 0 Then dgvPayments.Rows(i).Cells(0).ToolTipText = p.Notes
+        Next
+        dgvPayments.ClearSelection()
+        Dim firstToVerify As DataGridViewRow = dgvPayments.Rows.Cast(Of DataGridViewRow)().FirstOrDefault(Function(r) CType(r.Tag, ExpensePayment).CanVerify)
+        If firstToVerify IsNot Nothing Then
+            dgvPayments.CurrentCell = firstToVerify.Cells(0)
+            firstToVerify.Selected = True
+        End If
+        Dim d As ExpenseDetail = _detail
+        If d IsNot Nothing Then
+            lblPayments.Text = $"Paid (verified) {Formatters.Peso(d.AmountPaid)}  ·  to verify {Formatters.Peso(d.PendingAmount)}  ·  " &
+                               $"left to pay {Formatters.Peso(d.OpenAmount)}" &
+                               If(d.IsVerified, "", "  ·  the bill isn't verified yet: nothing counts until it is")
+        End If
+        UpdatePaymentButtons()
+    End Sub
+
+    Private Function SelectedPayment() As ExpensePayment
+        If dgvPayments.SelectedRows.Count = 0 Then Return Nothing
+        Return TryCast(dgvPayments.SelectedRows(0).Tag, ExpensePayment)
+    End Function
+
+    Private Sub UpdatePaymentButtons()
+        Dim p As ExpensePayment = SelectedPayment()
+        Dim d As ExpenseDetail = _detail
+        btnRecord.Enabled = Not _busy AndAlso d IsNot Nothing AndAlso d.CanRecordPayment
+        btnVerifyPay.Enabled = Not _busy AndAlso p IsNot Nothing AndAlso p.CanVerify AndAlso d IsNot Nothing AndAlso Not d.IsDeleted AndAlso Not d.IsDuplicate
+        btnVoidPay.Enabled = Not _busy AndAlso Session.IsAdmin AndAlso p IsNot Nothing AndAlso p.CanVoid
+    End Sub
+
+    Private Sub PaymentFormatting(sender As Object, e As DataGridViewCellFormattingEventArgs)
+        If e.RowIndex < 0 OrElse e.RowIndex >= dgvPayments.Rows.Count Then Return
+        Dim p As ExpensePayment = TryCast(dgvPayments.Rows(e.RowIndex).Tag, ExpensePayment)
+        If p Is Nothing Then Return
+        If p.IsVoided Then
+            e.CellStyle.ForeColor = UiTheme.TextDisabled
+        ElseIf Not p.IsVerified Then
+            e.CellStyle.BackColor = UiTheme.RowUnverified
+        End If
+    End Sub
+
+    Private Sub RecordPayment()
+        If _detail Is Nothing OrElse _busy Then Return
+        Dim no As String = frmRecordPayment.ShowFor(Me, _id)
+        If no Is Nothing Then Return
+        _changed = True
+        ReloadAfterChange()
+    End Sub
+
+    Private Sub VerifyPayment()
+        Dim p As ExpensePayment = SelectedPayment()
+        If p Is Nothing OrElse Not p.CanVerify Then Return
+        If Not frmMessage.Confirm(Me, "Verify payment",
+                                  $"Verify {p.PaymentNo}: {Formatters.Peso(p.Amount)} paid {p.PaymentDate.ToString("MMM d, yyyy", Formatters.Culture)}" &
+                                  If(p.MethodName.Length > 0, " by " & p.MethodName, "") & If(p.ReferenceNo.Length > 0, " (ref. " & p.ReferenceNo & ")", "") &
+                                  "? Check it against the receipt first. Once verified it counts as paid.", "Verify", "Cancel") Then Return
+        Dim id As Integer = p.Id
+        RunPaymentAction("Verify payment",
+            Function()
+                Dim r As ExpenseActionResult = ExpenseRepository.VerifyPayments({id})
+                If r.Refused.Count > 0 Then Throw New ExpenseActionException(r.Refused(0))
+                Return Nothing
+            End Function)
+    End Sub
+
+    Private Sub VoidPayment()
+        Dim p As ExpensePayment = SelectedPayment()
+        If p Is Nothing OrElse Not p.CanVoid OrElse Not Session.IsAdmin Then Return
+        Dim reason As String = frmTextPrompt.Ask(Me, "Expenses · " & p.PaymentNo, "Void payment",
+                                                 $"{p.PaymentNo} ({Formatters.Peso(p.Amount)}) stops counting as paid. It is kept (Status: Void) with your name and reason; " &
+                                                 "payments are never deleted or edited. Record the right payment afterwards if needed.",
+                                                 "Reason", "e.g. Recorded twice", "Void", required:=True, destructive:=True)
+        If reason Is Nothing Then Return
+        Dim id As Integer = p.Id
+        RunPaymentAction("Void payment",
+            Function()
+                ExpenseRepository.VoidPayment(id, reason)
+                Return Nothing
+            End Function)
+    End Sub
+
+    Private Async Sub RunPaymentAction(title As String, work As Func(Of Object))
+        If _busy Then Return
+        _busy = True
+        UpdatePaymentButtons()
+        UseWaitCursor = True
+        Dim refused As String = Nothing
+        Dim failure As String = Nothing
+        Try
+            Await Task.Run(work)
+        Catch ex As ActionRefusedException
+            refused = ex.Message
+        Catch ex As MySqlException
+            AppLog.Error(title & " failed.", ex)
+            failure = Db.FriendlyMessage(ex)
+        End Try
+        If IsDisposed Then Return
+        _busy = False
+        UseWaitCursor = False
+        If refused IsNot Nothing Then
+            frmMessage.ShowWarning(Me, title, refused)
+        ElseIf failure IsNot Nothing Then
+            frmMessage.ShowError(Me, title, failure)
+        Else
+            _changed = True
+        End If
+        ReloadAfterChange()
+    End Sub
+
+    Private Async Sub ReloadAfterChange()
+        Dim id As Integer = _id
+        Try
+            Dim loaded = Await Task.Run(Function() Tuple.Create(ExpenseRepository.GetDetail(id), ExpenseRepository.GetPayments(id), ExpenseRepository.GetHistory(id)))
+            If IsDisposed Then Return
+            _detail = loaded.Item1
+            _payments = loaded.Item2
+            _history = loaded.Item3
+        Catch ex As MySqlException
+            AppLog.Error("Expense record reload failed.", ex)
+        End Try
+        If IsDisposed Then Return
+        ShowData()
+        Invalidate()
+    End Sub
 
 #End Region
 

@@ -314,6 +314,54 @@ history, audit). If code and that file disagree, the code is wrong.
       Known gaps for the Accounting goals check: expenses have no payment date (REPORT_RULES §3);
       Equipment is expensed, not depreciated (§4)
 
+## Phase 7.5 — Bill payments + depreciation
+The two ADD NOW gaps from the Accounting goals check (`docs/ACCOUNTING_GAPS.md`). Schema changes go in
+`database/migrations/` **and** schema.sql + seed.sql. Rules in `docs/REPORT_RULES.md`.
+
+**A. Payments against bills**
+- [x] `expense_payments` table: expense, payment date, amount, method, reference, recorded_by,
+      verified flag / by / at, voided flag / by / at / reason. Several partial payments per bill
+- [x] Payment status (Unpaid / Partially Paid / Paid) and balance computed from payments, not typed;
+      `v_supplier_payables` uses them
+- [x] Payment info from `inventory_purchases` imported through IntegrationService (same skip / flag
+      rules) if the feed carries it; otherwise payments are recorded in LenSync (say which)
+      → Inventory's `amount_paid` is imported as the bill's first payment (dated the purchase date, same
+      `source_ref`); every later payment is recorded in LenSync
+- [x] Expenses screen: **Record payment** on a bill (date, amount ≤ balance, method, reference),
+      **Payments** tab in expense details, **Void payment** (admin, reason, never deleted). Staff can
+      record; only verified, non-voided payments count; closed periods refused; audit on every step
+- [x] Rules: cash basis counts expenses by verified payment date and amount; accrual by incurred date.
+      REPORT_RULES.md + FinancialService updated; dashboard and report still agree
+- [x] Seed: a partial payment on the Electric cooperative bill and one fully paid bill
+
+**B. Equipment as a depreciated asset**
+- [x] Fixed assets register: name, category, purchase date, cost, salvage value, useful life (months),
+      depreciation start, linked expense, status (Active / Disposed), accumulated depreciation, book value
+- [x] Capitalisation threshold in `studio_settings` (default ₱10,000). Equipment expenses at or above it
+      are capitalised with **Capitalise** on the expense (creates the asset). A capitalised expense is
+      out of the P&L (asset ledger account) but its payments still reduce payables
+- [x] Straight-line monthly depreciation: admin **Post depreciation for &lt;month&gt;** creates one Draft JE
+      (Dr Depreciation Expense, Cr Accumulated Depreciation) posted through the normal journal flow.
+      One run per month (DB-enforced), catch-up for missed months, closed periods refused, never past
+      cost − salvage. Dispose stops future depreciation (no gain / loss yet: LATER gap)
+- [x] Depreciation Expense under Operating Expenses, on both bases (REPORT_RULES.md)
+- [x] Fixed Assets screen (admin only, opened from Expenses like Journal Entries): list, details,
+      depreciation schedule, export / print via ExportService
+- [x] Seed: one camera capitalised a few months ago, depreciation posted up to last month
+
+**C. Small items**
+- [x] An adjustment's default date = the expense's date if that period is open, otherwise today
+      (the admin can change it)
+- [x] Dashboard Needs attention: "Depreciation not posted for &lt;last month&gt;" (admin); the unpaid-bills
+      row uses real payment balances
+
+**Finish**
+- [x] Tests: `tools/tests/Phase75Tests.vb`; ALL suites re-run (GoalsTests included), changed expected
+      values explained in `docs/TESTS_PHASE75.md`
+- [x] ACCOUNTING_GAPS.md (both gaps done) and ACCOUNTING_GOALS.md updated
+- [x] New screens and dialogs rendered as Admin and Staff at 1366×768 and 1920×1080; build clean
+      (`tools/render/run.ps1`: assets, payment, capitalise, depreciation, asset, dispose, expdetails:Payments jobs)
+
 ## Phase 8 — User Management (Admin only) + My Account (Staff)
 - [ ] User list + counts (Total / Active / Pending), search, filter by role/status
 - [ ] Add / Edit / View / Delete user
@@ -331,8 +379,16 @@ history, audit). If code and that file disagree, the code is wrong.
 ## Phase 9 — Settings (Admin only)
 - [ ] General: studio name, address, contact, logo, date/time format
 - [ ] Accounting: cash/accrual, fiscal year, revenue & expense categories, tax, close period
+      (plus the capitalisation threshold and which expense categories can be capitalised, Phase 7.5)
+      **Decided (2026-12-08): re-opening a closed period** = administrator only, with a required reason
+      and an `audit_log` row. The database refuses a reopen without `reopened_by` / `reopened_at` /
+      `reopen_reason`, and refuses reopening a period while any later period is still Closed
+      (reopen the latest first).
 - [ ] User & Access: password rules, auto-logout minutes
 - [ ] Notifications: toggles for each alert type
+      **Decided (2026-12-08): no low-cash toggle.** `notify_low_cash` / `low_cash_threshold` are dropped
+      from the screen: LenSync has no cash balance (gap marked LATER in ACCOUNTING_GAPS.md: needs cash
+      accounts + opening balances)
 - [ ] Email (SMTP): **move the SMTP settings here** (host, port, TLS, user, from name/email, app
       password stored encrypted in `studio_settings.smtp_password_protected` via DPAPI) with a
       "Send test email" button. `EmailService` then reads `studio_settings` first and keeps

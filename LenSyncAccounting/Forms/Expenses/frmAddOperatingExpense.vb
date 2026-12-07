@@ -379,10 +379,11 @@ Public Class frmAddOperatingExpense
         txtName.Text = d.ExpenseName
         cboCategory.SelectedIndex = 1 + _categories.FindIndex(Function(c) c.Id = d.CategoryId)
         txtAmount.Text = Formatters.AmountInput(d.TotalAmount)
-        cboStatus.SelectedIndex = Math.Max(0, Array.IndexOf(ExpenseRules.Statuses, d.PaymentStatus))
-        Dim m As Integer = If(d.MethodId.HasValue, _options.Methods.FindIndex(Function(x) x.Id = d.MethodId.Value), -1)
+        ' The payment fields show the payment entered with the bill (its initial payment, Phase 7.5).
+        cboStatus.SelectedIndex = Math.Max(0, Array.IndexOf(ExpenseRules.Statuses, InitialStatus(d)))
+        Dim m As Integer = If(d.InitialMethodId.HasValue, _options.Methods.FindIndex(Function(x) x.Id = d.InitialMethodId.Value), -1)
         cboMethod.SelectedIndex = If(m >= 0, m + 1, 0)
-        txtPaid.Text = Formatters.AmountInput(d.AmountPaid)
+        txtPaid.Text = Formatters.AmountInput(d.InitialPaid)
         txtRef.Text = d.ReferenceNo
         txtPayee.Text = d.SupplierName
         txtDescription.Text = d.Description
@@ -391,7 +392,20 @@ Public Class frmAddOperatingExpense
         OnStatusChanged()
         UpdateReceiptButtons()
         HideNotice()
+        If d.LaterPayments > 0 Then
+            ' Later payments exist: the payment fields stay as entered (payments are recorded / voided in the Payments tab).
+            cboStatus.Enabled = False
+            cboMethod.Enabled = False
+            txtPaid.Enabled = False
+            ShowNotice(MessageKind.Info, $"{d.TransactionNo} has payments recorded after it was entered, so the payment fields can't be changed here. " &
+                                         "Use Payments (right-click the record) to record or void payments.")
+        End If
     End Sub
+
+    ''' <summary>Paid / Partially Paid / Unpaid from the payment entered with the bill.</summary>
+    Private Shared Function InitialStatus(d As ExpenseDetail) As String
+        Return ExpenseRules.StatusFor(d.TotalAmount, d.InitialPaid)
+    End Function
 
 #End Region
 
@@ -420,7 +434,7 @@ Public Class frmAddOperatingExpense
             cboMethod.Enabled = True
             If status = ExpenseRules.StatusPaid Then
                 OnAmountChanged()
-            ElseIf _original Is Nothing OrElse _original.PaymentStatus <> ExpenseRules.StatusPartial Then
+            ElseIf _original Is Nothing OrElse InitialStatus(_original) <> ExpenseRules.StatusPartial Then
                 txtPaid.Clear()
             End If
         End If

@@ -209,7 +209,10 @@ Public NotInheritable Class DashboardRepository
             "       (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0) AS unverified_exp, " &
             "       (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 1) AS duplicate_rev, " &
             "       (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 1) AS duplicate_exp, " &
-            "       (SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft') AS draft_journals"
+            "       (SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft') AS draft_journals, " &
+            "       (SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
+            "         WHERE p.is_voided = 0 AND p.is_verified = 0 AND e.is_deleted = 0 AND e.is_duplicate = 0 " &
+            "           AND (e.is_verified = 1 OR p.is_initial = 0)) AS unverified_pay"
         Using cmd As New MySqlCommand(sql, conn)
             Using r = cmd.ExecuteReader()
                 If r.Read() Then
@@ -222,10 +225,20 @@ Public NotInheritable Class DashboardRepository
                     a.UnverifiedExpenses = Convert.ToInt32(r("unverified_exp"))
                     a.DuplicateRevenue = Convert.ToInt32(r("duplicate_rev"))
                     a.DuplicateExpenses = Convert.ToInt32(r("duplicate_exp"))
+                    a.UnverifiedPayments = Convert.ToInt32(r("unverified_pay"))
                     If includeAdmin Then a.DraftJournalEntries = Convert.ToInt32(r("draft_journals"))
                 End If
             End Using
         End Using
+        If includeAdmin Then
+            ' Depreciation: the last full month should have its run (Draft or Posted) once any asset owes some.
+            Dim lastMonth As Date = FixedAssetRules.MonthStart(Date.Today).AddMonths(-1)
+            Dim due As Decimal = FixedAssetRepository.DueThrough(conn, Nothing, lastMonth)
+            If due > 0D Then
+                a.DepreciationDueMonth = lastMonth
+                a.DepreciationDueAmount = due
+            End If
+        End If
         Return a
     End Function
 

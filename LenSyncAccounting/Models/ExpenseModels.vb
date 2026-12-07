@@ -22,8 +22,10 @@ Public Enum ExpenseStatusFilter
     Paid
     PartiallyPaid
     Unpaid
-    ''' <summary>Something still owed (not deleted, not flagged): exactly the bills behind Payables.</summary>
+    ''' <summary>Something still owed on a verified bill (not deleted, not flagged): exactly the bills behind Payables.</summary>
     WithBalance
+    ''' <summary>Bills with a payment that needs its own check (not the one that came with a bill still to verify).</summary>
+    PaymentToVerify
 End Enum
 
 ''' <summary>Filters of the Expenses screen. Dates: [FromDate, ToExclusive) on the expense (purchase) date.</summary>
@@ -56,14 +58,27 @@ Public Class ExpenseRow
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
     Public Property TotalAmount As Decimal
+    ''' <summary>Verified, non-voided payments (v_expense_balances).</summary>
     Public Property AmountPaid As Decimal
+    ''' <summary>Payments recorded but not verified yet.</summary>
+    Public Property PendingAmount As Decimal
+    ''' <summary>Total − verified payments.</summary>
     Public Property Balance As Decimal
+    ''' <summary>Method of the latest payment ("" when nothing was paid).</summary>
     Public Property MethodName As String = ""
+    ''' <summary>From verified payments: Paid / Partially Paid / Unpaid.</summary>
     Public Property PaymentStatus As String = ""
+    ''' <summary>As if every recorded payment were verified (what was entered).</summary>
+    Public Property RecordedStatus As String = ""
+    Public Property UnverifiedPayments As Integer
     Public Property IsVerified As Boolean
     Public Property IsDuplicate As Boolean
     Public Property IsDeleted As Boolean
     Public Property HasAttachment As Boolean
+    ''' <summary>FA- number when the expense was capitalised as a fixed asset ("" otherwise).</summary>
+    Public Property AssetNo As String = ""
+    ''' <summary>The category allows capitalising (expense_categories.can_capitalise).</summary>
+    Public Property CategoryCanCapitalise As Boolean
     ''' <summary>Posted adjustments that have not been reversed.</summary>
     Public Property PostedAdjustments As Integer
     ''' <summary>Adjustments whose journal entry is still a Draft.</summary>
@@ -79,6 +94,26 @@ Public Class ExpenseRow
     Public ReadOnly Property ReviewText As String
         Get
             Return ExpenseRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+        End Get
+    End Property
+
+    ''' <summary>The grid's status: what was recorded until the bill is verified, then what verified payments say.</summary>
+    Public ReadOnly Property StatusText As String
+        Get
+            Return If(IsVerified, PaymentStatus, RecordedStatus)
+        End Get
+    End Property
+
+    Public ReadOnly Property IsCapitalised As Boolean
+        Get
+            Return AssetNo.Length > 0
+        End Get
+    End Property
+
+    ''' <summary>Record payment: a bill that isn't deleted or flagged, with something left to pay.</summary>
+    Public ReadOnly Property CanRecordPayment As Boolean
+        Get
+            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso TotalAmount - AmountPaid - PendingAmount > 0D
         End Get
     End Property
 
@@ -98,7 +133,15 @@ Public Class ExpenseRow
     ''' <summary>Adjust: verified records in the books, with no adjustment waiting to be posted.</summary>
     Public ReadOnly Property CanAdjust As Boolean
         Get
-            Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso DraftAdjustments = 0
+            Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso DraftAdjustments = 0 AndAlso Not IsCapitalised
+        End Get
+    End Property
+
+    ''' <summary>Capitalise (admin): verified, in a category that can be capitalised, not adjusted, not already an asset (threshold checked on open).</summary>
+    Public ReadOnly Property CanCapitalise As Boolean
+        Get
+            Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso CategoryCanCapitalise AndAlso Not IsCapitalised AndAlso
+                   PostedAdjustments = 0 AndAlso DraftAdjustments = 0
         End Get
     End Property
 
@@ -122,6 +165,28 @@ Public NotInheritable Class ExpenseRules
     Public Const StatusPartial As String = "Partially Paid"
     Public Const StatusUnpaid As String = "Unpaid"
     Public Shared ReadOnly Statuses As String() = {StatusPaid, StatusPartial, StatusUnpaid}
+
+    ''' <summary>expense_payments.source: the first payment of an Inventory purchase comes from its feed; everything else is entered here.</summary>
+    Public Const PaymentSourceInventory As String = "Inventory"
+    Public Const PaymentSourceLenSync As String = "LenSync"
+    Public Const MaxPaymentNotesLength As Integer = 255
+    Public Const PaymentTable As String = "expense_payments"
+
+    ''' <summary>Payment status from what was paid (Paid when nothing is left, Unpaid when nothing was paid).</summary>
+    Public Shared Function StatusFor(total As Decimal, paid As Decimal) As String
+        If paid >= total Then Return StatusPaid
+        Return If(paid > 0D, StatusPartial, StatusUnpaid)
+    End Function
+
+    ''' <summary>
+    ''' Default date of an Expense Adjustment: the expense's own date when its period is still open (the correction
+    ''' lands where the expense is), otherwise today (a closed period can't take new entries). Never in the future.
+    ''' The administrator can change it in the dialog.
+    ''' </summary>
+    Public Shared Function DefaultAdjustmentDate(expenseDate As Date, expensePeriodClosed As Boolean, today As Date) As Date
+        If expensePeriodClosed OrElse expenseDate.Date > today.Date Then Return today.Date
+        Return expenseDate.Date
+    End Function
 
     Public Const TextDeleted As String = "Deleted"
 
@@ -211,11 +276,26 @@ Public Class ExpenseDetail
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
     Public Property TotalAmount As Decimal
+    ''' <summary>Verified, non-voided payments.</summary>
     Public Property AmountPaid As Decimal
+    ''' <summary>Recorded, not verified yet.</summary>
+    Public Property PendingAmount As Decimal
+    ''' <summary>Total − verified payments.</summary>
     Public Property Balance As Decimal
+    ''' <summary>What can still be recorded as paid: total − every non-voided payment.</summary>
+    Public Property OpenAmount As Decimal
+    ''' <summary>Method of the latest payment.</summary>
     Public Property MethodId As Integer?
     Public Property MethodName As String = ""
     Public Property PaymentStatus As String = ""
+    Public Property RecordedStatus As String = ""
+    ''' <summary>Payments other than the first one (recorded later with Record payment), not voided.</summary>
+    Public Property LaterPayments As Integer
+    ''' <summary>The first payment (recorded with the bill), not voided: amount and method; 0 / Nothing when none.</summary>
+    Public Property InitialPaid As Decimal
+    Public Property InitialMethodId As Integer?
+    Public Property AssetNo As String = ""
+    Public Property CategoryCanCapitalise As Boolean
     Public Property AttachmentPath As String = ""
     Public Property IsVerified As Boolean
     Public Property VerifiedBy As String = ""
@@ -252,6 +332,18 @@ Public Class ExpenseDetail
         End Get
     End Property
 
+    Public ReadOnly Property StatusText As String
+        Get
+            Return If(IsVerified, PaymentStatus, RecordedStatus)
+        End Get
+    End Property
+
+    Public ReadOnly Property CanRecordPayment As Boolean
+        Get
+            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso OpenAmount > 0D
+        End Get
+    End Property
+
     ''' <summary>Why Edit isn't possible (written for the user), or Nothing when it is.</summary>
     Public Function EditBlockedReason() As String
         If Not IsOperating Then
@@ -273,6 +365,7 @@ Public Class ExpenseCategoryItem
     Public Property AccountId As Integer
     Public Property AccountType As String = ""
     Public Property IsActive As Boolean
+    Public Property CanCapitalise As Boolean
 
     Public Overrides Function ToString() As String
         Return Name
@@ -285,6 +378,8 @@ Public Class LookupOption
     Public Property Name As String = ""
     ''' <summary>Ledger account (payment methods: the cash / bank / e-wallet account).</summary>
     Public Property AccountId As Integer
+    ''' <summary>Payment methods: a reference no. is required (e-wallet, bank, check).</summary>
+    Public Property RequiresReference As Boolean
 
     Public Overrides Function ToString() As String
         Return Name
@@ -464,6 +559,71 @@ Public Class InventoryImportResult
             Return s
         End Get
     End Property
+End Class
+
+''' <summary>One payment against a bill (details dialog, Payments tab).</summary>
+Public Class ExpensePayment
+    Public Property Id As Integer
+    Public Property PaymentNo As String = ""
+    Public Property ExpenseId As Integer
+    Public Property PaymentDate As Date
+    Public Property Amount As Decimal
+    Public Property MethodId As Integer?
+    Public Property MethodName As String = ""
+    Public Property ReferenceNo As String = ""
+    Public Property Notes As String = ""
+    ''' <summary>Inventory (first payment from the feed) or LenSync.</summary>
+    Public Property Source As String = ""
+    Public Property IsInitial As Boolean
+    Public Property RecordedBy As String = ""
+    Public Property RecordedAt As DateTime
+    Public Property IsVerified As Boolean
+    Public Property VerifiedBy As String = ""
+    Public Property VerifiedAt As DateTime?
+    Public Property IsVoided As Boolean
+    Public Property VoidedBy As String = ""
+    Public Property VoidedAt As DateTime?
+    Public Property VoidReason As String = ""
+    ''' <summary>Name of the closed accounting period the payment date is in ("" when open).</summary>
+    Public Property ClosedPeriodName As String = ""
+
+    ''' <summary>Verified / To verify / Void.</summary>
+    Public ReadOnly Property StateText As String
+        Get
+            If IsVoided Then Return JournalRules.StatusVoid
+            Return If(IsVerified, RevenueRules.TextVerified, "To verify")
+        End Get
+    End Property
+
+    ''' <summary>Where it came from: "With the bill (Inventory)", "With the bill", "Recorded later".</summary>
+    Public ReadOnly Property OriginText As String
+        Get
+            If Not IsInitial Then Return "Recorded later"
+            Return If(Source = ExpenseRules.PaymentSourceInventory, "With the bill (Inventory)", "With the bill")
+        End Get
+    End Property
+
+    Public ReadOnly Property CanVerify As Boolean
+        Get
+            Return Not IsVoided AndAlso Not IsVerified AndAlso ClosedPeriodName.Length = 0
+        End Get
+    End Property
+
+    Public ReadOnly Property CanVoid As Boolean
+        Get
+            Return Not IsVoided AndAlso ClosedPeriodName.Length = 0
+        End Get
+    End Property
+End Class
+
+''' <summary>What Record payment saves.</summary>
+Public Class ExpensePaymentInput
+    Public Property ExpenseId As Integer
+    Public Property PaymentDate As Date
+    Public Property Amount As Decimal
+    Public Property MethodId As Integer?
+    Public Property ReferenceNo As String = ""
+    Public Property Notes As String = ""
 End Class
 
 ''' <summary>Outcome of Verify on several rows.</summary>

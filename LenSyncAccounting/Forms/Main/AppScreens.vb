@@ -4,6 +4,7 @@ Public Enum AppScreen
     Income
     Expenses
     JournalEntries
+    FixedAssets
     Reports
     Users
     Settings
@@ -32,6 +33,8 @@ Public NotInheritable Class NavContexts
     Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
     Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
     Public Const JournalsToPost As String = "Needs attention: journal entries to post"
+    Public Const PaymentsToVerify As String = "Needs attention: payments to verify"
+    Public Const DepreciationDue As String = "Needs attention: depreciation not posted"
     Public Const GenerateReport As String = "Quick action: Generate report"
 
     Private Const PeriodSeparator As String = " · "
@@ -70,7 +73,7 @@ Public NotInheritable Class AppScreens
 
     Public Shared Function IsAdminOnly(screen As AppScreen) As Boolean
         Select Case screen
-            Case AppScreen.JournalEntries, AppScreen.Reports, AppScreen.Users, AppScreen.Settings
+            Case AppScreen.JournalEntries, AppScreen.FixedAssets, AppScreen.Reports, AppScreen.Users, AppScreen.Settings
                 Return True
         End Select
         Return False
@@ -88,6 +91,7 @@ Public NotInheritable Class AppScreens
             Case AppScreen.Income : Return "Income Monitoring"
             Case AppScreen.Expenses : Return "Expense Monitoring"
             Case AppScreen.JournalEntries : Return "Journal Entries"
+            Case AppScreen.FixedAssets : Return "Fixed Assets"
             Case AppScreen.Reports : Return "Financial Reports"
             Case AppScreen.Users : Return "User Management"
             Case AppScreen.Settings : Return "Settings"
@@ -98,7 +102,7 @@ Public NotInheritable Class AppScreens
     ''' <summary>Build phase (docs/PHASES.md) that delivers the screen; 0 = already built.</summary>
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
-            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.Reports : Return 0
+            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.FixedAssets, AppScreen.Reports : Return 0
             Case AppScreen.Users, AppScreen.MyAccount : Return 8
             Case Else : Return 9
         End Select
@@ -112,6 +116,8 @@ Public NotInheritable Class AppScreens
                 Return "Purchases from the Inventory System and operating expenses: add, verify, adjust (through journal entries) and search."
             Case AppScreen.JournalEntries
                 Return "Adjustments and corrections: review Draft entries, post them, and reverse posted ones."
+            Case AppScreen.FixedAssets
+                Return "Equipment capitalised from expenses: register, monthly straight-line depreciation and disposal."
             Case AppScreen.Reports
                 Return "Income Statement for any period, built only from verified transactions and posted journal entries."
             Case AppScreen.Users

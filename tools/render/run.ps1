@@ -35,7 +35,7 @@ if ($testConfig -notmatch "Database=$Database;") { throw 'could not point the ha
 [IO.File]::WriteAllText((Join-Path $bin 'Render.exe.config'), $testConfig, (New-Object Text.UTF8Encoding $false))
 
 & $vbc /nologo /target:exe /optionstrict- /out:"$bin\Render.exe" /r:"$bin\LenSyncAccounting.exe" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll (Join-Path $here 'Render.vb') | Out-Host
+    /r:"$bin\MySql.Data.dll" /r:System.Data.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll (Join-Path $here 'Render.vb') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'harness compile failed' }
 
 # name, user, width, height, target
@@ -96,7 +96,33 @@ $jobs = @(
     @('admin_dlg_report_line',       'admin',  1366, 697,  'reports:period=Quarterly:line=TOTAL/OPX'),
     @('admin_dlg_report_net',        'admin',  1366, 697,  'reports:line=NET'),
     @('admin_dlg_report_excluded',   'admin',  1366, 697,  'reports:period=Quarterly:excluded'),
-    @('admin_dlg_report_history',    'admin',  1366, 697,  'reports:history')
+    @('admin_dlg_report_history',    'admin',  1366, 697,  'reports:history'),
+    # Phase 7.5: payments against bills, fixed assets and depreciation
+    @('admin_1366_dashboard_scroll', 'admin',  1366, 697,  'dashboard:Month:scroll'),
+    @('staff_1366_dashboard_scroll', 'staff1', 1366, 697,  'dashboard:Month:scroll'),
+    @('admin_1366_assets',           'admin',  1366, 697,  'assets:asset=FA-000001'),
+    @('admin_1920_assets',           'admin',  1920, 1001, 'assets:asset=FA-000001'),
+    @('admin_1366_assets_export',    'admin',  1366, 697,  'assets:menu'),
+    @('staff_1366_assets_refused',   'staff1', 1366, 697,  'screen:FixedAssets'),
+    @('staff_1920_assets_refused',   'staff1', 1920, 1001, 'screen:FixedAssets'),
+    @('admin_1366_expenses_payverify','admin', 1366, 697,  'expenses:ctx=PaymentsToVerify'),
+    @('admin_dlg_payment',           'admin',  1366, 697,  'payment:EXP-000036'),
+    @('admin_1920_dlg_payment',      'admin',  1920, 1001, 'payment:EXP-000036'),
+    @('staff_dlg_payment',           'staff1', 1366, 697,  'payment:EXP-000036'),
+    @('staff_1920_dlg_payment',      'staff1', 1920, 1001, 'payment:EXP-000036'),
+    @('admin_dlg_expdetails_payments','admin', 1366, 697,  'expdetails:Payments:EXP-000021'),
+    @('admin_1920_dlg_expdetails_payments','admin', 1920, 1001, 'expdetails:Payments:EXP-000021'),
+    @('staff_dlg_expdetails_payments','staff1',1366, 697,  'expdetails:Payments:EXP-000036'),
+    @('staff_1920_dlg_expdetails_payments','staff1',1920, 1001, 'expdetails:Payments:EXP-000036'),
+    @('admin_dlg_capitalise',        'admin',  1366, 697,  'capitalise:EXP-000021:threshold=5000'),
+    @('admin_1920_dlg_capitalise',   'admin',  1920, 1001, 'capitalise:EXP-000021:threshold=5000'),
+    @('admin_dlg_capitalise_refused','admin',  1366, 697,  'capitalise:EXP-000021'),
+    @('admin_dlg_depreciation',      'admin',  1366, 697,  'depreciation:ahead=1'),
+    @('admin_1920_dlg_depreciation', 'admin',  1920, 1001, 'depreciation:ahead=1'),
+    @('admin_dlg_depreciation_done', 'admin',  1366, 697,  'depreciation'),
+    @('admin_dlg_asset',             'admin',  1366, 697,  'asset:FA-000001:0'),
+    @('admin_dlg_asset_schedule',    'admin',  1920, 1001, 'asset:FA-000001:1'),
+    @('admin_dlg_dispose',           'admin',  1366, 697,  'dispose:FA-000001')
 )
 $failed = 0
 foreach ($j in $jobs) {

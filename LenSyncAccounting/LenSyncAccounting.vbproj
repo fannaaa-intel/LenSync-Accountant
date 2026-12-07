@@ -172,6 +172,7 @@
     <Compile Include="Models\AuthResults.vb" />
     <Compile Include="Models\DashboardData.vb" />
     <Compile Include="Models\ExpenseModels.vb" />
+    <Compile Include="Models\FixedAssetModels.vb" />
     <Compile Include="Models\ExportModels.vb" />
     <Compile Include="Models\FinancialModels.vb" />
     <Compile Include="Models\JournalModels.vb" />
@@ -184,6 +185,7 @@
     <Compile Include="Data\DashboardRepository.vb" />
     <Compile Include="Data\Db.vb" />
     <Compile Include="Data\ExpenseRepository.vb" />
+    <Compile Include="Data\FixedAssetRepository.vb" />
     <Compile Include="Data\JournalRepository.vb" />
     <Compile Include="Data\ReportRules.vb" />
     <Compile Include="Data\RevenueRepository.vb" />
@@ -270,6 +272,21 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Expenses\frmExpenseAdjustment.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\ucFixedAssets.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmRecordPayment.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmCapitaliseExpense.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmPostDepreciation.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Expenses\frmFixedAssetDetails.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Revenue\ucRevenue.vb">

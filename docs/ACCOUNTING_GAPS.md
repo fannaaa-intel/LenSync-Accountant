@@ -1,6 +1,8 @@
 # Accounting gaps: PaintStore POS vs LenSync
 
 First pass of the Accounting goals check (docs/PHASES.md), 2026-12-07.
+**Update 2026-12-08:** both ADD NOW gaps are done in Phase 7.5 (payments against bills; equipment as a
+depreciated asset). See "Phase 7.5: done" at the end.
 The POS Paint Store project was **read only**. Nothing there was changed, built or run, and none of its code was copied.
 
 ## Where the POS keeps its accounting
@@ -46,11 +48,11 @@ Marks: **ADD NOW** = needed for the system to do its accounting job correctly, s
 | AR per customer | No AR (walk-in retail, paid at the counter) | Yes: `v_invoice_balances`, receivables tile, balances due | NOT NEEDED | Already done. |
 | AR aging buckets (0–30 / 31–60 / 61–90 / 90+) | No | No (balance and last payment date only) | LATER | Handy for chasing unpaid balances, but not in the spec. |
 | AP per supplier + overdue | Yes, per PO, overdue = expected date passed | Yes: `v_supplier_payables` with earliest due date and overdue balance | NOT NEEDED | Already done. |
-| **Payments against bills** (supplier payment with its own date) | Yes: `supplier_payments` (amount, method, reference, `paid_on`, variance remarks), stamps `paid_at` | **No.** `amount_paid` is fixed when the bill is recorded. A bill recorded Unpaid can never be marked paid, so it stays in Payables forever and never reaches the cash-basis report (REPORT_RULES §3 known gap). | **ADD NOW** | Without it, cash-basis expenses are understated and Payables only grow. For example, the seed's Electric cooperative ₱4,350 stays overdue with no way to settle it. |
-| **Equipment as a depreciated asset** | No (retail stock is inventory, not fixed assets) | **No.** Equipment (cameras, lenses, lights) is expensed in the month bought (REPORT_RULES §4). | **ADD NOW** | A ₱60,000 camera makes that month a loss and every later month look better than it was. Minimum: fixed-asset register + straight-line monthly depreciation posted as journal entries (Dr Depreciation Expense / Cr Accumulated Depreciation). |
+| **Payments against bills** (supplier payment with its own date) | Yes: `supplier_payments` (amount, method, reference, `paid_on`, variance remarks), stamps `paid_at` | **Done (Phase 7.5).** `expense_payments`: several partial payments per bill, each with date, amount, method, reference, who recorded / verified / voided. Paid, balance and status are computed (`v_expense_balances`); cash basis counts each verified payment on its date. | ~~ADD NOW~~ DONE | The seed's Electric cooperative ₱4,350 now has a ₱2,000 payment and shows ₱2,350 left. |
+| **Equipment as a depreciated asset** | No (retail stock is inventory, not fixed assets) | **Done (Phase 7.5).** Capitalise (threshold in Settings) → `fixed_assets`; monthly straight-line depreciation as Draft journal entries (Dr 6095 / Cr 1510), one run per month, catch-up, dispose. | ~~ADD NOW~~ DONE | The seed's ₱68,000 camera costs ₱1,666.67 a month instead of ₱68,000 in September. |
 | Bank / cash reconciliation | Drawer count per shift with expected vs counted variance; cash drops to bank | No cash or bank balance at all | LATER | Depends on Billing / a cash account. Note: `studio_settings.low_cash_threshold` / `notify_low_cash` (Phase 9) can't work until LenSync knows a cash balance. Decide in Phase 9 whether to drop that toggle. |
 | VAT / tax | VAT-inclusive split (Output / Input VAT), configurable rate, Senior / PWD VAT exemption | Settings columns only (`tax_enabled`, `tax_type`, `tax_rate`); no code reads them | LATER | Most small Aparri studios are non-VAT (percentage tax / 8% option). Store the setting in Phase 9; a tax summary can come later. Senior / PWD discounts belong to Billing. |
-| Depreciation | No | No | ADD NOW | Same item as "Equipment as a depreciated asset". |
+| Depreciation | No | Yes (Phase 7.5): straight-line, monthly runs as journal entries | DONE | Same item as "Equipment as a depreciated asset". Disposal gain / loss is LATER. |
 | Period closing | No | Yes: `accounting_periods` + triggers refuse insert / update in a Closed period, for everyone | NOT NEEDED | Already done. Phase 9 should also decide who may **re-open** a period (no rule yet). |
 | Opening balances | No | Schema allows `entry_type = 'Opening Balance'`; no screen | LATER | Only needed with a balance sheet / cash balance. |
 | Budgets | No | No | NOT NEEDED | Not in the spec. A one-owner studio doesn't need budget vs actual. |
@@ -73,6 +75,16 @@ Marks: **ADD NOW** = needed for the system to do its accounting job correctly, s
 
 Both need a migration (`database/migrations/`) and schema.sql changes. Plan them as a phase in
 PHASES.md before Phase 10.
+
+### Phase 7.5: done (2026-12-08)
+
+| Gap | What was built | Where |
+|---|---|---|
+| Payments against bills | `expense_payments` (migration 002); computed paid / balance / status (`v_expense_balances`); payables = verified bills with a balance; Inventory's amount paid imported as the first payment, later payments recorded in LenSync; Record payment (Admin and Staff), Payments tab, Verify, Void (admin, reason); never edited or deleted (triggers); closed periods refused; audited | REPORT_RULES §2 "Payments against bills", §3 |
+| Equipment as a depreciated asset | `capitalisation_threshold`, `expense_categories.can_capitalise`, `fixed_assets`, `depreciation_runs` / `_lines`, accounts 1500 / 1510 / 6095; Capitalise (admin); Post depreciation (admin, Draft JE, one per month, catch-up, closed periods refused, capped at cost − salvage); Dispose; Fixed Assets screen with schedule and export / print | REPORT_RULES §4a |
+
+Still LATER from this list: disposal gain / loss entries, general ledger / trial balance / balance sheet
+(fixed assets now make a balance sheet easier), accrual revenue (needs an invoices feed).
 
 ## What LenSync does that the POS doesn't
 

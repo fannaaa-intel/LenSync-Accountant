@@ -14,6 +14,9 @@
 --   * One likely-duplicate payment and one likely-duplicate purchase, already flagged.
 --   * Monthly operating expenses (rent, utilities, salaries...) entered by hand.
 --   * JE-000001 Posted (reclassification) and JE-000002 Draft (awaiting posting).
+--   * Bill payments (Phase 7.5): every amount paid is a payment row; the Electric cooperative bill of last
+--     month has a later partial payment, and the LED lights bill is paid off by a later payment.
+--   * A camera bought 3 months ago, capitalised as a fixed asset, depreciation posted up to last month.
 --   * Monthly accounting periods; the oldest one is Closed (read-only).
 --
 -- Logins:  admin / Admin@123  (Administrator, must change the password at first login)
@@ -33,6 +36,10 @@ TRUNCATE TABLE audit_log;
 TRUNCATE TABLE backup_history;
 TRUNCATE TABLE report_history;
 TRUNCATE TABLE expense_adjustments;
+TRUNCATE TABLE depreciation_run_lines;
+TRUNCATE TABLE depreciation_runs;
+TRUNCATE TABLE fixed_assets;
+TRUNCATE TABLE expense_payments;
 TRUNCATE TABLE journal_entry_lines;
 TRUNCATE TABLE journal_entries;
 TRUNCATE TABLE expense_transactions;
@@ -94,6 +101,8 @@ INSERT INTO ledger_accounts (code, name, account_type, description, is_system, s
 ('1010', 'Cash in Bank',                  'Asset',             'Bank account balance',                        1, 20),
 ('1020', 'E-Wallet',                      'Asset',             'GCash / Maya balances',                       1, 30),
 ('1100', 'Accounts Receivable',           'Asset',             'Unpaid customer balances',                    1, 40),
+('1500', 'Equipment (Fixed Assets)',      'Asset',             'Capitalised cameras, lenses and lighting, at cost', 1, 45),
+('1510', 'Accumulated Depreciation',      'Asset',             'Depreciation posted on fixed assets so far (contra-asset, credit balance)', 1, 46),
 ('2000', 'Accounts Payable',              'Liability',         'Unpaid supplier bills and other payables',    1, 50),
 ('3000', 'Owner''s Capital',              'Equity',            'Owner investment',                            1, 60),
 ('3100', 'Owner''s Drawings',             'Equity',            'Owner withdrawals',                           1, 70),
@@ -111,7 +120,8 @@ INSERT INTO ledger_accounts (code, name, account_type, description, is_system, s
 ('6060', 'Equipment Maintenance',         'Operating Expense', 'Camera repair and equipment servicing',       1, 360),
 ('6070', 'Marketing and Advertising',     'Operating Expense', 'Ads and promotional materials',               1, 370),
 ('6080', 'Office Supplies',               'Operating Expense', 'Paper, pens, folders',                        1, 380),
-('6090', 'Equipment',                     'Operating Expense', 'Cameras, lenses, tripods, lighting (expensed when bought)', 1, 390),
+('6090', 'Equipment',                     'Operating Expense', 'Cameras, lenses, tripods, lighting below the capitalisation threshold (expensed when bought)', 1, 390),
+('6095', 'Depreciation Expense',          'Operating Expense', 'Monthly straight-line depreciation of fixed assets', 1, 395),
 ('6990', 'Other Operating Expenses',      'Operating Expense', 'Miscellaneous business expenses',             1, 490);
 
 -- -----------------------------------------------------------------------------------------------------
@@ -143,6 +153,9 @@ FROM (SELECT 'Equipment' AS name, 'Cameras, lenses, tripods, lighting equipment'
       UNION ALL SELECT 'Marketing and Advertising', 'Advertisements and promotional materials',  'Operating', '6070', 11
       UNION ALL SELECT 'Other Operating Expenses',  'Miscellaneous business expenditures',       'Both',      '6990', 12) v
 JOIN ledger_accounts a ON a.code = v.code;
+
+-- Equipment at or above studio_settings.capitalisation_threshold (default ₱10,000) can be capitalised.
+UPDATE expense_categories SET can_capitalise = 1 WHERE name = 'Equipment';
 
 -- -----------------------------------------------------------------------------------------------------
 -- 5. Services and packages (defaults; the studio edits them in Settings)
@@ -349,6 +362,7 @@ INSERT INTO billing_payments (source_ref, invoice_no, invoice_date, customer_nam
 -- -----------------------------------------------------------------------------------------------------
 INSERT INTO inventory_purchases (source_ref, purchase_ref_no, supplier_name, item_description, category_name,
     purchase_date, quantity, unit_price, total_amount, amount_paid, payment_method, payment_status, due_date, recorded_at) VALUES
+('IP-05000', 'PO-3100', 'North Luzon Camera Center', 'Mirrorless camera body with 24-70mm lens', 'Equipment', CAST(DATE_FORMAT(CURDATE() - INTERVAL 3 MONTH, '%Y-%m-05') AS DATE), 1.00, 68000.00, 68000.00, 68000.00, 'Bank Transfer', 'Paid', NULL, TIMESTAMP(CAST(DATE_FORMAT(CURDATE() - INTERVAL 3 MONTH, '%Y-%m-05') AS DATE), '10:30:00')),
 ('IP-05001', 'PO-3101', 'Aparri Photo Supply', 'Glossy photo paper 4R, 100 sheets/pack', 'Photography Supplies', CURDATE() - INTERVAL 88 DAY, 15.00, 320.00, 4800.00, 4800.00, 'Cash', 'Paid', NULL, TIMESTAMP(CURDATE() - INTERVAL 88 DAY, '13:30:00')),
 ('IP-05002', 'PO-3102', 'North Luzon Camera Center', 'Heavy-duty tripod with fluid head', 'Equipment', CURDATE() - INTERVAL 85 DAY, 1.00, 4850.00, 4850.00, 4850.00, 'GCash', 'Paid', NULL, TIMESTAMP(CURDATE() - INTERVAL 85 DAY, '15:12:00')),
 ('IP-05003', 'PO-3103', 'Valley Office Supplies', 'Bond paper A4, 500 sheets/ream', 'Office Supplies', CURDATE() - INTERVAL 80 DAY, 5.00, 245.00, 1225.00, 1225.00, 'Cash', 'Paid', NULL, TIMESTAMP(CURDATE() - INTERVAL 80 DAY, '10:44:00')),
@@ -421,11 +435,11 @@ SET r.is_duplicate = 1,
 INSERT INTO expense_transactions
     (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name,
      supplier_id, supplier_name, expense_category_id, expense_date, due_date,
-     quantity, unit_price, total_amount, amount_paid, payment_method_id, payment_status,
+     quantity, unit_price, total_amount,
      is_verified, verified_by, verified_at, created_by, created_at)
 SELECT CONCAT('TMP-', ip.source_ref), 'Inventory', ip.source_ref, ip.id, ip.purchase_ref_no, ip.item_description,
        s.id, ip.supplier_name, ec.id, ip.purchase_date, ip.due_date,
-       ip.quantity, ip.unit_price, ip.total_amount, ip.amount_paid, pm.id, ip.payment_status,
+       ip.quantity, ip.unit_price, ip.total_amount,
        IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), 1, 0),
        IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), @staff1, NULL),
        IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), LEAST(ip.recorded_at + INTERVAL 2 DAY, NOW()), NULL),
@@ -433,8 +447,26 @@ SELECT CONCAT('TMP-', ip.source_ref), 'Inventory', ip.source_ref, ip.id, ip.purc
 FROM inventory_purchases ip
 JOIN expense_categories   ec ON ec.name = ip.category_name
 LEFT JOIN suppliers       s  ON s.name = ip.supplier_name
-LEFT JOIN payment_methods pm ON pm.name = ip.payment_method
 WHERE ip.recorded_at < CURDATE() - INTERVAL 2 DAY;
+
+-- The amount paid in the Inventory feed is the bill's first payment (as Refresh imports it): dated the
+-- purchase date, verified together with the purchase. Payments are collected here and saved in 11b, numbered
+-- in date order (a saved payment is never changed, not even its number).
+CREATE TEMPORARY TABLE tmp_payments (
+    id INT AUTO_INCREMENT PRIMARY KEY, payment_no VARCHAR(20), expense_transaction_id INT, payment_date DATE,
+    amount DECIMAL(12,2), payment_method_id INT NULL, reference_no VARCHAR(50) NULL, notes VARCHAR(255) NULL,
+    source VARCHAR(10), source_ref VARCHAR(40) NULL, is_initial TINYINT, recorded_by INT NULL, recorded_at DATETIME,
+    is_verified TINYINT, verified_by INT NULL, verified_at DATETIME NULL);
+
+INSERT INTO tmp_payments
+    (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, source, source_ref, is_initial,
+     recorded_by, recorded_at, is_verified, verified_by, verified_at)
+SELECT CONCAT('TMP-', ip.source_ref), e.id, ip.purchase_date, ip.amount_paid, pm.id, 'Inventory', ip.source_ref, 1,
+       e.created_by, e.created_at, e.is_verified, e.verified_by, e.verified_at
+FROM inventory_purchases ip
+JOIN expense_transactions e ON e.source = 'Inventory' AND e.source_ref = ip.source_ref
+LEFT JOIN payment_methods pm ON pm.name = ip.payment_method
+WHERE ip.amount_paid > 0;
 
 -- -----------------------------------------------------------------------------------------------------
 -- 11. Operating expenses typed in with Add Operating Expense
@@ -498,12 +530,12 @@ INSERT INTO tmp_operating (months_ago, day_no, expense_name, category, payee, am
 INSERT INTO expense_transactions
     (transaction_no, source, source_ref, reference_no, expense_name, description,
      supplier_id, supplier_name, expense_category_id, expense_date, due_date,
-     quantity, unit_price, total_amount, amount_paid, payment_method_id, payment_status,
+     quantity, unit_price, total_amount,
      is_verified, verified_by, verified_at, created_by, created_at)
 SELECT CONCAT('TMP-OP-', x.id), 'Operating', NULL, x.receipt_no, x.expense_name, x.description,
        NULL, x.payee, ec.id, x.exp_date,
        CASE WHEN x.due_day IS NULL THEN NULL ELSE x.month_start + INTERVAL (x.due_day - 1) DAY END,
-       1, x.amount, x.amount, x.paid, pm.id, x.status,
+       1, x.amount, x.amount,
        IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), 1, 0),
        IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), @admin, NULL),
        IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), LEAST(TIMESTAMP(x.exp_date + INTERVAL 3 DAY, '09:30:00'), NOW()), NULL),
@@ -519,8 +551,18 @@ FROM (SELECT t.*, m.month_start,
         ON m.months_ago = t.months_ago) x
 JOIN expense_categories   ec ON ec.name = x.category
 JOIN users                u  ON u.username = x.entered_by
-LEFT JOIN payment_methods pm ON pm.name = x.method
 WHERE x.exp_date <= CURDATE();
+
+-- What was paid when each operating expense was entered is its first payment (dated the expense date).
+INSERT INTO tmp_payments
+    (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, reference_no, source, is_initial,
+     recorded_by, recorded_at, is_verified, verified_by, verified_at)
+SELECT CONCAT('TMP-', e.transaction_no), e.id, e.expense_date, x.paid, pm.id, x.receipt_no, 'LenSync', 1,
+       e.created_by, e.created_at, e.is_verified, e.verified_by, e.verified_at
+FROM tmp_operating x
+JOIN expense_transactions e ON e.transaction_no = CONCAT('TMP-OP-', x.id)
+LEFT JOIN payment_methods pm ON pm.name = x.method
+WHERE x.paid > 0;
 
 DROP TEMPORARY TABLE tmp_operating;
 
@@ -542,6 +584,42 @@ SET e.is_duplicate = 1,
     e.duplicate_of_id = o.id,
     e.duplicate_note = CONCAT('Same supplier, amount and date as ', o.transaction_no),
     e.is_verified = 0, e.verified_by = NULL, e.verified_at = NULL;
+
+-- -----------------------------------------------------------------------------------------------------
+-- 11b. Payments recorded later in LenSync (Record payment), both verified
+-- -----------------------------------------------------------------------------------------------------
+-- Partial payment on last month's Electric cooperative bill (₱4,350.00 recorded Unpaid): ₱2,000.00 paid.
+INSERT INTO tmp_payments
+    (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, reference_no, notes, source, is_initial,
+     recorded_by, recorded_at, is_verified, verified_by, verified_at)
+SELECT 'TMP-LATER-1', e.id, CURDATE() - INTERVAL 5 DAY, 2000.00, pm.id, 'OR-E-3A', 'Partial payment at the cooperative office',
+       'LenSync', 0, @staff1, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '15:10:00'),
+       1, @admin, LEAST(TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '09:00:00'), NOW())
+FROM expense_transactions e JOIN payment_methods pm ON pm.name = 'Cash'
+WHERE e.source = 'Operating' AND e.supplier_name = 'Electric cooperative' AND e.total_amount = 4350.00;
+
+-- The LED lights bill (₱7,900.00, ₱4,000.00 paid when bought) is paid off: now fully paid.
+INSERT INTO tmp_payments
+    (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, reference_no, notes, source, is_initial,
+     recorded_by, recorded_at, is_verified, verified_by, verified_at)
+SELECT 'TMP-LATER-2', e.id, CURDATE() - INTERVAL 12 DAY, 3900.00, pm.id, 'BT-778120', 'Balance paid by bank transfer',
+       'LenSync', 0, @admin, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '11:40:00'),
+       1, @admin, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '11:45:00')
+FROM expense_transactions e JOIN payment_methods pm ON pm.name = 'Bank Transfer'
+WHERE e.source = 'Inventory' AND e.source_ref = 'IP-05008';
+
+-- Save every payment with its PAY- number in date order. A payment of a likely duplicate isn't verified
+-- (the purchase it pays isn't in the books).
+INSERT INTO expense_payments
+    (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, reference_no, notes, source, source_ref,
+     is_initial, recorded_by, recorded_at, is_verified, verified_by, verified_at)
+SELECT CONCAT('PAY-', LPAD(ROW_NUMBER() OVER (ORDER BY t.payment_date, t.recorded_at, t.id), 6, '0')),
+       t.expense_transaction_id, t.payment_date, t.amount, t.payment_method_id, t.reference_no, t.notes, t.source, t.source_ref,
+       t.is_initial, t.recorded_by, t.recorded_at,
+       IF(e.is_duplicate = 1, 0, t.is_verified), IF(e.is_duplicate = 1, NULL, t.verified_by), IF(e.is_duplicate = 1, NULL, t.verified_at)
+FROM tmp_payments t JOIN expense_transactions e ON e.id = t.expense_transaction_id
+ORDER BY t.payment_date, t.recorded_at, t.id;
+DROP TEMPORARY TABLE tmp_payments;
 
 -- -----------------------------------------------------------------------------------------------------
 -- 12. Journal entries (adjustments go through these so history is never overwritten)
@@ -606,12 +684,68 @@ SELECT @exp_fare, @je2, 'Reclassification',
        @admin, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '11:20:00');
 
 -- -----------------------------------------------------------------------------------------------------
+-- 12b. Fixed asset: the camera bought 3 months ago (₱68,000.00, at or above the ₱10,000.00 threshold) was
+--      capitalised: it is out of the Income Statement and depreciated straight-line instead
+--      (cost ₱68,000.00, salvage ₱8,000.00, 36 months: ₱1,666.67 a month, the last cent evened out).
+--      Depreciation was run and posted for the two months since (JE-000003, JE-000004).
+-- -----------------------------------------------------------------------------------------------------
+SET @exp_camera = (SELECT id FROM expense_transactions WHERE source = 'Inventory' AND source_ref = 'IP-05000');
+SET @acc_asset  = (SELECT id FROM ledger_accounts WHERE code = '1500');
+SET @acc_accum  = (SELECT id FROM ledger_accounts WHERE code = '1510');
+SET @acc_dep    = (SELECT id FROM ledger_accounts WHERE code = '6095');
+
+INSERT INTO fixed_assets (asset_no, asset_name, asset_category, expense_transaction_id, purchase_date, cost, salvage_value,
+                          useful_life_months, depreciation_start, asset_account_id, accumulated_account_id, expense_account_id,
+                          notes, created_by, created_at)
+SELECT 'FA-000001', e.expense_name, 'Camera', e.id, e.expense_date, e.total_amount, 8000.00, 36,
+       CAST(DATE_FORMAT(e.expense_date + INTERVAL 1 MONTH, '%Y-%m-01') AS DATE), @acc_asset, @acc_accum, @acc_dep,
+       'Main studio camera', @admin, TIMESTAMP(e.expense_date + INTERVAL 2 DAY, '09:00:00')
+FROM expense_transactions e WHERE e.id = @exp_camera;
+SET @fa1 = LAST_INSERT_ID();
+
+-- Month 1 (two months ago): 60,000.00 x 1/36 = 1,666.67
+SET @m = CAST(DATE_FORMAT(CURDATE() - INTERVAL 2 MONTH, '%Y-%m-01') AS DATE);
+SET @amt = 1666.67;
+INSERT INTO journal_entries (entry_no, entry_date, reference, description, entry_type, status, created_by, created_at)
+VALUES ('JE-000003', LAST_DAY(@m), CONCAT('DEP-', DATE_FORMAT(@m, '%Y-%m')),
+        CONCAT('Depreciation for ', DATE_FORMAT(@m, '%M %Y'), ' (1 asset, straight-line)'), 'Depreciation', 'Draft',
+        @admin, TIMESTAMP(LAST_DAY(@m) + INTERVAL 2 DAY, '09:00:00'));
+SET @je = LAST_INSERT_ID();
+INSERT INTO journal_entry_lines (journal_entry_id, line_no, account_id, description, debit, credit) VALUES
+(@je, 1, @acc_dep,   CONCAT('FA-000001 Mirrorless camera body with 24-70mm lens: ', DATE_FORMAT(@m, '%b %Y')), @amt, 0.00),
+(@je, 2, @acc_accum, CONCAT('Accumulated depreciation, ', DATE_FORMAT(@m, '%M %Y')), 0.00, @amt);
+INSERT INTO depreciation_runs (period_month, journal_entry_id, total_amount, created_by, created_at)
+VALUES (@m, @je, @amt, @admin, TIMESTAMP(LAST_DAY(@m) + INTERVAL 2 DAY, '09:00:00'));
+INSERT INTO depreciation_run_lines (run_id, fixed_asset_id, months_covered, amount) VALUES (LAST_INSERT_ID(), @fa1, 1, @amt);
+UPDATE journal_entries SET status = 'Posted', approved_by = @admin,
+       posted_at = TIMESTAMP(LAST_DAY(@m) + INTERVAL 3 DAY, '16:00:00') WHERE id = @je;
+
+-- Month 2 (last month): 60,000.00 x 2/36 = 3,333.33, less 1,666.67 already = 1,666.66
+SET @m = CAST(DATE_FORMAT(CURDATE() - INTERVAL 1 MONTH, '%Y-%m-01') AS DATE);
+SET @amt = 1666.66;
+INSERT INTO journal_entries (entry_no, entry_date, reference, description, entry_type, status, created_by, created_at)
+VALUES ('JE-000004', LAST_DAY(@m), CONCAT('DEP-', DATE_FORMAT(@m, '%Y-%m')),
+        CONCAT('Depreciation for ', DATE_FORMAT(@m, '%M %Y'), ' (1 asset, straight-line)'), 'Depreciation', 'Draft',
+        @admin, LEAST(TIMESTAMP(LAST_DAY(@m) + INTERVAL 1 DAY, '09:00:00'), NOW()));
+SET @je = LAST_INSERT_ID();
+INSERT INTO journal_entry_lines (journal_entry_id, line_no, account_id, description, debit, credit) VALUES
+(@je, 1, @acc_dep,   CONCAT('FA-000001 Mirrorless camera body with 24-70mm lens: ', DATE_FORMAT(@m, '%b %Y')), @amt, 0.00),
+(@je, 2, @acc_accum, CONCAT('Accumulated depreciation, ', DATE_FORMAT(@m, '%M %Y')), 0.00, @amt);
+INSERT INTO depreciation_runs (period_month, journal_entry_id, total_amount, created_by, created_at)
+VALUES (@m, @je, @amt, @admin, LEAST(TIMESTAMP(LAST_DAY(@m) + INTERVAL 1 DAY, '09:00:00'), NOW()));
+INSERT INTO depreciation_run_lines (run_id, fixed_asset_id, months_covered, amount) VALUES (LAST_INSERT_ID(), @fa1, 1, @amt);
+UPDATE journal_entries SET status = 'Posted', approved_by = @admin,
+       posted_at = LEAST(TIMESTAMP(LAST_DAY(@m) + INTERVAL 1 DAY, '16:00:00'), NOW()) WHERE id = @je;
+
+-- -----------------------------------------------------------------------------------------------------
 -- 13. Number sequences (next REV- / EXP- / JE- to hand out)
 -- -----------------------------------------------------------------------------------------------------
 INSERT INTO document_sequences (doc_type, prefix, next_no, pad_length)
 SELECT 'REV', 'REV-', COUNT(*) + 1, 6 FROM revenue_transactions
 UNION ALL SELECT 'EXP', 'EXP-', COUNT(*) + 1, 6 FROM expense_transactions
 UNION ALL SELECT 'JE',  'JE-',  COUNT(*) + 1, 6 FROM journal_entries
+UNION ALL SELECT 'PAY', 'PAY-', COUNT(*) + 1, 6 FROM expense_payments
+UNION ALL SELECT 'FA',  'FA-',  COUNT(*) + 1, 6 FROM fixed_assets
 UNION ALL SELECT 'RPT', 'RPT-', COUNT(*) + 1, 6 FROM report_history;
 
 -- -----------------------------------------------------------------------------------------------------
@@ -644,6 +778,8 @@ UNION ALL SELECT 'billing_payments (staging)',     COUNT(*) FROM billing_payment
 UNION ALL SELECT 'inventory_purchases (staging)',  COUNT(*) FROM inventory_purchases
 UNION ALL SELECT 'revenue_transactions',           COUNT(*) FROM revenue_transactions
 UNION ALL SELECT 'expense_transactions',           COUNT(*) FROM expense_transactions
+UNION ALL SELECT 'expense_payments',               COUNT(*) FROM expense_payments
+UNION ALL SELECT 'fixed_assets',                   COUNT(*) FROM fixed_assets
 UNION ALL SELECT 'journal_entries',                COUNT(*) FROM journal_entries
 UNION ALL SELECT 'customers',                      COUNT(*) FROM customers
 UNION ALL SELECT 'accounting_periods',             COUNT(*) FROM accounting_periods;

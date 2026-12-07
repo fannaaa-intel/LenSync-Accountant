@@ -96,7 +96,9 @@ Module Phase7Tests
         CompareWithSql("fiscal year", annualSt)
         Dim excludedSql As Integer = Scalar(Of Integer)(
             $"SELECT (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND (is_verified = 0 OR is_duplicate = 1) AND amount_paid > 0 {Range("payment_date", month)}) + " &
-            $"(SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND (is_verified = 0 OR is_duplicate = 1) AND amount_paid > 0 {Range("expense_date", month)}) + " &
+            "(SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
+            "  WHERE p.is_voided = 0 AND e.is_deleted = 0 AND (p.is_verified = 0 OR e.is_verified = 0 OR e.is_duplicate = 1) " &
+            $"   AND NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id) {Range("p.payment_date", month)}) + " &
             $"(SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft' {Range("entry_date", month)})")
         Check($"warning counts what was left out ({monthSt.Excluded.Total} = SQL {excludedSql})", monthSt.Excluded.Total = excludedSql AndAlso
               (excludedSql = 0 OrElse monthSt.Excluded.WarningText().Contains("not included")), monthSt.Excluded.WarningText())
@@ -256,7 +258,8 @@ Module Phase7Tests
         Section("8. Post an adjustment: the report moves; reverse it: the report is restored")
         Dim expId As Integer = Scalar(Of Integer)(
             "SELECT e.id FROM expense_transactions e JOIN expense_categories ec ON ec.id = e.expense_category_id JOIN ledger_accounts la ON la.id = ec.account_id " &
-            "WHERE e.is_verified = 1 AND e.is_duplicate = 0 AND e.is_deleted = 0 AND e.payment_status = 'Paid' AND e.source = 'Operating' " &
+            "WHERE e.is_verified = 1 AND e.is_duplicate = 0 AND e.is_deleted = 0 AND e.source = 'Operating' " &
+            "AND EXISTS (SELECT 1 FROM v_expense_balances b WHERE b.expense_id = e.id AND b.payment_status = 'Paid') " &
             "AND la.account_type = 'Operating Expense' " &
             "AND NOT EXISTS (SELECT 1 FROM accounting_periods ap WHERE ap.status = 'Closed' AND e.expense_date BETWEEN ap.start_date AND ap.end_date) " &
             "AND NOT EXISTS (SELECT 1 FROM expense_adjustments x WHERE x.expense_transaction_id = e.id) ORDER BY e.id DESC LIMIT 1")
@@ -487,9 +490,11 @@ Module Phase7Tests
 
     Private Function ExpenseSum(accountType As String, r As Tuple(Of Date, Date)) As Decimal
         Return Scalar(Of Decimal)(
-            "SELECT COALESCE(SUM(e.amount_paid), 0) FROM expense_transactions e JOIN expense_categories c ON c.id = e.expense_category_id " &
+            "SELECT COALESCE(SUM(p.amount), 0) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
+            "JOIN expense_categories c ON c.id = e.expense_category_id " &
             $"JOIN ledger_accounts a ON a.id = c.account_id WHERE a.account_type = '{accountType}' AND e.is_verified = 1 AND e.is_deleted = 0 " &
-            $"AND e.is_duplicate = 0 {Range("e.expense_date", r)}")
+            "AND p.is_verified = 1 AND p.is_voided = 0 AND NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id) " &
+            $"AND e.is_duplicate = 0 {Range("p.payment_date", r)}")
     End Function
 
     Private Function JournalSum(accountType As String, amount As String, r As Tuple(Of Date, Date)) As Decimal

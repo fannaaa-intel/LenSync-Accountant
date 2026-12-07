@@ -75,11 +75,12 @@ Public NotInheritable Class ExpenseRepository
         Dim o As New ExpenseFormOptions()
         Using conn = Db.GetConnection()
             o.Categories = LoadCategories(conn, Nothing)
-            Using cmd As New MySqlCommand("SELECT id, name, account_id FROM payment_methods WHERE is_active = 1 ORDER BY sort_order, name", conn)
+            Using cmd As New MySqlCommand("SELECT id, name, account_id, requires_reference FROM payment_methods WHERE is_active = 1 ORDER BY sort_order, name", conn)
                 Using r = cmd.ExecuteReader()
                     While r.Read()
                         o.Methods.Add(New LookupOption With {
-                            .Id = Convert.ToInt32(r("id")), .Name = Convert.ToString(r("name")), .AccountId = Convert.ToInt32(r("account_id"))})
+                            .Id = Convert.ToInt32(r("id")), .Name = Convert.ToString(r("name")), .AccountId = Convert.ToInt32(r("account_id")),
+                            .RequiresReference = Convert.ToBoolean(r("requires_reference"))})
                     End While
                 End Using
             End Using
@@ -102,7 +103,7 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function LoadCategories(conn As MySqlConnection, tx As MySqlTransaction) As List(Of ExpenseCategoryItem)
         Dim list As New List(Of ExpenseCategoryItem)
         Using cmd As New MySqlCommand(
-            "SELECT ec.id, ec.name, ec.applies_to, ec.account_id, la.account_type, ec.is_active " &
+            "SELECT ec.id, ec.name, ec.applies_to, ec.account_id, la.account_type, ec.is_active, ec.can_capitalise " &
             "FROM expense_categories ec JOIN ledger_accounts la ON la.id = ec.account_id ORDER BY ec.sort_order, ec.name", conn, tx)
             Using r = cmd.ExecuteReader()
                 While r.Read()
@@ -112,7 +113,8 @@ Public NotInheritable Class ExpenseRepository
                         .AppliesTo = Convert.ToString(r("applies_to")),
                         .AccountId = Convert.ToInt32(r("account_id")),
                         .AccountType = Convert.ToString(r("account_type")),
-                        .IsActive = Convert.ToBoolean(r("is_active"))})
+                        .IsActive = Convert.ToBoolean(r("is_active")),
+                        .CanCapitalise = Convert.ToBoolean(r("can_capitalise"))})
                 End While
             End Using
         End Using
@@ -127,7 +129,8 @@ Public NotInheritable Class ExpenseRepository
     Private Const RowsSelect As String =
         "SELECT e.id, e.transaction_no, e.source, COALESCE(e.source_ref, '') AS source_ref, COALESCE(e.reference_no, '') AS reference_no, " &
         "       e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, ec.name AS category_name, e.expense_date, e.due_date, " &
-        "       e.quantity, e.unit_price, e.total_amount, e.amount_paid, e.balance, COALESCE(pm.name, '') AS method, e.payment_status, " &
+        "       e.quantity, e.unit_price, e.total_amount, b.amount_paid, b.pending_amount, b.balance, COALESCE(pm.name, '') AS method, " &
+        "       b.payment_status, b.recorded_status, b.unverified_payments, COALESCE(fa.asset_no, '') AS asset_no, ec.can_capitalise, " &
         "       e.is_verified, e.is_duplicate, e.is_deleted, (e.attachment_path IS NOT NULL AND e.attachment_path <> '') AS has_attachment, " &
         "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
         "         WHERE a.expense_transaction_id = e.id AND j.status = 'Posted' " &
@@ -136,7 +139,9 @@ Public NotInheritable Class ExpenseRepository
         "         WHERE a.expense_transaction_id = e.id AND j.status = 'Draft') AS draft_adj " &
         "FROM expense_transactions e " &
         "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
-        "LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id "
+        "JOIN v_expense_balances b ON b.expense_id = e.id " &
+        "LEFT JOIN payment_methods pm ON pm.id = b.last_method_id " &
+        "LEFT JOIN fixed_assets fa ON fa.expense_transaction_id = e.id "
 
     Public Shared Function LoadRows(filter As ExpenseFilter) As List(Of ExpenseRow)
         Using conn = Db.GetConnection()
@@ -154,10 +159,15 @@ Public NotInheritable Class ExpenseRepository
             Case Else : where.Add("e.is_deleted = 0")
         End Select
         Select Case filter.Status
-            Case ExpenseStatusFilter.Paid : where.Add("e.payment_status = 'Paid'")
-            Case ExpenseStatusFilter.PartiallyPaid : where.Add("e.payment_status = 'Partially Paid'")
-            Case ExpenseStatusFilter.Unpaid : where.Add("e.payment_status = 'Unpaid'")
-            Case ExpenseStatusFilter.WithBalance : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.balance > 0")   ' = v_supplier_payables
+            ' The status the grid shows: verified payments once the bill is verified, recorded ones before.
+            Case ExpenseStatusFilter.Paid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Paid'")
+            Case ExpenseStatusFilter.PartiallyPaid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Partially Paid'")
+            Case ExpenseStatusFilter.Unpaid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Unpaid'")
+            Case ExpenseStatusFilter.WithBalance : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1 AND b.balance > 0")   ' = v_supplier_payables
+            ' A payment that needs its own check: the payment that came with an unverified bill is verified with the bill.
+            Case ExpenseStatusFilter.PaymentToVerify
+                where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND EXISTS (SELECT 1 FROM expense_payments up WHERE up.expense_transaction_id = e.id " &
+                          "AND up.is_voided = 0 AND up.is_verified = 0 AND (e.is_verified = 1 OR up.is_initial = 0))")
         End Select
         Select Case filter.Source
             Case ExpenseSource.Inventory : where.Add("e.source = 'Inventory'")
@@ -195,9 +205,14 @@ Public NotInheritable Class ExpenseRepository
                         .UnitPrice = Convert.ToDecimal(r("unit_price")),
                         .TotalAmount = Convert.ToDecimal(r("total_amount")),
                         .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                        .PendingAmount = Convert.ToDecimal(r("pending_amount")),
                         .Balance = Convert.ToDecimal(r("balance")),
                         .MethodName = Convert.ToString(r("method")),
                         .PaymentStatus = Convert.ToString(r("payment_status")),
+                        .RecordedStatus = Convert.ToString(r("recorded_status")),
+                        .UnverifiedPayments = Convert.ToInt32(r("unverified_payments")),
+                        .AssetNo = Convert.ToString(r("asset_no")),
+                        .CategoryCanCapitalise = Convert.ToBoolean(r("can_capitalise")),
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
                         .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                         .IsDeleted = Convert.ToBoolean(r("is_deleted")),
@@ -239,9 +254,10 @@ Public NotInheritable Class ExpenseRepository
 
         ' Paid / Partially paid: verified bills of the range by status (their full amount).
         Using cmd As New MySqlCommand(
-            "SELECT e.payment_status, COUNT(*) AS n, COALESCE(SUM(e.total_amount), 0) AS total, COALESCE(SUM(e.balance), 0) AS owed " &
-            "FROM expense_transactions e WHERE " & ReportRules.ReportableExpense & " AND e.expense_date >= @from AND e.expense_date < @to " &
-            "GROUP BY e.payment_status", conn)
+            "SELECT b.payment_status, COUNT(*) AS n, COALESCE(SUM(e.total_amount), 0) AS total, COALESCE(SUM(b.balance), 0) AS owed " &
+            "FROM expense_transactions e JOIN v_expense_balances b ON b.expense_id = e.id " &
+            "WHERE " & ReportRules.ReportableExpense & " AND e.expense_date >= @from AND e.expense_date < @to " &
+            "GROUP BY b.payment_status", conn)
             cmd.Parameters.AddWithValue("@from", fromDate.Date)
             cmd.Parameters.AddWithValue("@to", toExclusive.Date)
             Using r = cmd.ExecuteReader()
@@ -325,7 +341,12 @@ Public NotInheritable Class ExpenseRepository
 
     Public Shared Function GetDetail(id As Integer) As ExpenseDetail
         Const sql As String =
-            "SELECT e.*, ec.name AS category_name, la.name AS account_name, la.account_type, COALESCE(pm.name, '') AS method_name, " &
+            "SELECT e.*, ec.name AS category_name, ec.can_capitalise, la.name AS account_name, la.account_type, COALESCE(pm.name, '') AS method_name, " &
+        "       b.amount_paid, b.pending_amount, b.balance, b.open_amount, b.payment_status, b.recorded_status, b.last_method_id, " &
+        "       COALESCE(fa.asset_no, '') AS asset_no, " &
+        "       (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 0) AS later_payments, " &
+        "       (SELECT COALESCE(SUM(p.amount), 0) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 1) AS initial_paid, " &
+        "       (SELECT MIN(p.payment_method_id) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 1) AS initial_method, " &
             "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(du.full_name, '') AS deleted_by_name, " &
             "       COALESCE(cu.full_name, '') AS created_by_name, COALESCE(uu.full_name, '') AS updated_by_name, " &
             "       COALESCE(o.transaction_no, '') AS duplicate_of_no, " &
@@ -334,7 +355,9 @@ Public NotInheritable Class ExpenseRepository
             "FROM expense_transactions e " &
             "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
             "JOIN ledger_accounts la ON la.id = ec.account_id " &
-            "LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
+            "JOIN v_expense_balances b ON b.expense_id = e.id " &
+            "LEFT JOIN payment_methods pm ON pm.id = b.last_method_id " &
+            "LEFT JOIN fixed_assets fa ON fa.expense_transaction_id = e.id " &
             "LEFT JOIN users vu ON vu.id = e.verified_by " &
             "LEFT JOIN users du ON du.id = e.deleted_by " &
             "LEFT JOIN users cu ON cu.id = e.created_by " &
@@ -367,10 +390,18 @@ Public NotInheritable Class ExpenseRepository
                         .UnitPrice = Convert.ToDecimal(r("unit_price")),
                         .TotalAmount = Convert.ToDecimal(r("total_amount")),
                         .AmountPaid = Convert.ToDecimal(r("amount_paid")),
+                        .PendingAmount = Convert.ToDecimal(r("pending_amount")),
                         .Balance = Convert.ToDecimal(r("balance")),
-                        .MethodId = If(IsDBNull(r("payment_method_id")), CType(Nothing, Integer?), Convert.ToInt32(r("payment_method_id"))),
+                        .OpenAmount = Convert.ToDecimal(r("open_amount")),
+                        .MethodId = NullableInt(r("last_method_id")),
                         .MethodName = Str(r("method_name")),
                         .PaymentStatus = Str(r("payment_status")),
+                        .RecordedStatus = Str(r("recorded_status")),
+                        .LaterPayments = Convert.ToInt32(r("later_payments")),
+                        .InitialPaid = Convert.ToDecimal(r("initial_paid")),
+                        .InitialMethodId = NullableInt(r("initial_method")),
+                        .AssetNo = Str(r("asset_no")),
+                        .CategoryCanCapitalise = Convert.ToBoolean(r("can_capitalise")),
                         .AttachmentPath = Str(r("attachment_path")),
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
                         .VerifiedBy = Str(r("verified_by_name")),
@@ -399,8 +430,34 @@ Public NotInheritable Class ExpenseRepository
         End Using
     End Function
 
+    ''' <summary>The bill's audit rows plus those of its payments (and of the fixed asset made from it), oldest first.</summary>
     Public Shared Function GetHistory(id As Integer) As List(Of AuditEntry)
-        Return AuditService.GetHistory(Table, id)
+        Const sql As String =
+            "SELECT id, created_at, COALESCE(username, '') AS username, action, COALESCE(description, '') AS description, " &
+            "       COALESCE(old_values, '') AS old_values, COALESCE(new_values, '') AS new_values " &
+            "FROM audit_log WHERE (table_name = 'expense_transactions' AND record_id = @id) " &
+            "   OR (table_name = 'expense_payments' AND record_id IN (SELECT p.id FROM expense_payments p WHERE p.expense_transaction_id = @id)) " &
+            "   OR (table_name = 'fixed_assets' AND record_id IN (SELECT fa.id FROM fixed_assets fa WHERE fa.expense_transaction_id = @id)) " &
+            "ORDER BY created_at, id"
+        Dim list As New List(Of AuditEntry)
+        Using conn = Db.GetConnection()
+            Using cmd As New MySqlCommand(sql, conn)
+                cmd.Parameters.AddWithValue("@id", id)
+                Using r = cmd.ExecuteReader()
+                    While r.Read()
+                        list.Add(New AuditEntry With {
+                            .Id = Convert.ToInt64(r("id")),
+                            .CreatedAt = Convert.ToDateTime(r("created_at")),
+                            .Username = Convert.ToString(r("username")),
+                            .Action = Convert.ToString(r("action")),
+                            .Description = Convert.ToString(r("description")),
+                            .OldValues = Convert.ToString(r("old_values")),
+                            .NewValues = Convert.ToString(r("new_values"))})
+                    End While
+                End Using
+            End Using
+        End Using
+        Return list
     End Function
 
     ''' <summary>Every adjustment of one expense, oldest first.</summary>
@@ -496,13 +553,21 @@ Public NotInheritable Class ExpenseRepository
 
     Private Shared Function LoadBookState(conn As MySqlConnection, tx As MySqlTransaction, id As Integer, lockRow As Boolean) As ExpenseBookState
         Dim sql As String =
-            "SELECT e.id, e.transaction_no, e.expense_name, e.expense_date, e.payment_status, e.total_amount, e.amount_paid, " &
+            "SELECT e.id, e.transaction_no, e.expense_name, e.expense_date, b.payment_status, e.total_amount, b.amount_paid, " &
             "       e.is_verified, e.is_duplicate, e.is_deleted, e.expense_category_id, pm.account_id AS method_account, " &
             "       (SELECT accounting_method FROM studio_settings WHERE id = 1) AS accounting_method, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
             "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
-            "FROM expense_transactions e LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
-            "WHERE e.id = @id" & If(lockRow, " FOR UPDATE", "")
+            "FROM expense_transactions e JOIN v_expense_balances b ON b.expense_id = e.id " &
+            "LEFT JOIN payment_methods pm ON pm.id = b.last_method_id " &
+            "WHERE e.id = @id"
+        If lockRow Then
+            ' Lock the bill row itself (the view is an aggregate, so it can't be locked through the join).
+            Using cmd As New MySqlCommand("SELECT id FROM expense_transactions WHERE id = @id FOR UPDATE", conn, tx)
+                cmd.Parameters.AddWithValue("@id", id)
+                If cmd.ExecuteScalar() Is Nothing Then Return Nothing
+            End Using
+        End If
         Dim st As ExpenseBookState
         Using cmd As New MySqlCommand(sql, conn, tx)
             cmd.Parameters.AddWithValue("@id", id)
@@ -671,10 +736,23 @@ Public NotInheritable Class ExpenseRepository
                         If s.IsVerified Then Throw New ExpenseActionException($"{s.TransactionNo} is already verified.")
                         Execute(conn, tx, "UPDATE expense_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
                                 "@u", Session.CurrentUser.Id, "@id", s.Id)
+                        ' The payment that came with the bill is checked with it (same receipt); later payments are verified on their own.
+                        Dim initial As List(Of ExpensePayment) = LoadPayments(conn, tx, s.Id).
+                            Where(Function(p) p.IsInitial AndAlso Not p.IsVoided AndAlso Not p.IsVerified).ToList()
+                        For Each p In initial
+                            If p.ClosedPeriodName.Length > 0 Then Continue For
+                            ExecuteAny(conn, tx, "UPDATE expense_payments SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                                       "@u", Session.CurrentUser.Id, "@id", p.Id)
+                            AuditService.Log(conn, tx, AuditService.Actions.Verify, ExpenseRules.PaymentTable, p.Id,
+                                             AuditService.Values("is_verified", False),
+                                             AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username),
+                                             $"Verified {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}) with the bill.")
+                        Next
+                        Dim paidText As String = If(initial.Count = 0, "", $" and its payment of {Formatters.Peso(initial.Sum(Function(p) p.Amount))}")
                         AuditService.Log(conn, tx, AuditService.Actions.Verify, Table, s.Id,
                                          AuditService.Values("is_verified", False),
                                          AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username, "verified_at", DateTime.Now),
-                                         $"Verified {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}): now counts in the totals.")
+                                         $"Verified {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}){paidText}: now counts in the totals.")
                     End Sub)
                 result.Done.Add(st.TransactionNo)
             Catch ex As ExpenseActionException
@@ -693,6 +771,10 @@ Public NotInheritable Class ExpenseRepository
             Sub(conn, tx, s)
                 If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted already.")
                 If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is already flagged as a likely duplicate.")
+                Dim asset As String = AssetNoOf(conn, tx, s.Id)
+                If asset IsNot Nothing Then
+                    Throw New ExpenseActionException($"{s.TransactionNo} was capitalised as fixed asset {asset}, so it can't be flagged as a duplicate.")
+                End If
                 If s.HasAdjustments Then
                     Throw New ExpenseActionException(
                         $"{s.TransactionNo} has journal adjustments. Reverse (or void) them in Journal Entries before flagging it as a duplicate.")
@@ -866,9 +948,9 @@ Public NotInheritable Class ExpenseRepository
                     Dim newId As Integer
                     Using cmd As New MySqlCommand(
                         "INSERT INTO expense_transactions (transaction_no, source, reference_no, expense_name, description, supplier_name, " &
-                        " expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, amount_paid, payment_method_id, " &
-                        " payment_status, attachment_path, is_verified, created_by, created_at) " &
-                        "VALUES (@no, 'Operating', @ref, @name, @desc, @payee, @cat, @date, @due, 1, @amt, @amt, @paid, @pm, @status, @att, 0, @u, NOW())",
+                        " expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, " &
+                        " attachment_path, is_verified, created_by, created_at) " &
+                        "VALUES (@no, 'Operating', @ref, @name, @desc, @payee, @cat, @date, @due, 1, @amt, @amt, @att, 0, @u, NOW())",
                         conn, tx)
                         cmd.Parameters.AddWithValue("@no", no)
                         cmd.Parameters.AddWithValue("@ref", NullIfEmpty(input.ReferenceNo))
@@ -879,9 +961,6 @@ Public NotInheritable Class ExpenseRepository
                         cmd.Parameters.AddWithValue("@date", d)
                         cmd.Parameters.AddWithValue("@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value))
                         cmd.Parameters.AddWithValue("@amt", input.Amount)
-                        cmd.Parameters.AddWithValue("@paid", paid)
-                        cmd.Parameters.AddWithValue("@pm", If(input.MethodId.HasValue, CObj(input.MethodId.Value), DBNull.Value))
-                        cmd.Parameters.AddWithValue("@status", input.PaymentStatus)
                         cmd.Parameters.AddWithValue("@att", If(stored Is Nothing, DBNull.Value, CObj(stored)))
                         cmd.Parameters.AddWithValue("@u", Session.CurrentUser.Id)
                         cmd.ExecuteNonQuery()
@@ -890,6 +969,11 @@ Public NotInheritable Class ExpenseRepository
                     AuditService.Log(conn, tx, AuditService.Actions.Add, Table, newId, Nothing,
                                      Snapshot(no, input, cat.Name, method, paid, stored),
                                      $"Added operating expense {no}: {input.ExpenseName.Trim()}, {cat.Name}, {Formatters.Peso(input.Amount)} ({input.PaymentStatus}).")
+                    ' What was paid when the bill was entered is its first payment (unverified, like the bill).
+                    If paid > 0D Then
+                        InsertPayment(conn, tx, newId, d, paid, input.MethodId, input.ReferenceNo, Nothing,
+                                      ExpenseRules.PaymentSourceLenSync, Nothing, isInitial:=True)
+                    End If
                     tx.Commit()
                     Return Tuple.Create(newId, no)
                 End Using
@@ -940,16 +1024,52 @@ Public NotInheritable Class ExpenseRepository
                         attachment = Nothing
                     End If
                     Dim paid As Decimal = PaidAmount(input)
+
+                    ' Payments: what was paid with the bill is its initial payment. Payments are never edited, so a
+                    ' change replaces it (old one voided, new one recorded). Once later payments exist the payment
+                    ' fields stay as they are (void or record payments from the Payments tab instead).
+                    Dim payments As List(Of ExpensePayment) = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided).ToList()
+                    Dim initial As List(Of ExpensePayment) = payments.Where(Function(p) p.IsInitial).ToList()
+                    Dim later As List(Of ExpensePayment) = payments.Where(Function(p) Not p.IsInitial).ToList()
+                    Dim oldPaid As Decimal = initial.Sum(Function(p) p.Amount)
+                    Dim oldMethod As Integer? = initial.Select(Function(p) p.MethodId).FirstOrDefault()
+                    Dim oldRef As String = If(initial.Select(Function(p) p.ReferenceNo).FirstOrDefault(), "")
+                    Dim newMethod As Integer? = If(paid > 0D, input.MethodId, CType(Nothing, Integer?))
+                    Dim newRef As String = If(paid > 0D, If(input.ReferenceNo, "").Trim(), "")
+                    Dim paymentChanged As Boolean = paid <> oldPaid OrElse
+                        (paid > 0D AndAlso (Not Nullable.Equals(newMethod, oldMethod) OrElse newRef <> oldRef OrElse
+                                             initial.Any(Function(p) p.PaymentDate <> newDate)))
+                    If later.Count > 0 Then
+                        If paid <> oldPaid OrElse (paid > 0D AndAlso Not Nullable.Equals(newMethod, oldMethod)) Then
+                            Throw New ExpenseActionException(
+                                $"{s.TransactionNo} has payments recorded after it was entered, so the payment fields can't be changed here. Use the Payments tab (void a payment or record a new one).")
+                        End If
+                        paymentChanged = False
+                        Dim earliest As Date = payments.Min(Function(p) p.PaymentDate)
+                        If newDate > earliest Then
+                            Throw New ExpenseActionException(
+                                $"{s.TransactionNo} has a payment dated {earliest.ToString("MMM d, yyyy", Formatters.Culture)}; the expense date can't be after it.")
+                        End If
+                        If input.Amount < payments.Sum(Function(p) p.Amount) Then
+                            Throw New ExpenseActionException(
+                                $"Payments of {Formatters.Peso(payments.Sum(Function(p) p.Amount))} are recorded against {s.TransactionNo}; the amount can't be less than that.")
+                        End If
+                    End If
+                    If paymentChanged Then
+                        For Each p In initial
+                            VoidPaymentRow(conn, tx, p, $"Replaced by edit of {s.TransactionNo}")
+                        Next
+                    End If
+
                     Execute(conn, tx,
                             "UPDATE expense_transactions SET reference_no = @ref, expense_name = @name, description = @desc, supplier_name = @payee, " &
                             "expense_category_id = @cat, expense_date = @date, due_date = @due, quantity = 1, unit_price = @amt, total_amount = @amt, " &
-                            "amount_paid = @paid, payment_method_id = @pm, payment_status = @status, attachment_path = @att, updated_by = @u " &
+                            "attachment_path = @att, updated_by = @u " &
                             "WHERE id = @id",
                             "@ref", NullIfEmpty(input.ReferenceNo), "@name", input.ExpenseName.Trim(), "@desc", NullIfEmpty(input.Description),
                             "@payee", NullIfEmpty(input.Payee), "@cat", cat.Id, "@date", newDate,
                             "@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value),
-                            "@amt", input.Amount, "@paid", paid, "@pm", If(input.MethodId.HasValue, CObj(input.MethodId.Value), DBNull.Value),
-                            "@status", input.PaymentStatus, "@att", If(String.IsNullOrEmpty(attachment), DBNull.Value, CObj(attachment)),
+                            "@amt", input.Amount, "@att", If(String.IsNullOrEmpty(attachment), DBNull.Value, CObj(attachment)),
                             "@u", Session.CurrentUser.Id, "@id", s.Id)
 
                     Dim now As Dictionary(Of String, Object) = Snapshot(s.TransactionNo, input, cat.Name, method, paid, attachment)
@@ -966,6 +1086,11 @@ Public NotInheritable Class ExpenseRepository
                     If newChanged.Count = 0 Then Throw New ExpenseActionException("Nothing was changed.")
                     AuditService.Log(conn, tx, AuditService.Actions.Edit, Table, s.Id, oldChanged, newChanged,
                                      $"Edited {s.TransactionNo}: changed {String.Join(", ", newChanged.Keys)}.")
+                    ' The replacement initial payment (after the bill's new date and amount are saved).
+                    If paymentChanged AndAlso paid > 0D Then
+                        InsertPayment(conn, tx, s.Id, newDate, paid, input.MethodId, input.ReferenceNo, Nothing,
+                                      ExpenseRules.PaymentSourceLenSync, Nothing, isInitial:=True)
+                    End If
                 End Sub)
         Catch
             If stored IsNot Nothing Then AttachmentService.TryDelete(stored)
@@ -994,8 +1119,11 @@ Public NotInheritable Class ExpenseRepository
 
     Private Shared Function LoadSnapshot(conn As MySqlConnection, tx As MySqlTransaction, id As Integer) As Dictionary(Of String, Object)
         Using cmd As New MySqlCommand(
-            "SELECT e.*, ec.name AS category_name, pm.name AS method_name FROM expense_transactions e " &
-            "JOIN expense_categories ec ON ec.id = e.expense_category_id LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id " &
+            "SELECT e.*, ec.name AS category_name, b.amount_paid + b.pending_amount AS paid_total, b.recorded_status, " &
+            "       (SELECT pm.name FROM expense_payments p JOIN payment_methods pm ON pm.id = p.payment_method_id " &
+            "         WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 ORDER BY p.is_initial DESC, p.id LIMIT 1) AS method_name " &
+            "FROM expense_transactions e " &
+            "JOIN expense_categories ec ON ec.id = e.expense_category_id JOIN v_expense_balances b ON b.expense_id = e.id " &
             "WHERE e.id = @id", conn, tx)
             cmd.Parameters.AddWithValue("@id", id)
             Using r = cmd.ExecuteReader()
@@ -1006,8 +1134,8 @@ Public NotInheritable Class ExpenseRepository
                     "expense_date", Convert.ToDateTime(r("expense_date")).Date,
                     "due_date", If(IsDBNull(r("due_date")), Nothing, CObj(Convert.ToDateTime(r("due_date")).Date)),
                     "total_amount", Convert.ToDecimal(r("total_amount")),
-                    "amount_paid", Convert.ToDecimal(r("amount_paid")),
-                    "payment_status", Str(r("payment_status")),
+                    "amount_paid", Convert.ToDecimal(r("paid_total")),
+                    "payment_status", Str(r("recorded_status")),
                     "payment_method", If(IsDBNull(r("method_name")), Nothing, Str(r("method_name"))),
                     "reference_no", Blank(Str(r("reference_no"))),
                     "paid_to", Blank(Str(r("supplier_name"))),
@@ -1037,6 +1165,259 @@ Public NotInheritable Class ExpenseRepository
 
 #End Region
 
+#Region "Payments against bills (Phase 7.5)"
+
+    Private Const PaymentSelect As String =
+        "SELECT p.id, p.payment_no, p.expense_transaction_id, p.payment_date, p.amount, p.payment_method_id, " &
+        "       COALESCE(pm.name, '') AS method_name, COALESCE(p.reference_no, '') AS reference_no, COALESCE(p.notes, '') AS notes, " &
+        "       p.source, p.is_initial, COALESCE(ru.full_name, '') AS recorded_by_name, p.recorded_at, " &
+        "       p.is_verified, COALESCE(vu.full_name, '') AS verified_by_name, p.verified_at, " &
+        "       p.is_voided, COALESCE(xu.full_name, '') AS voided_by_name, p.voided_at, COALESCE(p.void_reason, '') AS void_reason, " &
+        "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
+        "          AND p.payment_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
+        "FROM expense_payments p " &
+        "LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id " &
+        "LEFT JOIN users ru ON ru.id = p.recorded_by " &
+        "LEFT JOIN users vu ON vu.id = p.verified_by " &
+        "LEFT JOIN users xu ON xu.id = p.voided_by "
+
+    Private Shared Function ReadPayment(r As MySqlDataReader) As ExpensePayment
+        Return New ExpensePayment With {
+            .Id = Convert.ToInt32(r("id")),
+            .PaymentNo = Convert.ToString(r("payment_no")),
+            .ExpenseId = Convert.ToInt32(r("expense_transaction_id")),
+            .PaymentDate = Convert.ToDateTime(r("payment_date")).Date,
+            .Amount = Convert.ToDecimal(r("amount")),
+            .MethodId = NullableInt(r("payment_method_id")),
+            .MethodName = Convert.ToString(r("method_name")),
+            .ReferenceNo = Convert.ToString(r("reference_no")),
+            .Notes = Convert.ToString(r("notes")),
+            .Source = Convert.ToString(r("source")),
+            .IsInitial = Convert.ToBoolean(r("is_initial")),
+            .RecordedBy = Convert.ToString(r("recorded_by_name")),
+            .RecordedAt = Convert.ToDateTime(r("recorded_at")),
+            .IsVerified = Convert.ToBoolean(r("is_verified")),
+            .VerifiedBy = Convert.ToString(r("verified_by_name")),
+            .VerifiedAt = NullableDateTime(r("verified_at")),
+            .IsVoided = Convert.ToBoolean(r("is_voided")),
+            .VoidedBy = Convert.ToString(r("voided_by_name")),
+            .VoidedAt = NullableDateTime(r("voided_at")),
+            .VoidReason = Convert.ToString(r("void_reason")),
+            .ClosedPeriodName = Str(r("closed_period"))}
+    End Function
+
+    Private Shared Function LoadPayments(conn As MySqlConnection, tx As MySqlTransaction, expenseId As Integer) As List(Of ExpensePayment)
+        Dim list As New List(Of ExpensePayment)
+        Using cmd As New MySqlCommand(PaymentSelect & "WHERE p.expense_transaction_id = @id ORDER BY p.payment_date, p.id", conn, tx)
+            cmd.Parameters.AddWithValue("@id", expenseId)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    list.Add(ReadPayment(r))
+                End While
+            End Using
+        End Using
+        Return list
+    End Function
+
+    ''' <summary>Every payment of one bill (voided ones too), oldest first.</summary>
+    Public Shared Function GetPayments(expenseId As Integer) As List(Of ExpensePayment)
+        Using conn = Db.GetConnection()
+            Return LoadPayments(conn, Nothing, expenseId)
+        End Using
+    End Function
+
+    ''' <summary>Inserts one payment row with the next PAY- number (unverified). Returns its id and number.</summary>
+    Friend Shared Function InsertPayment(conn As MySqlConnection, tx As MySqlTransaction, expenseId As Integer, paymentDate As Date,
+                                         amount As Decimal, methodId As Integer?, referenceNo As String, notes As String,
+                                         source As String, sourceRef As String, isInitial As Boolean) As Tuple(Of Integer, String)
+        Dim no As String = IntegrationService.NextNumber(conn, tx, "PAY")
+        Using cmd As New MySqlCommand(
+            "INSERT INTO expense_payments (payment_no, expense_transaction_id, payment_date, amount, payment_method_id, reference_no, notes, " &
+            " source, source_ref, is_initial, recorded_by, recorded_at) " &
+            "VALUES (@no, @exp, @d, @amt, @pm, @ref, @notes, @src, @sref, @init, @u, NOW())", conn, tx)
+            cmd.Parameters.AddWithValue("@no", no)
+            cmd.Parameters.AddWithValue("@exp", expenseId)
+            cmd.Parameters.AddWithValue("@d", paymentDate.Date)
+            cmd.Parameters.AddWithValue("@amt", amount)
+            cmd.Parameters.AddWithValue("@pm", If(methodId.HasValue, CObj(methodId.Value), DBNull.Value))
+            cmd.Parameters.AddWithValue("@ref", NullIfEmpty(referenceNo))
+            cmd.Parameters.AddWithValue("@notes", NullIfEmpty(notes))
+            cmd.Parameters.AddWithValue("@src", source)
+            cmd.Parameters.AddWithValue("@sref", NullIfEmpty(sourceRef))
+            cmd.Parameters.AddWithValue("@init", If(isInitial, 1, 0))
+            cmd.Parameters.AddWithValue("@u", If(Session.IsLoggedIn, CObj(Session.CurrentUser.Id), DBNull.Value))
+            cmd.ExecuteNonQuery()
+            Dim id As Integer = CInt(cmd.LastInsertedId)
+            AuditService.Log(conn, tx, AuditService.Actions.RecordPayment, ExpenseRules.PaymentTable, id, Nothing,
+                             AuditService.Values("payment_no", no, "expense_id", expenseId, "payment_date", paymentDate.Date, "amount", amount,
+                                                 "payment_method_id", methodId, "reference_no", Blank(referenceNo), "source", source,
+                                                 "is_initial", isInitial, "is_verified", False),
+                             $"Recorded payment {no} of {Formatters.Peso(amount)} dated {paymentDate.ToString("MMM d, yyyy", Formatters.Culture)}" &
+                             If(isInitial, " (paid with the bill).", "."))
+            Return Tuple.Create(id, no)
+        End Using
+    End Function
+
+    Private Shared Sub VoidPaymentRow(conn As MySqlConnection, tx As MySqlTransaction, p As ExpensePayment, reason As String)
+        If p.ClosedPeriodName.Length > 0 Then
+            Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("Payment " & p.PaymentNo, p.PaymentDate, p.ClosedPeriodName, "voided"))
+        End If
+        Execute(conn, tx,
+                "UPDATE expense_payments SET is_voided = 1, voided_by = @u, voided_at = NOW(), void_reason = @why WHERE id = @id AND is_voided = 0",
+                "@u", Session.CurrentUser.Id, "@why", reason, "@id", p.Id)
+        AuditService.Log(conn, tx, AuditService.Actions.Void, ExpenseRules.PaymentTable, p.Id,
+                         AuditService.Values("is_voided", False, "is_verified", p.IsVerified),
+                         AuditService.Values("is_voided", True, "voided_by", Session.CurrentUser.Username, "void_reason", reason),
+                         $"Voided payment {p.PaymentNo} ({Formatters.Peso(p.Amount)}): {reason}")
+    End Sub
+
+    ''' <summary>Checks a new payment's own fields; returns the problem (written for the user) or Nothing.</summary>
+    Public Shared Function ValidatePayment(input As ExpensePaymentInput, requiresReference As Boolean, today As Date) As String
+        If input Is Nothing Then Return "Nothing to save."
+        If input.Amount <= 0D Then Return "Type the amount paid (more than ₱0.00)."
+        If input.Amount > ExpenseRules.MaxAmount Then Return "The amount is too large."
+        If Decimal.Round(input.Amount, 2) <> input.Amount Then Return "Amounts can have at most 2 decimal places."
+        If input.PaymentDate.Date > today.Date Then Return "The payment date can't be in the future."
+        If Not input.MethodId.HasValue Then Return "Choose how it was paid (payment method)."
+        Dim ref As String = If(input.ReferenceNo, "").Trim()
+        If requiresReference AndAlso ref.Length = 0 Then Return "Type the reference no. (this payment method needs one)."
+        If ref.Length > ExpenseRules.MaxReferenceLength Then Return $"The reference no. can be up to {ExpenseRules.MaxReferenceLength} characters."
+        If If(input.Notes, "").Trim().Length > ExpenseRules.MaxPaymentNotesLength Then
+            Return $"The notes can be up to {ExpenseRules.MaxPaymentNotesLength} characters."
+        End If
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' Records a payment against a bill (Admin and Staff). It starts unverified and counts (paid, balance,
+    ''' payables, cash-basis expenses) once someone verifies it. Returns the new PAY- number.
+    ''' </summary>
+    Public Shared Function RecordPayment(input As ExpensePaymentInput) As String
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        If input Is Nothing Then Throw New ExpenseActionException("Nothing to save.")
+        Dim d As Date = input.PaymentDate.Date
+        Try
+            Using conn = Db.GetConnection()
+                Using tx = conn.BeginTransaction()
+                    Dim s As RowState = LockRow(conn, tx, input.ExpenseId)
+                    If s Is Nothing Then Throw New ExpenseActionException("This record no longer exists. Press F5 to reload the list.")
+                    Dim requiresRef As Boolean = False
+                    If input.MethodId.HasValue Then
+                        Using cmd As New MySqlCommand("SELECT requires_reference FROM payment_methods WHERE id = @id", conn, tx)
+                            cmd.Parameters.AddWithValue("@id", input.MethodId.Value)
+                            Dim v As Object = cmd.ExecuteScalar()
+                            If v Is Nothing OrElse IsDBNull(v) Then Throw New ExpenseActionException("The chosen payment method no longer exists. Choose another one.")
+                            requiresRef = Convert.ToBoolean(v)
+                        End Using
+                    End If
+                    Dim problem As String = ValidatePayment(input, requiresRef, Date.Today)
+                    If problem IsNot Nothing Then Throw New ExpenseActionException(problem)
+                    If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; payments can't be recorded against it.")
+                    If s.IsDuplicate Then
+                        Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate. Record the payment against the real bill (or unflag this one first).")
+                    End If
+                    If d < s.ExpenseDate Then
+                        Throw New ExpenseActionException($"The payment can't be dated before the bill ({s.ExpenseDate.ToString("MMM d, yyyy", Formatters.Culture)}).")
+                    End If
+                    Dim closed As String = AccountingPeriods.ClosedPeriodName(conn, tx, d)
+                    If closed IsNot Nothing Then
+                        Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("This payment", d, closed, "recorded there") & " Use a date in an open period.")
+                    End If
+                    Dim recorded As Decimal = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided).Sum(Function(p) p.Amount)
+                    Dim open As Decimal = s.TotalAmount - recorded
+                    If open <= 0D Then Throw New ExpenseActionException($"{s.TransactionNo} is fully paid already (payments of {Formatters.Peso(recorded)} are recorded).")
+                    If input.Amount > open Then
+                        Throw New ExpenseActionException($"Only {Formatters.Peso(open)} is left to pay on {s.TransactionNo}. Type that amount or less.")
+                    End If
+                    Dim result As Tuple(Of Integer, String) = InsertPayment(conn, tx, s.Id, d, input.Amount, input.MethodId, input.ReferenceNo,
+                                                                            input.Notes, ExpenseRules.PaymentSourceLenSync, Nothing, isInitial:=False)
+                    tx.Commit()
+                    Return result.Item2
+                End Using
+            End Using
+        Catch ex As MySqlException When ex.Number = 1644
+            Throw New ExpenseActionException(ex.Message)
+        End Try
+    End Function
+
+    ''' <summary>Runs one change on a payment: locks it (and its bill), checks it exists, commits.</summary>
+    Private Shared Function RunPaymentAction(paymentId As Integer, work As Action(Of MySqlConnection, MySqlTransaction, ExpensePayment, RowState)) As ExpensePayment
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        Try
+            Using conn = Db.GetConnection()
+                Using tx = conn.BeginTransaction()
+                    Dim expenseId As Object
+                    Using cmd As New MySqlCommand("SELECT expense_transaction_id FROM expense_payments WHERE id = @id", conn, tx)
+                        cmd.Parameters.AddWithValue("@id", paymentId)
+                        expenseId = cmd.ExecuteScalar()
+                    End Using
+                    If expenseId Is Nothing OrElse IsDBNull(expenseId) Then Throw New ExpenseActionException("This payment no longer exists. Reload the details.")
+                    Dim s As RowState = LockRow(conn, tx, Convert.ToInt32(expenseId))
+                    Dim p As ExpensePayment
+                    Using cmd As New MySqlCommand(PaymentSelect & "WHERE p.id = @id FOR UPDATE", conn, tx)
+                        cmd.Parameters.AddWithValue("@id", paymentId)
+                        Using r = cmd.ExecuteReader()
+                            r.Read()
+                            p = ReadPayment(r)
+                        End Using
+                    End Using
+                    work(conn, tx, p, s)
+                    tx.Commit()
+                    Return p
+                End Using
+            End Using
+        Catch ex As MySqlException When ex.Number = 1644
+            Throw New ExpenseActionException(ex.Message)
+        End Try
+    End Function
+
+    ''' <summary>Verifies payments (Admin and Staff). Ones that can't be verified are listed in Refused with the reason.</summary>
+    Public Shared Function VerifyPayments(paymentIds As IEnumerable(Of Integer)) As ExpenseActionResult
+        Dim result As New ExpenseActionResult()
+        For Each id In paymentIds.Distinct()
+            Try
+                Dim done As ExpensePayment = RunPaymentAction(id,
+                    Sub(conn, tx, p, s)
+                        If p.IsVoided Then Throw New ExpenseActionException($"{p.PaymentNo} was voided; it can't be verified.")
+                        If p.IsVerified Then Throw New ExpenseActionException($"{p.PaymentNo} is already verified.")
+                        If p.ClosedPeriodName.Length > 0 Then
+                            Throw New ExpenseActionException(AccountingPeriods.ClosedMessage(p.PaymentNo, p.PaymentDate, p.ClosedPeriodName, "verified"))
+                        End If
+                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; its payments can't be verified.")
+                        If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate; its payments can't be verified.")
+                        Execute(conn, tx, "UPDATE expense_payments SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                                "@u", Session.CurrentUser.Id, "@id", p.Id)
+                        AuditService.Log(conn, tx, AuditService.Actions.Verify, ExpenseRules.PaymentTable, p.Id,
+                                         AuditService.Values("is_verified", False),
+                                         AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username, "verified_at", DateTime.Now),
+                                         $"Verified payment {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}): now counts as paid.")
+                    End Sub)
+                result.Done.Add(done.PaymentNo)
+            Catch ex As ExpenseActionException
+                result.Refused.Add(ex.Message)
+            End Try
+        Next
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' Voids a payment (ADMIN ONLY, with a reason). The row stays (payments are never deleted); it stops
+    ''' counting everywhere.
+    ''' </summary>
+    Public Shared Sub VoidPayment(paymentId As Integer, reason As String)
+        RequireAdmin("void payments", paymentId, "Only the administrator (owner) can void payments.")
+        Dim why As String = If(reason, "").Trim()
+        If why.Length = 0 Then Throw New ExpenseActionException("Type the reason for voiding this payment.")
+        If why.Length > 255 Then why = why.Substring(0, 255)
+        RunPaymentAction(paymentId,
+            Sub(conn, tx, p, s)
+                If p.IsVoided Then Throw New ExpenseActionException($"{p.PaymentNo} was voided already.")
+                VoidPaymentRow(conn, tx, p, why)
+            End Sub)
+    End Sub
+
+#End Region
+
 #Region "Adjust (admin): Draft journal entry + expense_adjustments row"
 
     ''' <summary>
@@ -1063,6 +1444,13 @@ Public NotInheritable Class ExpenseRepository
                         Throw New ExpenseActionException(
                             $"{st.TransactionNo} isn't verified yet, so it isn't in the books. Check it and verify it first (an unverified operating expense can simply be edited).")
                     End If
+                    Using cmd As New MySqlCommand("SELECT asset_no FROM fixed_assets WHERE expense_transaction_id = @id", conn, tx)
+                        cmd.Parameters.AddWithValue("@id", st.Id)
+                        Dim asset As Object = cmd.ExecuteScalar()
+                        If asset IsNot Nothing AndAlso Not IsDBNull(asset) Then
+                            Throw New ExpenseActionException($"{st.TransactionNo} was capitalised as fixed asset {asset}; it is no longer an expense, so it can't be adjusted here.")
+                        End If
+                    End Using
                     If st.DraftAdjustments > 0 Then
                         Throw New ExpenseActionException($"{st.TransactionNo} already has an adjustment waiting to be posted. Post or void it in Journal Entries first.")
                     End If
@@ -1215,6 +1603,24 @@ Public NotInheritable Class ExpenseRepository
             End Using
         End Using
         Return Nothing
+    End Function
+
+    ''' <summary>The FA- number of the fixed asset made from this expense, or Nothing.</summary>
+    Private Shared Function AssetNoOf(conn As MySqlConnection, tx As MySqlTransaction, expenseId As Integer) As String
+        Using cmd As New MySqlCommand("SELECT asset_no FROM fixed_assets WHERE expense_transaction_id = @id", conn, tx)
+            cmd.Parameters.AddWithValue("@id", expenseId)
+            Dim v As Object = cmd.ExecuteScalar()
+            Return If(v Is Nothing OrElse IsDBNull(v), Nothing, Convert.ToString(v))
+        End Using
+    End Function
+
+    Private Shared Function ExecuteAny(conn As MySqlConnection, tx As MySqlTransaction, sql As String, ParamArray pairs As Object()) As Integer
+        Using cmd As New MySqlCommand(sql, conn, tx)
+            For i As Integer = 0 To pairs.Length - 2 Step 2
+                cmd.Parameters.AddWithValue(Convert.ToString(pairs(i), CultureInfo.InvariantCulture), pairs(i + 1))
+            Next
+            Return cmd.ExecuteNonQuery()
+        End Using
     End Function
 
     Private Shared Sub Execute(conn As MySqlConnection, tx As MySqlTransaction, sql As String, ParamArray pairs As Object())

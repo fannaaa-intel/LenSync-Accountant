@@ -24,6 +24,12 @@ Imports LenSyncAccounting
 '                                                                    Financial Reports: Generate (this month by default);
 '                                                                    saved = reopen it from history; line / excluded /
 '                                                                    history = capture that dialog instead
+'   assets[:asset=<FA no.>][:menu]                                   Fixed Assets (admin)
+'   payment[:<no.>]                                                  Record payment dialog (default: first verified bill with something to pay)
+'   capitalise:<no.>[:threshold=<amount>]                            Capitalise dialog (threshold is set for the dialog, then restored)
+'   depreciation[:ahead=<months>]                                    Post depreciation dialog, as if today were <months> later
+'   asset:<FA no.>[:<tab 0-2>]                                       Fixed asset details dialog
+'   dispose:<FA no.>                                                 Dispose dialog
 '   screen:<AppScreen>                                               any other screen (placeholders)
 ' Flags on income / expenses / journal: panel (Filters panel open), menu (Export menu open).
 Module Render
@@ -131,7 +137,14 @@ Module Render
                 If HasFlag("breakdowns") Then rev.ShowBreakdowns = True
                 AddHandler rev.DataLoaded, AddressOf IncomeLoaded
             Case "expenses"
-                _main.Navigate(AppScreen.Expenses, Nothing)
+                Dim ectx As String = Nothing
+                Dim ectxPart As String = _target.FirstOrDefault(Function(t) t.StartsWith("ctx=", StringComparison.OrdinalIgnoreCase))
+                If ectxPart IsNot Nothing Then
+                    Dim f As FieldInfo = GetType(NavContexts).GetField(ectxPart.Substring(4))
+                    If f Is Nothing Then Fail("unknown context " & ectxPart)
+                    ectx = CStr(f.GetValue(Nothing))
+                End If
+                _main.Navigate(AppScreen.Expenses, ectx)
                 Dim ex As ucExpenses = TryCast(_main.CurrentView, ucExpenses)
                 If ex Is Nothing Then Fail("Expenses did not open")
                 Dim tabPart As String = _target.FirstOrDefault(Function(t) t.StartsWith("tab=", StringComparison.OrdinalIgnoreCase))
@@ -168,6 +181,48 @@ Module Render
                 Dim row As ExpenseRow = FindExpense(Part(1), Function(r) r.CanAdjust AndAlso r.IsOperating)
                 Dim dlg As New frmExpenseAdjustment(row.Id)
                 ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "assets"
+                _main.Navigate(AppScreen.FixedAssets, Nothing)
+                Dim fa As ucFixedAssets = TryCast(_main.CurrentView, ucFixedAssets)
+                If fa Is Nothing Then Fail("Fixed Assets did not open")
+                AddHandler fa.DataLoaded,
+                    Sub()
+                        Console.WriteLine($"fixed assets={fa.Assets.Count}: " & String.Join(" | ", fa.Assets.Select(Function(a) $"{a.AssetNo} {a.BookValue}")))
+                        Dim pick As String = Flag("asset")
+                        If pick IsNot Nothing AndAlso Not fa.SelectAsset(pick) Then Fail("no asset " & pick)
+                        Later(Sub()
+                                  Application.DoEvents()
+                                  CaptureStage()
+                              End Sub, 1500)
+                    End Sub
+            Case "payment"
+                Dim row As ExpenseRow = FindExpense(Part(1), Function(r) r.CanRecordPayment AndAlso r.IsVerified AndAlso r.AmountPaid > 0D)
+                Dim dlg As New frmRecordPayment(row.Id)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "capitalise"
+                Dim row As ExpenseRow = FindExpense(Part(1), Nothing)
+                Dim threshold As String = Flag("threshold")
+                Dim before As Decimal = 0D
+                If threshold IsNot Nothing Then
+                    before = SetThreshold(Decimal.Parse(threshold, Globalization.CultureInfo.InvariantCulture))
+                End If
+                Dim dlg As New frmCapitaliseExpense(row.Id)
+                If threshold IsNot Nothing Then AddHandler dlg.DataLoaded, Sub() SetThreshold(before)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "depreciation"
+                Dim ahead As Integer = If(Flag("ahead") Is Nothing, 0, Integer.Parse(Flag("ahead")))
+                Dim dlg As New frmPostDepreciation(Nothing, Date.Today.AddMonths(ahead))
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "asset", "dispose"
+                Dim a As FixedAssetRow = FixedAssetRepository.LoadPage(Date.Today).Assets.FirstOrDefault(Function(x) x.AssetNo = Part(1))
+                If a Is Nothing Then Fail("no asset " & Part(1))
+                If _target(0) = "asset" Then
+                    Dim dlg As New frmFixedAssetDetails(a.Id, If(Part(2).Length > 0, Integer.Parse(Part(2)), 0))
+                    ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+                Else
+                    Dim dlg As New frmDisposeAsset(a)
+                    ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
+                End If
             Case "screen"
                 Later(Sub()
                           StartMessageCloser()
@@ -317,6 +372,22 @@ Module Render
     End Sub
 
     ''' <summary>An expense row by number, or the first (newest) row that matches the predicate.</summary>
+    ''' <summary>Sets studio_settings.capitalisation_threshold (test database only); returns the old value.</summary>
+    Private Function SetThreshold(value As Decimal) As Decimal
+        Using conn = Db.GetConnection()
+            Dim old As Decimal
+            Using cmd As New MySql.Data.MySqlClient.MySqlCommand("SELECT capitalisation_threshold FROM studio_settings WHERE id = 1", conn)
+                old = Convert.ToDecimal(cmd.ExecuteScalar())
+            End Using
+            Using cmd As New MySql.Data.MySqlClient.MySqlCommand("UPDATE studio_settings SET capitalisation_threshold = @v WHERE id = 1", conn)
+                cmd.Parameters.AddWithValue("@v", value)
+                cmd.ExecuteNonQuery()
+            End Using
+            Console.WriteLine($"  capitalisation threshold {old} → {value}")
+            Return old
+        End Using
+    End Function
+
     Private Function FindExpense(no As String, pick As Func(Of ExpenseRow, Boolean)) As ExpenseRow
         Dim rows As Collections.Generic.List(Of ExpenseRow) = ExpenseRepository.LoadRows(New ExpenseFilter With {
             .FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo, .Search = If(no, "")})

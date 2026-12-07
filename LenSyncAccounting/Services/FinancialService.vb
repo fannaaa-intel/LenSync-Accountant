@@ -24,7 +24,10 @@ Public NotInheritable Class FinancialService
 
 #Region "Basis"
 
-    ''' <summary>Accrual needs data LenSync doesn't have yet (REPORT_RULES.md §3).</summary>
+    ''' <summary>
+    ''' Accrual needs revenue data LenSync doesn't have yet (REPORT_RULES.md §3). Expenses are ready for it
+    ''' (ReportRules.ExpenseFactsSql(Accrual)); since Phase 7.5 cash-basis expenses are dated by their payments.
+    ''' </summary>
     Public Const AccrualAvailable As Boolean = False
 
     Public Const AccrualUnavailableNote As String =

@@ -484,10 +484,10 @@ Public NotInheritable Class IntegrationService
                 Const insertSql As String =
                     "INSERT INTO expense_transactions " &
                     " (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name, supplier_id, supplier_name, " &
-                    "  expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, amount_paid, payment_method_id, " &
-                    "  payment_status, is_verified, is_duplicate, duplicate_of_id, duplicate_note, notes, created_by, created_at) " &
-                    "VALUES (@no, @src, @ref, @ipid, @refno, @name, @sup, @supname, @cat, @date, @due, @qty, @unit, @total, @paid, @pm, " &
-                    "        @status, 0, @dup, @dupof, @dupnote, @notes, @by, NOW())"
+                    "  expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, " &
+                    "  is_verified, is_duplicate, duplicate_of_id, duplicate_note, notes, created_by, created_at) " &
+                    "VALUES (@no, @src, @ref, @ipid, @refno, @name, @sup, @supname, @cat, @date, @due, @qty, @unit, @total, " &
+                    "        0, @dup, @dupof, @dupnote, @notes, @by, NOW())"
                 Dim newId As Long
                 Using cmd As New MySqlCommand(insertSql, conn, tx)
                     cmd.Parameters.AddWithValue("@no", no)
@@ -504,9 +504,6 @@ Public NotInheritable Class IntegrationService
                     cmd.Parameters.AddWithValue("@qty", p.Quantity)
                     cmd.Parameters.AddWithValue("@unit", p.UnitPrice)
                     cmd.Parameters.AddWithValue("@total", p.TotalAmount)
-                    cmd.Parameters.AddWithValue("@paid", p.AmountPaid)
-                    cmd.Parameters.AddWithValue("@pm", DbValue(methodId))
-                    cmd.Parameters.AddWithValue("@status", p.PaymentStatus)
                     cmd.Parameters.AddWithValue("@dup", If(dup Is Nothing, 0, 1))
                     cmd.Parameters.AddWithValue("@dupof", If(dup Is Nothing, DBNull.Value, CObj(dup.Item1)))
                     cmd.Parameters.AddWithValue("@dupnote", If(dupNote Is Nothing, DBNull.Value, CObj(dupNote)))
@@ -515,6 +512,13 @@ Public NotInheritable Class IntegrationService
                     cmd.ExecuteNonQuery()
                     newId = cmd.LastInsertedId
                 End Using
+                ' What Inventory says was paid becomes the bill's first payment: dated the purchase date, linked to
+                ' the purchase's reference (never imported twice). Later payments are recorded in LenSync.
+                Dim paid As Decimal = Math.Min(p.AmountPaid, p.TotalAmount)
+                If paid > 0D Then
+                    ExpenseRepository.InsertPayment(conn, tx, CInt(newId), p.PurchaseDate, paid, methodId, Nothing, Nothing,
+                                                    ExpenseRules.PaymentSourceInventory, p.SourceRef, isInitial:=True)
+                End If
 
                 Dim description As String = $"Imported {no} from Inventory {p.SourceRef}: {p.PurchaseRefNo}, {p.SupplierName}, " &
                                             $"{p.ItemDescription}, {Formatters.Peso(p.TotalAmount)}" &

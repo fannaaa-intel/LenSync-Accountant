@@ -21,11 +21,13 @@ Public Class ucExpenses
     Public Event CloseRequested As EventHandler
     ''' <summary>Journal Entries was pressed (administrator).</summary>
     Public Event JournalRequested As EventHandler
+    ''' <summary>Fixed Assets was pressed (administrators).</summary>
+    Public Event FixedAssetsRequested As EventHandler
     Public Event DataLoaded As EventHandler
 
     Private Shared ReadOnly PresetNames As String() =
         {"Today", "This week", "This month", "This year (fiscal)", "Last 30 days", "All dates", "Custom"}
-    Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance"}
+    Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance", "Payment to verify"}
     Private Shared ReadOnly ReviewNames As String() = {"All reviews", "Unverified", "Verified", "Duplicates", "Deleted"}
     Private Shared ReadOnly SourceNames As String() = {"All expenses", "Inventory purchases", "Operating expenses"}
     Private Const AllCategories As String = "All categories"
@@ -58,6 +60,7 @@ Public Class ucExpenses
     Private ReadOnly btnAdd As New RoundedButton()
     Private ReadOnly btnRefresh As New RoundedButton()
     Private ReadOnly btnJournal As New RoundedButton()   ' administrators only
+    Private ReadOnly btnAssets As New RoundedButton()    ' administrators only
     Private ReadOnly btnExport As New RoundedButton()    ' opens mnuExport (Export, Print)
 
     Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
@@ -97,6 +100,9 @@ Public Class ucExpenses
     Private mnuFlag As ToolStripMenuItem
     Private mnuEdit As ToolStripMenuItem                 ' administrators only
     Private mnuAdjust As ToolStripMenuItem               ' administrators only
+    Private mnuCapitalise As ToolStripMenuItem           ' administrators only
+    Private mnuPay As ToolStripMenuItem
+    Private mnuPayments As ToolStripMenuItem
     Private mnuDelete As ToolStripMenuItem               ' administrators only
     Private _menuFromGrid As Boolean
     Private _selectionRight As Integer
@@ -224,6 +230,8 @@ Public Class ucExpenses
         btnRefresh.IconGlyph = Icons.Refresh
         SetupButton(btnJournal, "Journal Entries", RoundedButtonStyle.Secondary, "Administrator: post, reverse or void adjustment entries")
         btnJournal.IconGlyph = Icons.Journal
+        SetupButton(btnAssets, "Fixed Assets", RoundedButtonStyle.Secondary, "Administrator: capitalised equipment and monthly depreciation")
+        btnAssets.IconGlyph = Icons.Camera
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the list")
         btnExport.IconGlyph = Icons.Download
         btnExport.ShowChevron = True
@@ -236,16 +244,18 @@ Public Class ucExpenses
         AddHandler btnAdd.Click, Sub(s, e) AddExpense()
         AddHandler btnRefresh.Click, Sub(s, e) RunRefresh()
         AddHandler btnJournal.Click, Sub(s, e) OpenJournal()
+        AddHandler btnAssets.Click, Sub(s, e) OpenFixedAssets()
         AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
 
         btnJournal.Visible = _isAdmin
+        btnAssets.Visible = _isAdmin
 
         ntcNotice.Visible = False
         ntcNotice.Cursor = Cursors.Hand
         tips.SetToolTip(ntcNotice, "Click to dismiss")
         AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
 
-        pnlPage.Controls.AddRange(New Control() {btnAdd, btnRefresh, btnJournal, btnExport, ntcNotice})
+        pnlPage.Controls.AddRange(New Control() {btnAdd, btnRefresh, btnJournal, btnAssets, btnExport, ntcNotice})
     End Sub
 
     Private Sub SetupButton(b As RoundedButton, text As String, style As RoundedButtonStyle, tip As String)
@@ -396,12 +406,18 @@ Public Class ucExpenses
         mnuSource = ThemedMenu.AddItem(mnuActions, "Inventory record", Icons.Copy, Sub() OpenDetails(ExpenseDetailsTab.Source))
         mnuHistory = ThemedMenu.AddItem(mnuActions, "History", Icons.Journal, Sub() OpenDetails(ExpenseDetailsTab.History))
         ThemedMenu.AddSeparator(mnuActions)
+        mnuPay = ThemedMenu.AddItem(mnuActions, "Record payment…", Icons.Wallet, Sub() RecordPaymentSelected())
+        mnuPayments = ThemedMenu.AddItem(mnuActions, "Payments", Icons.CheckList, Sub() OpenDetails(ExpenseDetailsTab.Payments))
+        mnuPay.ToolTipText = "Record a payment against this bill (partial payments are fine)"
+        mnuPayments.ToolTipText = "Every payment of this bill: verify or void them"
+        ThemedMenu.AddSeparator(mnuActions)
         mnuFlag = ThemedMenu.AddItem(mnuActions, "Flag as duplicate…", Icons.Warning, Sub() FlagOrUnflagSelected())
         ThemedMenu.AddSeparator(mnuActions)
         mnuEdit = ThemedMenu.AddItem(mnuActions, "Edit…", Icons.Document, Sub() EditSelected())
         mnuAdjust = ThemedMenu.AddItem(mnuActions, "Adjust…", Icons.Journal, Sub() AdjustSelected())
+        mnuCapitalise = ThemedMenu.AddItem(mnuActions, "Capitalise as fixed asset…", Icons.Camera, Sub() CapitaliseSelected())
         mnuDelete = ThemedMenu.AddItem(mnuActions, "Delete…", Icons.Clear, Sub() DeleteSelected(), danger:=True)
-        For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuDelete}
+        For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuCapitalise, mnuDelete}
             m.Available = _isAdmin
         Next
         mnuHistory.ToolTipText = "Who added, verified, flagged or adjusted it, and when"
@@ -411,7 +427,7 @@ Public Class ucExpenses
             Sub(s, e)
                 mnuDetails.Available = _menuFromGrid
                 mnuVerify.Available = _menuFromGrid
-                For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuDelete}
+                For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuCapitalise, mnuDelete}
                     m.Available = _isAdmin
                 Next
                 ThemedMenu.TidySeparators(mnuActions)
@@ -512,7 +528,7 @@ Public Class ucExpenses
     End Sub
 
     Private Sub ArrangeTabOrder()
-        Dim order As Control() = {btnAdd, btnRefresh, btnJournal, btnExport, bandSummary, stripTotals, card}
+        Dim order As Control() = {btnAdd, btnRefresh, btnJournal, btnAssets, btnExport, bandSummary, stripTotals, card}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -543,7 +559,12 @@ Public Class ucExpenses
         ElseIf NavContexts.Is(c, NavContexts.PayablesTile) OrElse NavContexts.Is(c, NavContexts.UnpaidSupplierBills) Then
             cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing every bill with something still owed, from all dates (the Payables amount).")
+            ShowNotice(MessageKind.Info, "Showing every verified bill with something still owed, from all dates (the Payables amount).")
+        ElseIf NavContexts.Is(c, NavContexts.PaymentsToVerify) Then
+            cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.PaymentToVerify)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing bills with a payment that isn't verified yet, from all dates. Open Payments (right-click), " &
+                                         "check each payment against its receipt and verify it.")
         ElseIf NavContexts.Is(c, NavContexts.ExpensesTile) Then
             Dim p As DashboardPeriod? = NavContexts.PeriodOf(c)
             If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)
@@ -628,8 +649,8 @@ Public Class ucExpenses
         Dim bh As Integer = Dpi(FieldHeight96)
 
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnExport, btnJournal, btnRefresh, btnAdd}
-            If b Is btnJournal AndAlso Not _isAdmin Then Continue For
+        For Each b In New RoundedButton() {btnExport, btnAssets, btnJournal, btnRefresh, btnAdd}
+            If (b Is btnJournal OrElse b Is btnAssets) AndAlso Not _isAdmin Then Continue For
             Dim bw As Integer = b.PreferredWidth(If(b Is btnRefresh, "Refresh from Inventory", Nothing))
             b.Bounds = New Rectangle(right - bw, y, bw, bh)
             right = b.Left - Dpi(8)
@@ -1009,10 +1030,14 @@ Public Class ucExpenses
                                    r.Quantity.ToString("#,##0.##", Formatters.Culture) & " × " & Formatters.Peso(r.UnitPrice))
             row.CreateCells(dgvExpenses, r.TransactionNo, r.Source, r.ReferenceNo, r.SupplierName, r.ExpenseName, r.CategoryName,
                             r.ExpenseDate, qty, If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), r.TotalAmount, r.MethodName,
-                            r.PaymentStatus, r.ReviewText)
+                            r.StatusText, r.ReviewText)
             row.Tag = r
-            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid {Formatters.Peso(r.AmountPaid)} · still owed {Formatters.Peso(r.Balance)}" &
-                                        If(r.DueDate.HasValue, " · due " & r.DueDate.Value.ToString("MMM d, yyyy", Formatters.Culture), "")
+            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid (verified) {Formatters.Peso(r.AmountPaid)}" &
+                                        If(r.PendingAmount > 0D, $" · to verify {Formatters.Peso(r.PendingAmount)}", "") &
+                                        $" · still owed {Formatters.Peso(r.Balance)}" &
+                                        If(r.DueDate.HasValue, " · due " & r.DueDate.Value.ToString("MMM d, yyyy", Formatters.Culture), "") &
+                                        If(r.IsVerified, "", " · status as recorded: the bill isn't verified yet") &
+                                        If(r.IsCapitalised, " · capitalised as " & r.AssetNo, "")
             If r.PostedAdjustments > 0 OrElse r.DraftAdjustments > 0 Then
                 row.Cells(12).ToolTipText = If(r.DraftAdjustments > 0, "An adjustment waits to be posted", "Adjusted by a posted journal entry")
             End If
@@ -1245,6 +1270,11 @@ Public Class ucExpenses
         RaiseEvent JournalRequested(Me, EventArgs.Empty)
     End Sub
 
+    Private Sub OpenFixedAssets()
+        If Not Session.IsAdmin Then Return
+        RaiseEvent FixedAssetsRequested(Me, EventArgs.Empty)
+    End Sub
+
 #End Region
 
 #Region "Refresh from Inventory"
@@ -1335,12 +1365,20 @@ Public Class ucExpenses
         mnuEdit.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanEdit
         mnuAdjust.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanAdjust
         mnuDelete.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanDelete
+        mnuPay.Enabled = oneIdle AndAlso one.CanRecordPayment
+        mnuPayments.Enabled = oneIdle
+        mnuCapitalise.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanCapitalise
+        mnuCapitalise.Text = If(one IsNot Nothing AndAlso one.IsCapitalised, "Capitalised as " & one.AssetNo, "Capitalise as fixed asset…")
         If one IsNot Nothing Then
             mnuEdit.ToolTipText = If(one.CanEdit, "Change this operating expense (it isn't verified yet)",
                                      If(one.IsOperating, "Verified records are corrected with Adjust", "Imported purchases are corrected with Adjust, never edited"))
             mnuAdjust.ToolTipText = If(one.CanAdjust, "Correct the category or amount with a journal entry",
                                        If(one.DraftAdjustments > 0, "An adjustment already waits to be posted (Journal Entries)",
-                                          "Only verified records can be adjusted"))
+                                          If(one.IsCapitalised, "Capitalised as a fixed asset: no longer an expense", "Only verified records can be adjusted")))
+            mnuCapitalise.ToolTipText = If(one.CanCapitalise, "Turn this equipment purchase into a fixed asset depreciated monthly",
+                                           If(one.IsCapitalised, "Already a fixed asset (Fixed Assets screen)",
+                                              If(Not one.CategoryCanCapitalise, "Only categories that can be capitalised (such as Equipment)",
+                                                 "Only verified records can be capitalised")))
         End If
         btnMore.Enabled = oneIdle
         card.Invalidate()
@@ -1349,7 +1387,7 @@ Public Class ucExpenses
     Private Sub OpenDetails(tab As ExpenseDetailsTab)
         Dim r As ExpenseRow = SingleSelected()
         If r Is Nothing Then Return
-        frmExpenseDetails.ShowFor(FindForm(), r.Id, tab)
+        If frmExpenseDetails.ShowFor(FindForm(), r.Id, tab) Then Reload()
     End Sub
 
     ''' <summary>Add Operating Expense (Admin and Staff).</summary>
@@ -1439,6 +1477,26 @@ Public Class ucExpenses
         If entryNo Is Nothing Then Return
         ShowNotice(MessageKind.Success, $"Created Draft {entryNo} for {r.TransactionNo}. Nothing changes until it is posted: " &
                                         "open Journal Entries to review and post it.")
+        Reload()
+    End Sub
+
+    Private Sub RecordPaymentSelected()
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing OrElse Not r.CanRecordPayment Then Return
+        Dim no As String = frmRecordPayment.ShowFor(FindForm(), r.Id)
+        If no Is Nothing Then Return
+        ShowNotice(MessageKind.Success, $"Recorded {no} against {r.TransactionNo}. It counts as paid once someone verifies it (Payments).")
+        Reload()
+    End Sub
+
+    Private Sub CapitaliseSelected()
+        If Not AdminOnly("capitalise") Then Return
+        Dim r As ExpenseRow = SingleSelected()
+        If r Is Nothing OrElse Not r.CanCapitalise Then Return
+        Dim assetNo As String = frmCapitaliseExpense.ShowFor(FindForm(), r.Id)
+        If assetNo Is Nothing Then Return
+        ShowNotice(MessageKind.Success, $"{r.TransactionNo} is now fixed asset {assetNo}. It no longer counts as an expense; " &
+                                        "post its monthly depreciation from Fixed Assets.")
         Reload()
     End Sub
 

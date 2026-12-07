@@ -12,6 +12,9 @@
 --   * Journal entries start as Draft; only balanced entries (debits = credits > 0) can be Posted;
 --     Posted entries can't be edited or deleted: post a Reversal entry instead.
 --   * audit_log is append-only.
+--   * Bill payments (expense_payments) are never edited or deleted, only verified or voided, and can't
+--     exceed the bill. Paid / balance / payment status are computed from them (v_expense_balances).
+--   * One active depreciation run per month; depreciation never goes past cost - salvage value.
 -- =====================================================================================================
 
 SET NAMES utf8mb4;
@@ -24,9 +27,15 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP VIEW IF EXISTS v_invoice_balances;
 DROP VIEW IF EXISTS v_supplier_payables;
+DROP VIEW IF EXISTS v_expense_balances;
+DROP VIEW IF EXISTS v_fixed_asset_balances;
 
 DROP FUNCTION IF EXISTS fn_period_is_closed;
 
+DROP TABLE IF EXISTS depreciation_run_lines;
+DROP TABLE IF EXISTS depreciation_runs;
+DROP TABLE IF EXISTS fixed_assets;
+DROP TABLE IF EXISTS expense_payments;
 DROP TABLE IF EXISTS document_sequences;
 DROP TABLE IF EXISTS notifications;
 DROP TABLE IF EXISTS audit_log;
@@ -213,6 +222,7 @@ CREATE TABLE studio_settings (
     tax_enabled                 TINYINT(1)    NOT NULL DEFAULT 0,
     tax_type                    VARCHAR(30)   NULL,                -- e.g. VAT, Percentage Tax, Non-VAT
     tax_rate                    DECIMAL(5,2)  NOT NULL DEFAULT 0.00,
+    capitalisation_threshold    DECIMAL(12,2) NOT NULL DEFAULT 10000.00, -- equipment at or above this can be capitalised
     -- User and access
     password_min_length         TINYINT       NOT NULL DEFAULT 8,
     password_require_uppercase  TINYINT(1)    NOT NULL DEFAULT 1,
@@ -253,6 +263,7 @@ CREATE TABLE studio_settings (
     CONSTRAINT ck_settings_fy_month   CHECK (fiscal_year_start_month BETWEEN 1 AND 12),
     CONSTRAINT ck_settings_fy_day     CHECK (fiscal_year_start_day BETWEEN 1 AND 31),
     CONSTRAINT ck_settings_tax        CHECK (tax_rate BETWEEN 0 AND 100),
+    CONSTRAINT ck_settings_capital    CHECK (capitalisation_threshold >= 0),
     CONSTRAINT ck_settings_pwlen      CHECK (password_min_length BETWEEN 6 AND 64),
     CONSTRAINT ck_settings_maxfail    CHECK (max_failed_logins BETWEEN 1 AND 20),
     CONSTRAINT ck_settings_logout     CHECK (auto_logout_minutes BETWEEN 0 AND 480),
@@ -305,16 +316,19 @@ CREATE TABLE revenue_categories (
 
 -- How spending is classified. applies_to filters the dropdowns (Inventory imports vs Add Operating Expense).
 -- Whether it is Cost of Services or an Operating Expense comes from its ledger account.
+-- can_capitalise: expenses of this category at or above studio_settings.capitalisation_threshold can be
+-- turned into a fixed asset (Capitalise), e.g. Equipment.
 CREATE TABLE expense_categories (
-    id           INT AUTO_INCREMENT PRIMARY KEY,
-    name         VARCHAR(100) NOT NULL,
-    description  VARCHAR(255) NULL,
-    applies_to   VARCHAR(10)  NOT NULL DEFAULT 'Both',
-    account_id   INT          NOT NULL,
-    is_active    TINYINT(1)   NOT NULL DEFAULT 1,
-    sort_order   INT          NOT NULL DEFAULT 0,
-    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    name            VARCHAR(100) NOT NULL,
+    description     VARCHAR(255) NULL,
+    applies_to      VARCHAR(10)  NOT NULL DEFAULT 'Both',
+    account_id      INT          NOT NULL,
+    can_capitalise  TINYINT(1)   NOT NULL DEFAULT 0,
+    is_active       TINYINT(1)   NOT NULL DEFAULT 1,
+    sort_order      INT          NOT NULL DEFAULT 0,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_expcat_name (name),
     UNIQUE KEY uq_expcat_account (account_id),
     CONSTRAINT fk_expcat_account   FOREIGN KEY (account_id) REFERENCES ledger_accounts (id),
@@ -527,8 +541,10 @@ CREATE TABLE revenue_transactions (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Spending: purchases imported from the Inventory System (source 'Inventory') and operating
--- expenses typed in with Add Operating Expense (source 'Operating').
--- balance = what is still owed (payables). Same verify / duplicate / soft-delete rules as revenue.
+-- expenses typed in with Add Operating Expense (source 'Operating'). Each row is a bill: total_amount is
+-- what it costs; what was paid, the balance still owed and the payment status are computed from its
+-- payments (expense_payments, view v_expense_balances), never stored here (Phase 7.5).
+-- Same verify / duplicate / soft-delete rules as revenue.
 CREATE TABLE expense_transactions (
     id                     INT AUTO_INCREMENT PRIMARY KEY,
     transaction_no         VARCHAR(20)   NOT NULL,                 -- EXP-000001
@@ -546,10 +562,6 @@ CREATE TABLE expense_transactions (
     quantity               DECIMAL(12,2) NOT NULL DEFAULT 1.00,
     unit_price             DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     total_amount           DECIMAL(12,2) NOT NULL,
-    amount_paid            DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    balance                DECIMAL(12,2) AS (total_amount - amount_paid) STORED,
-    payment_method_id      INT           NULL,
-    payment_status         VARCHAR(20)   NOT NULL,
     attachment_path        VARCHAR(255)  NULL,                     -- receipt copied into the app's folder
     is_verified            TINYINT(1)    NOT NULL DEFAULT 0,
     verified_by            INT           NULL,
@@ -570,13 +582,11 @@ CREATE TABLE expense_transactions (
     UNIQUE KEY uq_expense_source (source, source_ref),
     KEY ix_expense_date (expense_date),
     KEY ix_expense_category (expense_category_id, expense_date),
-    KEY ix_expense_status (payment_status),
     KEY ix_expense_due (due_date),
     KEY ix_expense_review (is_deleted, is_verified, is_duplicate),
     CONSTRAINT fk_expense_inventory FOREIGN KEY (inventory_purchase_id) REFERENCES inventory_purchases (id) ON DELETE SET NULL,
     CONSTRAINT fk_expense_supplier  FOREIGN KEY (supplier_id)          REFERENCES suppliers (id),
     CONSTRAINT fk_expense_category  FOREIGN KEY (expense_category_id)  REFERENCES expense_categories (id),
-    CONSTRAINT fk_expense_method    FOREIGN KEY (payment_method_id)    REFERENCES payment_methods (id),
     CONSTRAINT fk_expense_verifier  FOREIGN KEY (verified_by)          REFERENCES users (id),
     CONSTRAINT fk_expense_duplicate FOREIGN KEY (duplicate_of_id)      REFERENCES expense_transactions (id),
     CONSTRAINT fk_expense_creator   FOREIGN KEY (created_by)           REFERENCES users (id),
@@ -584,15 +594,59 @@ CREATE TABLE expense_transactions (
     CONSTRAINT fk_expense_deleter   FOREIGN KEY (deleted_by)           REFERENCES users (id),
     CONSTRAINT ck_expense_source    CHECK (source IN ('Inventory', 'Operating')),
     CONSTRAINT ck_expense_sourceref CHECK (source = 'Operating' OR source_ref IS NOT NULL),
-    CONSTRAINT ck_expense_status    CHECK (payment_status IN ('Paid', 'Partially Paid', 'Unpaid')),
-    CONSTRAINT ck_expense_amounts   CHECK (quantity > 0 AND unit_price >= 0 AND total_amount >= 0
-                                           AND amount_paid >= 0 AND amount_paid <= total_amount),
-    CONSTRAINT ck_expense_consist   CHECK ((payment_status = 'Paid'           AND amount_paid = total_amount)
-                                        OR (payment_status = 'Partially Paid' AND amount_paid > 0 AND amount_paid < total_amount)
-                                        OR (payment_status = 'Unpaid'         AND amount_paid = 0 AND total_amount > 0)),
+    CONSTRAINT ck_expense_amounts   CHECK (quantity > 0 AND unit_price >= 0 AND total_amount >= 0),
     CONSTRAINT ck_expense_due       CHECK (due_date IS NULL OR due_date >= expense_date),
     CONSTRAINT ck_expense_verified  CHECK (is_verified = 0 OR verified_at IS NOT NULL),
     CONSTRAINT ck_expense_deleted   CHECK (is_deleted = 0 OR deleted_at IS NOT NULL)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Payments against a bill (Phase 7.5): several partial payments per expense, each with its own date.
+--   * Inventory purchases: the Inventory feed carries only the amount paid when the purchase was recorded
+--     (no payment date, no later payments). Refresh imports that amount as the bill's FIRST payment:
+--     source 'Inventory', source_ref = the purchase's source_ref, dated the purchase date, is_initial = 1.
+--   * Operating expenses: the amount paid typed in Add Operating Expense is the first payment
+--     (source 'LenSync', is_initial = 1, dated the expense date).
+--   * Every later payment is recorded in LenSync (Record payment, source 'LenSync').
+-- Only verified, non-voided payments count (cash basis: on payment_date; they also lower the balance).
+-- Verifying an expense verifies its first payment with it. Never edited or deleted: a wrong payment is
+-- voided by an administrator with a reason (triggers).
+CREATE TABLE expense_payments (
+    id                      INT AUTO_INCREMENT PRIMARY KEY,
+    payment_no              VARCHAR(20)   NOT NULL,                -- PAY-000001
+    expense_transaction_id  INT           NOT NULL,
+    payment_date            DATE          NOT NULL,
+    amount                  DECIMAL(12,2) NOT NULL,
+    payment_method_id       INT           NULL,
+    reference_no            VARCHAR(50)   NULL,                    -- OR / bank / e-wallet reference
+    notes                   VARCHAR(255)  NULL,
+    source                  VARCHAR(10)   NOT NULL DEFAULT 'LenSync',
+    source_ref              VARCHAR(40)   NULL,                    -- Inventory's id for an imported first payment
+    is_initial              TINYINT(1)    NOT NULL DEFAULT 0,      -- paid when the bill was recorded
+    recorded_by             INT           NULL,
+    recorded_at             DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_verified             TINYINT(1)    NOT NULL DEFAULT 0,
+    verified_by             INT           NULL,
+    verified_at             DATETIME      NULL,
+    is_voided               TINYINT(1)    NOT NULL DEFAULT 0,
+    voided_by               INT           NULL,
+    voided_at               DATETIME      NULL,
+    void_reason             VARCHAR(255)  NULL,
+    UNIQUE KEY uq_payment_no (payment_no),
+    UNIQUE KEY uq_payment_source (source, source_ref),             -- an imported payment is never imported twice
+    KEY ix_payment_expense (expense_transaction_id, is_voided),
+    KEY ix_payment_date (payment_date),
+    KEY ix_payment_review (is_voided, is_verified),
+    CONSTRAINT fk_payment_expense  FOREIGN KEY (expense_transaction_id) REFERENCES expense_transactions (id),
+    CONSTRAINT fk_payment_method   FOREIGN KEY (payment_method_id)      REFERENCES payment_methods (id),
+    CONSTRAINT fk_payment_recorder FOREIGN KEY (recorded_by)            REFERENCES users (id),
+    CONSTRAINT fk_payment_verifier FOREIGN KEY (verified_by)            REFERENCES users (id),
+    CONSTRAINT fk_payment_voider   FOREIGN KEY (voided_by)              REFERENCES users (id),
+    CONSTRAINT ck_payment_amount   CHECK (amount > 0),
+    CONSTRAINT ck_payment_source   CHECK (source IN ('Inventory', 'LenSync')),
+    CONSTRAINT ck_payment_ref      CHECK (source = 'LenSync' OR source_ref IS NOT NULL),
+    CONSTRAINT ck_payment_verified CHECK (is_verified = 0 OR verified_at IS NOT NULL),
+    CONSTRAINT ck_payment_voided   CHECK (is_voided = 0 OR (voided_at IS NOT NULL AND voided_by IS NOT NULL
+                                                             AND void_reason IS NOT NULL AND void_reason <> ''))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 
@@ -633,7 +687,7 @@ CREATE TABLE journal_entries (
     CONSTRAINT fk_journal_creator  FOREIGN KEY (created_by)  REFERENCES users (id),
     CONSTRAINT fk_journal_approver FOREIGN KEY (approved_by) REFERENCES users (id),
     CONSTRAINT fk_journal_voider   FOREIGN KEY (voided_by)   REFERENCES users (id),
-    CONSTRAINT ck_journal_type     CHECK (entry_type IN ('Adjustment', 'Correction', 'Reversal', 'Opening Balance', 'Other')),
+    CONSTRAINT ck_journal_type     CHECK (entry_type IN ('Adjustment', 'Correction', 'Reversal', 'Opening Balance', 'Depreciation', 'Other')),
     CONSTRAINT ck_journal_status   CHECK (status IN ('Draft', 'Posted', 'Void')),
     CONSTRAINT ck_journal_posted   CHECK (status <> 'Posted' OR (approved_by IS NOT NULL AND posted_at IS NOT NULL)),
     CONSTRAINT ck_journal_void     CHECK (status <> 'Void' OR voided_at IS NOT NULL),
@@ -685,6 +739,93 @@ CREATE TABLE expense_adjustments (
     CONSTRAINT ck_adjust_amount    CHECK (adjustment_type = 'Reclassification'
                                           OR (old_amount IS NOT NULL AND new_amount IS NOT NULL
                                               AND new_amount >= 0 AND old_amount <> new_amount))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+
+-- =====================================================================================================
+-- 6b. FIXED ASSETS AND DEPRECIATION (Phase 7.5)
+--     Equipment at or above the capitalisation threshold is capitalised: the expense leaves the Income
+--     Statement (its payments still lower Payables) and becomes an asset depreciated straight-line, month
+--     by month, through Draft journal entries (Dr Depreciation Expense / Cr Accumulated Depreciation) that
+--     an administrator posts like any other entry.
+-- =====================================================================================================
+
+-- The fixed-asset register. Book value = cost - accumulated depreciation (posted runs): v_fixed_asset_balances.
+CREATE TABLE fixed_assets (
+    id                      INT AUTO_INCREMENT PRIMARY KEY,
+    asset_no                VARCHAR(20)   NOT NULL,                -- FA-000001
+    asset_name              VARCHAR(150)  NOT NULL,
+    asset_category          VARCHAR(60)   NOT NULL,                -- e.g. Camera, Lens, Lighting (free text)
+    expense_transaction_id  INT           NULL,                    -- the capitalised expense (out of the P&L)
+    purchase_date           DATE          NOT NULL,
+    cost                    DECIMAL(12,2) NOT NULL,
+    salvage_value           DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    useful_life_months      SMALLINT      NOT NULL,
+    depreciation_start      DATE          NOT NULL,                -- first day of the first month depreciated
+    asset_account_id        INT           NOT NULL,                -- Equipment (fixed assets), an Asset account
+    accumulated_account_id  INT           NOT NULL,                -- Accumulated Depreciation (credit side)
+    expense_account_id      INT           NOT NULL,                -- Depreciation Expense (Operating Expense)
+    status                  VARCHAR(10)   NOT NULL DEFAULT 'Active',
+    disposed_date           DATE          NULL,                    -- no depreciation after it (no gain / loss yet)
+    disposed_by             INT           NULL,
+    disposed_at             DATETIME      NULL,
+    dispose_reason          VARCHAR(255)  NULL,
+    notes                   VARCHAR(500)  NULL,
+    created_by              INT           NOT NULL,
+    created_at              DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at              DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_assets_no (asset_no),
+    UNIQUE KEY uq_assets_expense (expense_transaction_id),         -- an expense is capitalised once
+    KEY ix_assets_status (status),
+    CONSTRAINT fk_assets_expense     FOREIGN KEY (expense_transaction_id) REFERENCES expense_transactions (id),
+    CONSTRAINT fk_assets_account     FOREIGN KEY (asset_account_id)       REFERENCES ledger_accounts (id),
+    CONSTRAINT fk_assets_accumulated FOREIGN KEY (accumulated_account_id) REFERENCES ledger_accounts (id),
+    CONSTRAINT fk_assets_expense_acc FOREIGN KEY (expense_account_id)     REFERENCES ledger_accounts (id),
+    CONSTRAINT fk_assets_disposer    FOREIGN KEY (disposed_by)            REFERENCES users (id),
+    CONSTRAINT fk_assets_creator     FOREIGN KEY (created_by)             REFERENCES users (id),
+    CONSTRAINT ck_assets_cost        CHECK (cost > 0 AND salvage_value >= 0 AND salvage_value < cost),
+    CONSTRAINT ck_assets_life        CHECK (useful_life_months BETWEEN 1 AND 600),
+    CONSTRAINT ck_assets_start       CHECK (DAYOFMONTH(depreciation_start) = 1
+                                            AND depreciation_start >= purchase_date - INTERVAL (DAYOFMONTH(purchase_date) - 1) DAY),
+    CONSTRAINT ck_assets_status      CHECK (status IN ('Active', 'Disposed')),
+    CONSTRAINT ck_assets_disposed    CHECK (status = 'Active' OR (disposed_date IS NOT NULL AND disposed_at IS NOT NULL
+                                                                  AND disposed_by IS NOT NULL AND dispose_reason IS NOT NULL))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- One depreciation run per month (the month's Draft journal entry). A run stops counting (is_active = 0)
+-- when its entry is voided or reversed (trigger on journal_entries); only then can the month be run again.
+-- A run covers every month an asset missed before it (catch-up), so posting May after skipping April
+-- depreciates both months in May's entry.
+CREATE TABLE depreciation_runs (
+    id                INT AUTO_INCREMENT PRIMARY KEY,
+    period_month      DATE          NOT NULL,                      -- first day of the month
+    journal_entry_id  INT           NOT NULL,
+    total_amount      DECIMAL(12,2) NOT NULL,
+    is_active         TINYINT(1)    NOT NULL DEFAULT 1,
+    active_month      DATE          AS (IF(is_active = 1, period_month, NULL)) STORED,
+    created_by        INT           NOT NULL,
+    created_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_deprun_active (active_month),                    -- one active run per month
+    UNIQUE KEY uq_deprun_journal (journal_entry_id),
+    KEY ix_deprun_month (period_month),
+    CONSTRAINT fk_deprun_journal FOREIGN KEY (journal_entry_id) REFERENCES journal_entries (id),
+    CONSTRAINT fk_deprun_creator FOREIGN KEY (created_by)       REFERENCES users (id),
+    CONSTRAINT ck_deprun_month   CHECK (DAYOFMONTH(period_month) = 1),
+    CONSTRAINT ck_deprun_total   CHECK (total_amount > 0)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Each asset's share of a run (= its line on the journal entry).
+CREATE TABLE depreciation_run_lines (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    run_id           INT           NOT NULL,
+    fixed_asset_id   INT           NOT NULL,
+    months_covered   SMALLINT      NOT NULL DEFAULT 1,             -- > 1 when it catches up missed months
+    amount           DECIMAL(12,2) NOT NULL,
+    UNIQUE KEY uq_deprun_line (run_id, fixed_asset_id),
+    KEY ix_deprun_asset (fixed_asset_id),
+    CONSTRAINT fk_depline_run   FOREIGN KEY (run_id)         REFERENCES depreciation_runs (id),
+    CONSTRAINT fk_depline_asset FOREIGN KEY (fixed_asset_id) REFERENCES fixed_assets (id),
+    CONSTRAINT ck_depline_amt   CHECK (amount > 0 AND months_covered >= 1)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 
@@ -830,21 +971,65 @@ WHERE r.is_deleted = 0
   AND r.is_duplicate = 0
 GROUP BY r.invoice_no;
 
--- Payables: per supplier / payee, what is still owed.
+-- Per bill: what was paid, what is still owed and the payment status, computed from its payments
+-- (Phase 7.5). Only verified, non-voided payments count: amount_paid, balance and payment_status use them.
+-- pending_amount = recorded but not verified yet; open_amount = what can still be recorded as paid;
+-- recorded_status = the status if every recorded payment were verified (what was entered, shown for bills
+-- that aren't verified yet).
+CREATE VIEW v_expense_balances AS
+SELECT e.id                                                                       AS expense_id,
+       e.total_amount                                                             AS total_amount,
+       COALESCE(SUM(CASE WHEN p.is_verified = 1 THEN p.amount END), 0)            AS amount_paid,
+       COALESCE(SUM(CASE WHEN p.is_verified = 0 THEN p.amount END), 0)            AS pending_amount,
+       e.total_amount - COALESCE(SUM(CASE WHEN p.is_verified = 1 THEN p.amount END), 0) AS balance,
+       e.total_amount - COALESCE(SUM(p.amount), 0)                                AS open_amount,
+       CASE WHEN COALESCE(SUM(CASE WHEN p.is_verified = 1 THEN p.amount END), 0) >= e.total_amount THEN 'Paid'
+            WHEN COALESCE(SUM(CASE WHEN p.is_verified = 1 THEN p.amount END), 0) > 0 THEN 'Partially Paid'
+            ELSE 'Unpaid' END                                                     AS payment_status,
+       CASE WHEN COALESCE(SUM(p.amount), 0) >= e.total_amount THEN 'Paid'
+            WHEN COALESCE(SUM(p.amount), 0) > 0 THEN 'Partially Paid'
+            ELSE 'Unpaid' END                                                     AS recorded_status,
+       COUNT(p.id)                                                                AS payment_count,
+       COALESCE(SUM(p.is_verified = 0), 0)                                        AS unverified_payments,
+       MAX(CASE WHEN p.is_verified = 1 THEN p.payment_date END)                   AS last_payment_date,
+       SUBSTRING_INDEX(GROUP_CONCAT(p.payment_method_id ORDER BY p.payment_date DESC, p.id DESC), ',', 1) AS last_method_id
+FROM expense_transactions e
+LEFT JOIN expense_payments p ON p.expense_transaction_id = e.id AND p.is_voided = 0
+GROUP BY e.id, e.total_amount;
+
+-- Payables: per supplier / payee, what is still owed on verified bills (balances from v_expense_balances:
+-- verified payments only). Bills and payments waiting for verification don't count until verified.
 CREATE VIEW v_supplier_payables AS
 SELECT e.supplier_id,
        COALESCE(e.supplier_name, '(No supplier)') AS supplier_name,
        COUNT(*)                                   AS open_bills,
        SUM(e.total_amount)                        AS total_owed,
-       SUM(e.amount_paid)                         AS total_paid,
-       SUM(e.balance)                             AS balance,
+       SUM(b.amount_paid)                         AS total_paid,
+       SUM(b.balance)                             AS balance,
        MIN(e.due_date)                            AS earliest_due_date,
-       SUM(CASE WHEN e.due_date < CURDATE() THEN e.balance ELSE 0 END) AS overdue_balance
+       SUM(CASE WHEN e.due_date < CURDATE() THEN b.balance ELSE 0 END) AS overdue_balance
 FROM expense_transactions e
+JOIN v_expense_balances b ON b.expense_id = e.id
 WHERE e.is_deleted = 0
   AND e.is_duplicate = 0
-  AND e.balance > 0
+  AND e.is_verified = 1
+  AND b.balance > 0
 GROUP BY e.supplier_id, COALESCE(e.supplier_name, '(No supplier)');
+
+-- Per fixed asset: depreciation posted (accumulated), depreciation waiting in Draft runs, book value.
+CREATE VIEW v_fixed_asset_balances AS
+SELECT fa.id                                                                      AS fixed_asset_id,
+       fa.cost                                                                    AS cost,
+       COALESCE(SUM(CASE WHEN je.status = 'Posted' THEN l.amount END), 0)         AS accumulated,
+       COALESCE(SUM(CASE WHEN je.status = 'Draft' THEN l.amount END), 0)          AS pending,
+       fa.cost - COALESCE(SUM(CASE WHEN je.status = 'Posted' THEN l.amount END), 0) AS book_value,
+       MAX(CASE WHEN je.status = 'Posted' THEN r.period_month END)                AS last_posted_month,
+       MAX(CASE WHEN je.status IN ('Draft', 'Posted') THEN r.period_month END)    AS last_run_month
+FROM fixed_assets fa
+LEFT JOIN depreciation_run_lines l ON l.fixed_asset_id = fa.id
+LEFT JOIN depreciation_runs r ON r.id = l.run_id AND r.is_active = 1
+LEFT JOIN journal_entries je ON je.id = r.journal_entry_id
+GROUP BY fa.id, fa.cost;
 
 
 -- =====================================================================================================
@@ -898,11 +1083,68 @@ BEGIN
     IF fn_period_is_closed(OLD.expense_date) OR fn_period_is_closed(NEW.expense_date) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This expense record is in a closed accounting period and cannot be changed.';
     END IF;
+    IF NEW.total_amount < (SELECT COALESCE(SUM(amount), 0) FROM expense_payments
+                           WHERE expense_transaction_id = NEW.id AND is_voided = 0) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The total amount cannot be less than the payments recorded against this bill.';
+    END IF;
 END$$
 
 CREATE TRIGGER trg_expense_bd BEFORE DELETE ON expense_transactions FOR EACH ROW
 BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Expense records are never deleted. Mark them as deleted (soft delete) instead.';
+END$$
+
+-- ---------- expense_payments (Phase 7.5): added, verified or voided; never edited or deleted ----------
+CREATE TRIGGER trg_payment_bi BEFORE INSERT ON expense_payments FOR EACH ROW
+BEGIN
+    DECLARE v_total   DECIMAL(12,2) DEFAULT NULL;
+    DECLARE v_date    DATE DEFAULT NULL;
+    DECLARE v_deleted TINYINT DEFAULT 0;
+    DECLARE v_paid    DECIMAL(14,2) DEFAULT 0;
+
+    IF NEW.is_voided <> 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A new payment cannot start as voided.';
+    END IF;
+    IF fn_period_is_closed(NEW.payment_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This payment is dated inside a closed accounting period. Closed periods are read-only.';
+    END IF;
+    SELECT total_amount, expense_date, is_deleted INTO v_total, v_date, v_deleted
+      FROM expense_transactions WHERE id = NEW.expense_transaction_id;
+    IF v_deleted = 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payments cannot be recorded against a deleted expense.';
+    END IF;
+    IF NEW.payment_date < v_date THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A payment cannot be dated before the bill it pays.';
+    END IF;
+    SELECT COALESCE(SUM(amount), 0) INTO v_paid
+      FROM expense_payments WHERE expense_transaction_id = NEW.expense_transaction_id AND is_voided = 0;
+    IF v_paid + NEW.amount > v_total THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The payment is more than the balance of the bill.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_payment_bu BEFORE UPDATE ON expense_payments FOR EACH ROW
+BEGIN
+    IF fn_period_is_closed(OLD.payment_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This payment is in a closed accounting period and cannot be changed.';
+    END IF;
+    IF NEW.expense_transaction_id <> OLD.expense_transaction_id OR NEW.payment_date <> OLD.payment_date
+       OR NEW.amount <> OLD.amount OR NOT (NEW.payment_method_id <=> OLD.payment_method_id)
+       OR NOT (NEW.reference_no <=> OLD.reference_no) OR NEW.payment_no <> OLD.payment_no
+       OR NEW.source <> OLD.source OR NOT (NEW.source_ref <=> OLD.source_ref) OR NEW.is_initial <> OLD.is_initial THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payments are never edited. Void the payment and record the right one.';
+    END IF;
+    IF OLD.is_voided = 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A voided payment cannot be changed.';
+    END IF;
+    IF NEW.is_verified < OLD.is_verified THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A verified payment cannot be un-verified. Void it instead.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_payment_bd BEFORE DELETE ON expense_payments FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payments are never deleted. Void the payment instead.';
 END$$
 
 -- ---------- journal_entries ----------
@@ -970,6 +1212,95 @@ BEGIN
     IF (SELECT status FROM journal_entries WHERE id = OLD.journal_entry_id) <> 'Draft' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Lines of a posted or void journal entry cannot be deleted.';
     END IF;
+END$$
+
+-- A depreciation run stops counting when its entry is voided, or when a reversal of it is posted
+-- (then the month can be run again).
+CREATE TRIGGER trg_journal_au AFTER UPDATE ON journal_entries FOR EACH ROW
+BEGIN
+    IF NEW.status = 'Void' AND OLD.status <> 'Void' THEN
+        UPDATE depreciation_runs SET is_active = 0 WHERE journal_entry_id = NEW.id AND is_active = 1;
+    END IF;
+    IF NEW.status = 'Posted' AND OLD.status <> 'Posted' AND NEW.reverses_entry_id IS NOT NULL THEN
+        UPDATE depreciation_runs SET is_active = 0 WHERE journal_entry_id = NEW.reverses_entry_id AND is_active = 1;
+    END IF;
+END$$
+
+-- ---------- fixed assets and depreciation (Phase 7.5) ----------
+CREATE TRIGGER trg_asset_bu BEFORE UPDATE ON fixed_assets FOR EACH ROW
+BEGIN
+    IF OLD.status = 'Disposed' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A disposed asset cannot be changed.';
+    END IF;
+    IF (NEW.cost <> OLD.cost OR NEW.salvage_value <> OLD.salvage_value OR NEW.useful_life_months <> OLD.useful_life_months
+        OR NEW.depreciation_start <> OLD.depreciation_start OR NEW.purchase_date <> OLD.purchase_date
+        OR NOT (NEW.expense_transaction_id <=> OLD.expense_transaction_id))
+       AND EXISTS (SELECT 1 FROM depreciation_run_lines l JOIN depreciation_runs r ON r.id = l.run_id
+                   WHERE l.fixed_asset_id = OLD.id AND r.is_active = 1) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The cost, salvage value, useful life and dates are fixed once depreciation has been run.';
+    END IF;
+    IF NEW.status = 'Disposed' AND fn_period_is_closed(NEW.disposed_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The disposal date is inside a closed accounting period.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_asset_bd BEFORE DELETE ON fixed_assets FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Fixed assets are never deleted. Dispose of the asset instead.';
+END$$
+
+CREATE TRIGGER trg_deprun_bi BEFORE INSERT ON depreciation_runs FOR EACH ROW
+BEGIN
+    IF NEW.is_active <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A new depreciation run must be active.';
+    END IF;
+    IF fn_period_is_closed(LAST_DAY(NEW.period_month)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation cannot be run for a month inside a closed accounting period.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_deprun_bu BEFORE UPDATE ON depreciation_runs FOR EACH ROW
+BEGIN
+    IF NEW.period_month <> OLD.period_month OR NEW.journal_entry_id <> OLD.journal_entry_id
+       OR NEW.total_amount <> OLD.total_amount OR NEW.is_active > OLD.is_active THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation runs are never changed; void or reverse the journal entry instead.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_deprun_bd BEFORE DELETE ON depreciation_runs FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation runs are never deleted.';
+END$$
+
+-- Never past cost - salvage value, never for a disposed asset, only on an active run.
+CREATE TRIGGER trg_depline_bi BEFORE INSERT ON depreciation_run_lines FOR EACH ROW
+BEGIN
+    DECLARE v_limit  DECIMAL(12,2) DEFAULT 0;
+    DECLARE v_status VARCHAR(10) DEFAULT NULL;
+    DECLARE v_done   DECIMAL(14,2) DEFAULT 0;
+    SELECT cost - salvage_value, status INTO v_limit, v_status FROM fixed_assets WHERE id = NEW.fixed_asset_id;
+    IF v_status <> 'Active' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A disposed asset is not depreciated any more.';
+    END IF;
+    IF (SELECT is_active FROM depreciation_runs WHERE id = NEW.run_id) <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Lines can only be added to an active depreciation run.';
+    END IF;
+    SELECT COALESCE(SUM(l.amount), 0) INTO v_done
+      FROM depreciation_run_lines l JOIN depreciation_runs r ON r.id = l.run_id
+     WHERE l.fixed_asset_id = NEW.fixed_asset_id AND r.is_active = 1;
+    IF v_done + NEW.amount > v_limit THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation cannot go past the asset''s cost minus its salvage value.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_depline_bu BEFORE UPDATE ON depreciation_run_lines FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation lines are never changed.';
+END$$
+
+CREATE TRIGGER trg_depline_bd BEFORE DELETE ON depreciation_run_lines FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation lines are never deleted.';
 END$$
 
 -- ---------- audit_log: append-only ----------

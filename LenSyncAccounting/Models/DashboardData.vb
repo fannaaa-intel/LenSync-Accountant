@@ -152,6 +152,11 @@ Public Class AttentionCounts
     Public Property DuplicateExpenses As Integer
     ''' <summary>Draft journal entries. Only filled for administrators.</summary>
     Public Property DraftJournalEntries As Integer
+    ''' <summary>Payments waiting for their own check (the payment that came with an unverified bill is verified with the bill).</summary>
+    Public Property UnverifiedPayments As Integer
+    ''' <summary>Last full month when depreciation is due but no run covers it (administrators only), else Nothing.</summary>
+    Public Property DepreciationDueMonth As Date?
+    Public Property DepreciationDueAmount As Decimal
 End Class
 
 ''' <summary>Everything one dashboard load returns.</summary>

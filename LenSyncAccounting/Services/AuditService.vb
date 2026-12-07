@@ -34,6 +34,14 @@ Public NotInheritable Class AuditService
         Public Const Generate As String = "Generate"
         ''' <summary>A saved report was opened from View Report History.</summary>
         Public Const View As String = "View"
+        ''' <summary>A payment was recorded against a bill (Phase 7.5).</summary>
+        Public Const RecordPayment As String = "Record Payment"
+        ''' <summary>An expense was turned into a fixed asset.</summary>
+        Public Const Capitalise As String = "Capitalise"
+        ''' <summary>A fixed asset was disposed of (no more depreciation).</summary>
+        Public Const Dispose As String = "Dispose"
+        ''' <summary>A depreciation run (Draft journal entry) was created for a month.</summary>
+        Public Const Depreciate As String = "Depreciate"
     End Class
 
     ''' <summary>

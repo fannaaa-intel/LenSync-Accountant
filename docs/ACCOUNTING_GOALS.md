@@ -8,8 +8,19 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 `tools/tests/GoalsTests.vb` works them out again and prints them on every run.
 
 **How to re-run:** `powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1`
-(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Goals: 28 checks).
+(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Phase 7.5: 96, Goals: 28 checks).
 `-Only GoalsTests` runs only this check.
+
+> **Phase 7.5 update (2026-12-08).** The two ADD NOW gaps are done (payments against bills, equipment as a
+> depreciated asset; docs/ACCOUNTING_GAPS.md). GoalsTests now traces expenses through their **payments**
+> (cash basis = verified payments on their payment date) and computes payables from `expense_payments`.
+> All goals still PASS. The figures in §2–§4 below are from the first pass (2026-12-07); the values that
+> changed, and why, are listed in **docs/TESTS_PHASE75.md** ("Changes to the earlier suites"). In short:
+> Payables ₱15,500.00 → **₱5,800.00** (overdue ₱8,250.00 → ₱2,350.00): the seed's payments settle part of the
+> Electric cooperative bill and all of the LED light, and unverified bills are no longer payables;
+> November Operating Expenses gain the LED light's ₱3,900.00 second payment and ₱1,666.66 of camera
+> depreciation (27,707.00 → 33,273.66 on the current seed); transaction numbers moved up by one (the camera
+> purchase is imported first).
 
 | # | Goal | Result | Evidence |
 |---|---|---|---|
@@ -23,7 +34,7 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 | 8 | No duplicate imports; duplicates flagged | **PASS** | Phase 4 §1–2, §6; Phase 5 §1 |
 | 9 | Staff can record but can't see Reports, Users, Settings | **PARTIAL**: refusal PASS; Users / Settings screens PENDING (Phase 8 / 9) | Phase 7 §14; GoalsTests §5 (new); Phase 4 §5, Phase 5 §2 |
 | 10 | Backup, restore and export | **PARTIAL**: export PASS; backup / restore PENDING (Phase 9) | Phase 6 (44 checks); Phase 7 export checks |
-| 11 | POS gap list written | **PASS** | docs/ACCOUNTING_GAPS.md |
+| 11 | POS gap list written | **PASS** (both ADD NOW gaps done in Phase 7.5) | docs/ACCOUNTING_GAPS.md |
 
 **FAIL: none.**
 
@@ -107,6 +118,17 @@ Each supplier = `v_supplier_payables`. Inventory's own staging rows ₱11,150.00
 **Dashboard Payables tile = ₱15,500.00, overdue ₱8,250.00.** (The Income / Expenses screen totals = the
 dashboard: Phase 4 §7, Phase 5 §5.)
 
+After Phase 7.5 (paid = verified payments; verified bills only):
+
+| Supplier / payee | Owed | Paid | Balance | Overdue |
+|---|---:|---:|---:|---:|
+| Cagayan Paper and Print Trading | 3,450.00 | 0.00 | 3,450.00 | 0.00 |
+| Electric cooperative (operating) | 4,350.00 | 2,000.00 | 2,350.00 | 2,350.00 |
+| **Total** | | | **5,800.00** | **2,350.00** |
+
+Inventory's own rows (total − paid there − later payments recorded here) ₱3,450.00 + operating ₱2,350.00
+= ₱5,800.00 = `v_supplier_payables` = **dashboard Payables tile**.
+
 ## 4. Income Statement for November 2026, by hand
 
 Raw rows that count (REPORT_RULES §2): verified, not deleted, not a likely duplicate, amount paid > 0,
@@ -155,11 +177,16 @@ not with SQL `SUM`). Left out of November and counted in the report's warning: 2
 likely-duplicate payments, 8 unverified + 1 likely-duplicate expenses (the seed leaves the second half
 of November unverified on purpose).
 
+**Phase 7.5:** November also has a **Depreciation Expense** line (₱1,666.66, the camera, JE-000004) and the
+Equipment line includes the LED light's second payment (₱3,900.00, paid 26 Nov). See docs/TESTS_PHASE75.md.
+
 **Observation (not a fail):** Office Supplies is **negative** in November. The photo paper was bought on
 24 Oct and counted in October. Its reclassification JE-000001 is dated 7 Nov, so November gives the ₱1,250
 back. That is the rule in REPORT_RULES §2 ("the correction appears in the period it was made"). It is
 correct, but it looks odd on a one-month statement. When the original's period is still open, the
-adjustment form could default the entry date to the expense's own date. Decide in Phase 10.
+adjustment form could default the entry date to the expense's own date. **Done in Phase 7.5:** the
+adjustment's default date is the expense's date when its period is open, otherwise today
+(`ExpenseRules.DefaultAdjustmentDate`, tested in Phase75Tests §1).
 
 ## 5. Corrections never overwrite history
 
@@ -226,3 +253,6 @@ adjustment form could default the entry date to the expense's own date. Decide i
 
 None. Nothing failed; no code under `LenSyncAccounting/` was changed. Added `tools/tests/GoalsTests.vb`
 (28 checks) and registered it in `tools/tests/run.ps1`.
+
+Phase 7.5 re-run: GoalsTests §2–§4 rewritten to compute from `expense_payments` (the old payment columns
+were removed); 28 checks, 0 failures.

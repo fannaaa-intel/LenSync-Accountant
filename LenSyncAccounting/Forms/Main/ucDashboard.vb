@@ -56,6 +56,7 @@ Public Class ucDashboard
     Private ReadOnly rowVerify As New ActionRow()
     Private ReadOnly rowDuplicates As New ActionRow()
     Private ReadOnly rowJournals As New ActionRow()      ' admin only
+    Private ReadOnly rowDepreciation As New ActionRow()  ' admin only
     Private ReadOnly rowAddExpense As New ActionRow()
     Private ReadOnly rowRefreshBilling As New ActionRow()
     Private ReadOnly rowGenerateReport As New ActionRow() ' admin only
@@ -309,7 +310,7 @@ Public Class ucDashboard
 
     Private Sub BuildRows()
         attentionRows.AddRange({rowBalances, rowBills, rowVerify, rowDuplicates})
-        If _isAdmin Then attentionRows.Add(rowJournals)
+        If _isAdmin Then attentionRows.AddRange({rowJournals, rowDepreciation})
         actionRows.AddRange({rowAddExpense, rowRefreshBilling})
         If _isAdmin Then actionRows.Add(rowGenerateReport)
         For Each r In attentionRows
@@ -335,6 +336,10 @@ Public Class ucDashboard
         AddHandler rowVerify.Click,
             Sub(s, e)
                 Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
+                If a.UnverifiedRevenue = 0 AndAlso a.UnverifiedExpenses = 0 AndAlso a.UnverifiedPayments > 0 Then
+                    Go(AppScreen.Expenses, NavContexts.PaymentsToVerify)
+                    Return
+                End If
                 Dim target As AppScreen = If(a.UnverifiedRevenue = 0 AndAlso a.UnverifiedExpenses > 0, AppScreen.Expenses, AppScreen.Income)
                 Go(target, NavContexts.ImportsToVerify)
             End Sub
@@ -345,6 +350,7 @@ Public Class ucDashboard
                 Go(target, NavContexts.LikelyDuplicates)
             End Sub
         AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, NavContexts.JournalsToPost)
+        AddHandler rowDepreciation.Click, Sub(s, e) Go(AppScreen.FixedAssets, NavContexts.DepreciationDue)
         AddHandler rowAddExpense.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.AddOperatingExpense)
         AddHandler rowRefreshBilling.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.RefreshFromBilling)
         AddHandler rowGenerateReport.Click, Sub(s, e) Go(AppScreen.Reports, NavContexts.GenerateReport)
@@ -427,7 +433,7 @@ Public Class ucDashboard
     ''' <summary>Stacks action rows from the top, sharing the height (36-52 px each).</summary>
     Private Shared Sub StackRows(host As Panel, rows As List(Of ActionRow))
         If rows.Count = 0 Then Return
-        Dim h As Integer = Math.Max(UiHelper.Dpi(36), Math.Min(UiHelper.Dpi(52), host.ClientSize.Height \ rows.Count))
+        Dim h As Integer = Math.Max(UiHelper.Dpi(32), Math.Min(UiHelper.Dpi(52), host.ClientSize.Height \ rows.Count))
         Dim y As Integer = 0
         For Each r In rows
             r.Bounds = New Rectangle(0, y, host.ClientSize.Width, h)
@@ -632,6 +638,7 @@ Public Class ucDashboard
             rowVerify.SetContent("Imports to verify", Icons.CheckList, "Loading…", "", ActionRow.RowTone.Done)
             rowDuplicates.SetContent("Likely duplicates", Icons.Copy, "Loading…", "", ActionRow.RowTone.Done)
             rowJournals.SetContent("Journal entries to post", Icons.Journal, "Loading…", "", ActionRow.RowTone.Done)
+            rowDepreciation.SetContent("Depreciation", Icons.Camera, "Loading…", "", ActionRow.RowTone.Done)
             Return
         End If
         SetCountRow(rowBalances, "Balances due", Icons.Document, a.InvoicesWithBalance,
@@ -641,15 +648,24 @@ Public Class ucDashboard
                                              Formatters.Peso(a.PayableBalance) & " owed",
                                             "Nothing owed"),
                     If(a.OverduePayables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
-        Dim unverified As Integer = a.UnverifiedRevenue + a.UnverifiedExpenses
-        SetCountRow(rowVerify, "Imports to verify", Icons.CheckList, unverified,
-                                                           If(unverified > 0, $"{a.UnverifiedRevenue} income · {a.UnverifiedExpenses} expense", "All verified"),
+        ' Imports plus payments recorded against bills: nothing counts until someone verifies it.
+        Dim unverified As Integer = a.UnverifiedRevenue + a.UnverifiedExpenses + a.UnverifiedPayments
+        SetCountRow(rowVerify, If(a.UnverifiedPayments > 0, "Imports and payments to verify", "Imports to verify"), Icons.CheckList, unverified,
+                    If(unverified > 0, $"{a.UnverifiedRevenue} income · {a.UnverifiedExpenses} expense" &
+                                       If(a.UnverifiedPayments > 0, $" · {a.UnverifiedPayments} payment" & If(a.UnverifiedPayments = 1, "", "s"), ""),
+                       "All verified"),
                     ActionRow.RowTone.Normal)
         Dim dups As Integer = a.DuplicateRevenue + a.DuplicateExpenses
         SetCountRow(rowDuplicates, "Likely duplicates", Icons.Copy, dups,
                                         If(dups > 0, $"{a.DuplicateRevenue} income · {a.DuplicateExpenses} expense", "None flagged"))
         SetCountRow(rowJournals, "Journal entries to post", Icons.Journal, a.DraftJournalEntries,
                     If(a.DraftJournalEntries > 0, "Drafts don't count until posted", "No drafts waiting"))
+        If a.DepreciationDueMonth.HasValue Then
+            rowDepreciation.SetContent("Depreciation not posted for " & FixedAssetRules.MonthName(a.DepreciationDueMonth.Value), Icons.Camera,
+                                       Formatters.Peso(a.DepreciationDueAmount) & " due", "!", ActionRow.RowTone.Warning)
+        Else
+            rowDepreciation.SetContent("Depreciation", Icons.Camera, "Up to date", "0", ActionRow.RowTone.Done)
+        End If
     End Sub
 
     Private Shared Sub SetCountRow(row As ActionRow, title As String, glyph As String, count As Integer, detail As String,

@@ -20,7 +20,7 @@ here first and the code is built to them. If code and this file disagree, the co
 | Source | Counts when | Amount | Date |
 |---|---|---|---|
 | Revenue transaction (from Billing) | `is_verified = 1`, `is_deleted = 0`, `is_duplicate = 0`, `amount_paid > 0` | `amount_paid` | `payment_date` |
-| Expense transaction (Inventory purchase or operating expense) | `is_verified = 1`, `is_deleted = 0`, `is_duplicate = 0`, `amount_paid > 0`, category's account is Cost of Services or Operating Expense | `amount_paid` | `expense_date` |
+| Expense payment (`expense_payments`, Phase 7.5) | payment `is_verified = 1`, `is_voided = 0`; its bill `is_verified = 1`, `is_deleted = 0`, `is_duplicate = 0`, **not capitalised**; bill's category account is Cost of Services or Operating Expense | the payment's `amount` | the payment's `payment_date` |
 | Journal entry line | entry `status = 'Posted'`, line's account is Revenue, Cost of Services or Operating Expense | Revenue: credit − debit; expenses: debit − credit | `entry_date` |
 
 Never counted:
@@ -31,9 +31,48 @@ Never counted:
 - **Draft** and **Void** journal entries.
 - Lines on Asset / Liability / Equity accounts (they are the balancing side of an adjustment, not
   income or expense).
+- **Unverified or voided payments**, and payments of an unverified, deleted or duplicate bill.
+- **Capitalised expenses** (turned into fixed assets, §4a): on neither basis. Their cost reaches the
+  P&L only as posted Depreciation Expense.
 
-Not counted but **shown**: the report's warning bar counts the unverified transactions, likely
-duplicates and draft journal entries dated inside the period, with a link that lists them.
+Not counted but **shown**: the report's warning bar counts the unverified transactions and
+payments, likely duplicates and draft journal entries dated inside the period, with a link that lists
+them. For expenses the item is the payment (dated `payment_date`): a payment counts as excluded when it
+or its bill is unverified, or the bill is flagged as a duplicate.
+
+### Payments against bills (Phase 7.5)
+
+Every bill (`expense_transactions`) can have several payments (`expense_payments`): partial payments are
+normal. Paid, balance and payment status are **computed, never typed** (view `v_expense_balances`):
+
+- **paid** = sum of the bill's verified, non-voided payments;
+- **balance** = total − paid; **status** = Paid (nothing left), Partially Paid, or Unpaid;
+- `pending_amount` = unverified payments, shown as "to verify"; the grid shows the status as recorded
+  (`recorded_status`, verified + pending) until the bill itself is verified;
+- **Payables** (`v_supplier_payables`, the dashboard tile, Expenses "With balance") = verified bills, not
+  deleted or duplicate, with balance > 0. Before Phase 7.5 unverified bills were included too; now only
+  verified things count, like everywhere else.
+
+Where payments come from:
+
+- **Inventory purchases:** the import turns Inventory's `amount_paid` into the bill's first payment
+  (`is_initial = 1`, `source = 'Inventory'`, `source_ref` = the purchase's ref, dated the purchase date),
+  with the same skip / duplicate rules as the bill. Later payments are **recorded in LenSync** (Inventory
+  only tells us what was paid when the purchase was entered).
+- **Operating expenses:** the amount paid typed in Add Operating Expense becomes the first payment
+  (`source = 'LenSync'`, dated the expense date). Editing an unverified expense replaces it (old payment
+  voided with "Replaced by edit", new one recorded); once later payments exist, Edit can't change the
+  payment fields.
+- **Record payment** (Expenses: right-click a bill, or the Payments tab): Admin and Staff. Amount > 0 and
+  ≤ what is left to pay (total − all non-voided payments), dated on or after the bill and not in the
+  future, method required, reference required for methods that need one. Not on deleted or duplicate
+  bills.
+
+Rules: a new payment is **unverified** and counts only once verified (Admin and Staff). Verifying a bill
+also verifies the payment that came with it. **Void** is administrator only, with a reason; a payment is
+never edited or deleted (database triggers refuse both). Payments dated in a closed period can't be
+recorded, verified or voided. Every step writes `audit_log` (table `expense_payments`), and the bill's
+History shows its payments' rows.
 
 ### Reversals
 
@@ -45,14 +84,20 @@ posted, dated the day it is made). Both are Posted, so both count, each on its o
 - a report for only the original's period still shows the original. That period may already be
   closed and reported; history is not rewritten. The correction appears in the period it was made.
 
-## 3. Basis: cash only (accrual is not available yet)
+## 3. Basis: cash only for the statement (accrual is not available yet)
 
 `studio_settings.accounting_method` says Cash or Accrual. The report prints the basis it used.
 
 **Cash basis** (supported): revenue = payments received in the period (`amount_paid` on
-`payment_date`); expenses = amounts paid, dated `expense_date`.
+`payment_date`); expenses = **verified payments made in the period** (each payment's `amount` on its
+`payment_date`, Phase 7.5). A bill bought in October and paid in December counts in December.
 
-**Accrual basis is not supported**, because it cannot be done correctly from the data LenSync has:
+**Accrual for expenses** exists in `ReportRules.ExpenseFactsSql(Accrual)`: each verified, not capitalised
+bill's `total_amount` on its `expense_date`, paid or not. It is used by tests to compare the bases; the
+statement does not offer it because revenue can't be done on accrual yet:
+
+**Accrual basis is not supported for the statement**, because revenue cannot be done correctly from the
+data LenSync has:
 
 1. **Billing sends payments, not invoices.** Each `revenue_transactions` row is one payment that
    carries the invoice number, date and total. An invoice billed in the period with no payment yet
@@ -72,19 +117,18 @@ What the app does about it:
   numbers never disagree between screens.
 - On Financial Reports the **Accrual** option is greyed out with the note *"Accrual basis isn't
   available yet: Billing sends payments, not a complete list of invoices."*
-- The old accrual SQL in `ReportRules` was removed (no half-built path). Asking it for accrual
-  throws `NotSupportedException`.
+- `ReportRules.FactsSql(Accrual)` (the whole statement) throws `NotSupportedException`;
+  `FinancialService.AccrualAvailable = False`.
 - To add accrual later: an `invoices` feed from Billing (one row per invoice with status and
-  total, plus credit notes), verification per invoice, and supplier payments with their own dates
-  (see the gap below). Then add the accrual facts to `ReportRules` and drop the restriction in
+  total, plus credit notes) and verification per invoice. The expense side is ready
+  (`ExpenseFactsSql(Accrual)`). Then add accrual revenue facts and drop the restriction in
   `FinancialService.Basis`.
 
-### Known gap in the cash basis (for the Accounting goals check)
+### Cash-basis expenses follow payment dates (gap closed in Phase 7.5)
 
-Expenses have **no separate payment date**: `amount_paid` is what was paid when the purchase or
-expense was recorded, and it is dated `expense_date`. A bill recorded as Unpaid and paid later is
-never counted on the cash basis, because LenSync has no supplier-payment record yet. It stays in
-Payables. Fixing it needs supplier payments (date, amount, method) from Inventory or entered here.
+Before Phase 7.5 expenses had no payment date: `amount_paid` was dated `expense_date`, and a bill paid
+later was never counted. Now each payment is its own fact on its own date, so a bill paid in two months
+counts in both, by the amount paid in each.
 
 ## 4. Classification: Cost of Services vs Operating Expenses
 
@@ -105,17 +149,49 @@ Defaults (seed data, changed in Settings later):
 |---|---|---|
 | Photography Supplies (Inventory purchases of paper, ink, prints, frames) | 5000 Photography Supplies | Cost of Services |
 | Rent, Electricity, Water, Internet, Salaries and Wages, Transportation, Equipment Maintenance, Marketing and Advertising, Office Supplies, Other Operating Expenses | 6000–6990 | Operating Expenses |
-| Equipment | 6090 Equipment | Operating Expenses (for now) |
+| Equipment | 6090 Equipment | Operating Expenses when below the capitalisation threshold; otherwise capitalised (§4a) |
+| (depreciation entries) | 6095 Depreciation Expense | Operating Expenses |
 
 "Inventory purchases = Cost of Services" is applied through the categories Inventory uses for
 consumables (Photography Supplies). Inventory purchases of equipment or office supplies keep their
 own categories. An Inventory category LenSync doesn't know is filed under *Other Operating
 Expenses* (Phase 5) and shows in the import summary so the admin can fix the mapping.
 
-**Gap for the Accounting goals check:** equipment (cameras, lenses, lighting) should be a
-**depreciated asset**, not an expense in the month it is bought. LenSync has no fixed-asset
-register or depreciation yet, so Equipment is expensed when bought. A large camera purchase makes
-that month look like a loss.
+## 4a. Equipment as a depreciated asset (Phase 7.5)
+
+A camera is not an expense in the month it is bought; it is used for years.
+
+- **Capitalisation threshold:** `studio_settings.capitalisation_threshold` (default ₱10,000). Categories
+  marked `can_capitalise` (Equipment in the seed) can be capitalised.
+- **Capitalise** (administrator, Expenses: right-click the bill): the expense must be verified, not
+  deleted or a duplicate, in a category that can be capitalised, at least the threshold, never adjusted,
+  not capitalised already, and neither its date nor a verified payment in a closed period. It becomes a
+  `fixed_assets` row (FA-000001…): name, category, cost = the bill's total, salvage value, useful life in
+  months, depreciation start (first of a month, default the month after purchase), accounts
+  1500 Equipment / 1510 Accumulated Depreciation / 6095 Depreciation Expense.
+- From then on the expense **is not an expense on either basis** (`ReportRules.NotCapitalised`). Its
+  payments still reduce Payables: the studio still owes the supplier.
+- **Straight-line:** depreciation due through month *n* of the life = (cost − salvage) × n ÷ life,
+  rounded to the centavo, never more than cost − salvage; the last month evens out the rounding.
+- **Post depreciation for <month>** (administrator, Fixed Assets): only a month that has ended and is not
+  in a closed period. For each active asset: what is due through that month − what active runs already
+  cover. Months never run are **caught up** in this run (`months_covered`). It creates a **Draft** journal
+  entry (type Depreciation, dated the month's last day, reference `DEP-yyyy-MM`): one Dr 6095 line per
+  asset and one Cr 1510 line for the total, plus `depreciation_runs` / `depreciation_run_lines`. It counts
+  once posted in Journal Entries.
+- **One run per month**, enforced by the database (unique `active_month`). Voiding the draft or posting a
+  reversal of the entry makes the run inactive (trigger), and the month can be run again.
+- The database refuses lines that would take an asset past cost − salvage, runs in closed months, and
+  edits of cost / salvage / life / start once depreciation has run.
+- **Dispose** (administrator, date and reason): the asset becomes Disposed and is never depreciated after
+  the disposal month. Refused when a run already covers a later month (void / reverse it first). No gain or
+  loss entry is made yet (future work).
+- **Book value** = cost − depreciation in posted entries (`v_fixed_asset_balances`).
+- **Depreciation Expense** (6095) is an Operating Expense account, so it is under Operating Expenses on the
+  statement, the dashboard and the Expenses screen (as a journal adjustment). Accumulated Depreciation
+  (1510) is an Asset-type (contra) account and never reaches the P&L.
+- Dashboard (administrator): "Depreciation not posted for <last month>" when depreciation is due through
+  last month that no run covers.
 
 ## 5. The Income Statement
 
