@@ -72,7 +72,9 @@ Public NotInheritable Class ExportService
     End Function
 
     Private Shared Function IsExportable(c As DataGridViewColumn) As Boolean
-        If Not c.Visible Then Return False
+        ' Tag "export": hidden on screen (shown another way, e.g. a details panel) but still exported.
+        Dim forced As Boolean = String.Equals(TryCast(c.Tag, String), "export", StringComparison.OrdinalIgnoreCase)
+        If Not c.Visible AndAlso Not forced Then Return False
         If TypeOf c Is DataGridViewButtonColumn OrElse TypeOf c Is DataGridViewImageColumn OrElse
            TypeOf c Is DataGridViewCheckBoxColumn OrElse TypeOf c Is DataGridViewLinkColumn Then Return False
         If String.Equals(TryCast(c.Tag, String), "noexport", StringComparison.OrdinalIgnoreCase) Then Return False

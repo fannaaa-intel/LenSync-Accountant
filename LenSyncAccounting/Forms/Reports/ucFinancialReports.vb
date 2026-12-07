@@ -35,7 +35,6 @@ Public Class ucFinancialReports
 
     Private ReadOnly pnlPage As New Panel()
     Private ReadOnly btnHistory As New RoundedButton()
-    Private ReadOnly btnBack As New RoundedButton()
     Private ReadOnly ntcNotice As New NoticeBar()
 
     Private ReadOnly cardFilters As New RoundedPanel()
@@ -94,9 +93,7 @@ Public Class ucFinancialReports
 
         SetupButton(btnHistory, "View Report History", RoundedButtonStyle.Secondary, "Reports generated before, shown exactly as they were saved")
         btnHistory.IconGlyph = Icons.Document
-        SetupButton(btnBack, "Back", RoundedButtonStyle.Secondary, "Back to the dashboard")
         AddHandler btnHistory.Click, Sub(s, e) ShowHistory()
-        AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
         ntcNotice.Visible = False
         ntcNotice.Cursor = Cursors.Hand
         AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
@@ -177,7 +174,7 @@ Public Class ucFinancialReports
             End Sub
         cardReport.Controls.AddRange(New Control() {btnPreview, btnPrint, btnPdf, btnExcel, ntcHistory, btnRegenerate, ntcExcluded, btnExcluded, dgvStatement})
 
-        pnlPage.Controls.AddRange(New Control() {btnHistory, btnBack, ntcNotice, cardFilters, cardReport})
+        pnlPage.Controls.AddRange(New Control() {btnHistory, ntcNotice, cardFilters, cardReport})
         Controls.Add(pnlPage)
 
         _suppress = True
@@ -194,7 +191,7 @@ Public Class ucFinancialReports
         ElseIf NavContexts.Is(_context, NavContexts.GenerateReport) Then
             ShowNotice(MessageKind.Info, "Choose the period and press Generate. Only verified transactions and posted journal entries are counted.")
         End If
-        Dim order As Control() = {cardFilters, cardReport, btnHistory, btnBack}
+        Dim order As Control() = {cardFilters, cardReport, btnHistory}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -386,7 +383,7 @@ Public Class ucFinancialReports
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnBack, btnHistory}
+        For Each b In New RoundedButton() {btnHistory}
             If Not b.Visible AndAlso b Is btnHistory Then Continue For
             Dim bw As Integer = b.PreferredWidth(Nothing)
             b.Bounds = New Rectangle(right - bw, by, bw, bh)

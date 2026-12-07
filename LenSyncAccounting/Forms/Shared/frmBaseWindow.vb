@@ -14,6 +14,7 @@ Public Class frmBaseWindow
         BackColor = UiTheme.PageBackground
         ForeColor = UiTheme.TextPrimary
         Text = AppInfo.ProductTitle
+        Icon = AppInfo.AppIcon
         StartPosition = FormStartPosition.CenterScreen
         ' Restored (un-maximized) size and the smallest size the user can drag it to.
         ClientSize = New Size(1280, 760)

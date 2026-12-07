@@ -4,7 +4,7 @@ Imports MySql.Data.MySqlClient
 ''' <summary>
 ''' Expense Monitoring, Phase 5. Purchases imported from the Inventory System (IntegrationService) and
 ''' operating expenses entered here. Page (top to bottom): header (caption, title, subline; Add Operating
-''' Expense, Refresh from Inventory, Journal Entries (admin), Export menu (Export, Print), Close icon), a
+''' Expense, auto-sync indicator, Journal Entries (admin), Export menu (Export, Print), Close icon), a
 ''' notice bar, the summary row (one band with the seven figures, the Daily / Weekly / Monthly / Annual list
 ''' beside it), then the records card: All / Inventory / Operating tabs with Details / Verify / More, one
 ''' filter bar (search, dates, category, method, payment status, review), the grid and its counts.
@@ -122,6 +122,7 @@ Public Class ucExpenses
     Private _refreshing As Boolean
     Private _busy As Boolean
     Private _autoRefreshPending As Boolean
+    Private _autoRefreshAsked As Boolean   ' the pending refresh was asked for (dashboard link), so report the result
     Private _autoAddPending As Boolean
     Private _suppressFilterEvents As Boolean
     Private _customFrom As Date = Date.Today
@@ -159,6 +160,8 @@ Public Class ucExpenses
         ApplyContext()
         ApplySourceColumns()
         ArrangeTabOrder()
+        AddHandler refreshTimer.Tick, AddressOf RefreshTick
+        _autoRefreshPending = True   ' sync with Inventory as soon as the screen opens
         ResumeLayout(False)
     End Sub
 
@@ -225,9 +228,11 @@ Public Class ucExpenses
         SetupButton(btnAdd, "Add Operating Expense", RoundedButtonStyle.Primary,
                     "Record rent, utilities, salaries and other costs that aren't in the Inventory System (Ctrl+N)")
         btnAdd.IconGlyph = Icons.Add
-        SetupButton(btnRefresh, "Refresh from Inventory", RoundedButtonStyle.Secondary,
+        SetupButton(btnRefresh, SyncLabel, RoundedButtonStyle.Secondary,
                     "Import new purchases from the Inventory System (already imported ones are skipped)")
         btnRefresh.IconGlyph = Icons.Refresh
+        btnRefresh.Interactive = False   ' status indicator, not a button: syncing is automatic
+        btnRefresh.Spinning = True
         SetupButton(btnJournal, "Journal Entries", RoundedButtonStyle.Secondary, "Administrator: post, reverse or void adjustment entries")
         btnJournal.IconGlyph = Icons.Journal
         SetupButton(btnAssets, "Fixed Assets", RoundedButtonStyle.Secondary, "Administrator: capitalised equipment and monthly depreciation")
@@ -242,7 +247,6 @@ Public Class ucExpenses
         ThemedMenu.AddSeparator(mnuExport)
         ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() RunPrint())
         AddHandler btnAdd.Click, Sub(s, e) AddExpense()
-        AddHandler btnRefresh.Click, Sub(s, e) RunRefresh()
         AddHandler btnJournal.Click, Sub(s, e) OpenJournal()
         AddHandler btnAssets.Click, Sub(s, e) OpenFixedAssets()
         AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
@@ -438,8 +442,6 @@ Public Class ucExpenses
         Dim g As ThemedGrid = dgvExpenses
         g.MultiSelect = True
         g.AccessibleName = "Expense records"
-        g.RowTemplate.Height = UiHelper.Dpi(38)
-        g.ColumnHeadersHeight = UiHelper.Dpi(40)
         ' Minimum widths fit the header (plus its sort arrow) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate"). Per tab they add up to at most 1164, the grid's width at
         ' 1366 × 768 even with the page scroll bar showing; spare width goes to supplier and description.
@@ -572,6 +574,7 @@ Public Class ucExpenses
             _autoAddPending = True
         ElseIf NavContexts.Is(c, NavContexts.RefreshFromInventory) Then
             _autoRefreshPending = True
+            _autoRefreshAsked = True
         End If
         _suppressFilterEvents = False
     End Sub
@@ -651,7 +654,7 @@ Public Class ucExpenses
         Dim right As Integer = x + cw
         For Each b In New RoundedButton() {btnExport, btnAssets, btnJournal, btnRefresh, btnAdd}
             If (b Is btnJournal OrElse b Is btnAssets) AndAlso Not _isAdmin Then Continue For
-            Dim bw As Integer = b.PreferredWidth(If(b Is btnRefresh, "Refresh from Inventory", Nothing))
+            Dim bw As Integer = b.PreferredWidth(Nothing)
             b.Bounds = New Rectangle(right - bw, y, bw, bh)
             right = b.Left - Dpi(8)
         Next
@@ -757,7 +760,7 @@ Public Class ucExpenses
             parts.Add(If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual basis", "Cash basis"))
         End If
         If _refreshing Then
-            parts.Add("Refreshing from Inventory…")
+            parts.Add("Syncing with Inventory…")
         ElseIf _loading Then
             parts.Add("Loading…")
         ElseIf _loadedAt.HasValue Then
@@ -868,6 +871,7 @@ Public Class ucExpenses
 
     Protected Overrides Sub OnLoad(e As EventArgs)
         MyBase.OnLoad(e)
+        refreshTimer.Start()
         Reload()
     End Sub
 
@@ -944,12 +948,14 @@ Public Class ucExpenses
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
 
         If failure Is Nothing Then
-            If _autoRefreshPending Then
-                _autoRefreshPending = False
-                RunRefresh()
-            ElseIf _autoAddPending Then
+            If _autoAddPending Then
                 _autoAddPending = False
                 BeginInvoke(New Action(AddressOf AddExpense))
+            End If
+            If _autoRefreshPending Then
+                _autoRefreshPending = False
+                RunRefresh(manual:=_autoRefreshAsked)
+                _autoRefreshAsked = False
             End If
         End If
     End Sub
@@ -1279,11 +1285,15 @@ Public Class ucExpenses
 
 #Region "Refresh from Inventory"
 
-    Public Async Sub RunRefresh()
+    ''' <summary>
+    ''' Imports new Inventory purchases (IntegrationService, off the UI thread), shows the result, reloads.
+    ''' Fully automatic: runs when the screen opens and every 30 seconds after. The header's sync indicator
+    ''' spins the whole time and can't be clicked. Only imports and problems show a notice, and the list only
+    ''' reloads when something changed, so the selection and scroll position aren't lost every 30 seconds.
+    ''' </summary>
+    Public Async Sub RunRefresh(Optional manual As Boolean = False)
         If _refreshing Then Return
         _refreshing = True
-        btnRefresh.Enabled = False
-        btnRefresh.Text = "Refreshing…"
         pnlPage.Invalidate()
         Dim result As InventoryImportResult = Nothing
         Dim failure As String = Nothing
@@ -1298,13 +1308,12 @@ Public Class ucExpenses
         End Try
         If IsDisposed Then Return
         _refreshing = False
-        btnRefresh.Text = "Refresh from Inventory"
-        btnRefresh.Enabled = True
+        tips.SetToolTip(btnRefresh, SyncTip(failure Is Nothing))
 
         If failure IsNot Nothing Then
             ShowNotice(MessageKind.Error, failure)
         Else
-            Dim text As String = "Refresh from Inventory: " & result.Summary & "."
+            Dim text As String = "Inventory sync: " & result.Summary & "."
             If result.Imported > 0 Then
                 text &= " New purchases are unverified: they count in the totals once someone verifies them."
             Else
@@ -1319,9 +1328,11 @@ Public Class ucExpenses
             If result.Errors.Count > 0 Then text &= " Problems: " & String.Join(" ", result.Errors.Take(3))
             Dim kind As MessageKind = If(result.Failed > 0 OrElse result.Errors.Count > 0, MessageKind.Warning,
                                          If(result.Imported > 0, MessageKind.Success, MessageKind.Info))
-            ShowNotice(kind, text)
+            If manual OrElse kind <> MessageKind.Info Then ShowNotice(kind, text)
         End If
-        Reload()
+        Dim changed As Boolean = manual OrElse (failure Is Nothing AndAlso
+                                 (result.Imported > 0 OrElse result.Flagged > 0 OrElse result.Failed > 0))
+        If changed Then Reload() Else pnlPage.Invalidate()
     End Sub
 
 #End Region
@@ -1552,6 +1563,24 @@ Public Class ucExpenses
 
 #End Region
 
+#Region "Auto-sync"
+
+    ''' <summary>Imports new Inventory purchases in the background every 30 seconds while the screen is open.</summary>
+    Private ReadOnly refreshTimer As New System.Windows.Forms.Timer() With {.Interval = 30000}
+    Private Const SyncLabel As String = "Auto-syncing with Inventory"
+
+    Private Shared Function SyncTip(ok As Boolean) As String
+        Return "New Inventory purchases are imported automatically every 30 seconds (already imported ones are skipped)." &
+               Environment.NewLine & If(ok, "Last synced ", "Last attempt failed at ") & Date.Now.ToString("h:mm:ss tt", Formatters.Culture)
+    End Function
+
+    Private Sub RefreshTick(sender As Object, e As EventArgs)
+        If IsDisposed OrElse _busy OrElse _loading OrElse _refreshing Then Return
+        RunRefresh()
+    End Sub
+
+#End Region
+
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         Select Case keyData
             Case Keys.F5
@@ -1576,6 +1605,7 @@ Public Class ucExpenses
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
             searchTimer.Dispose()
+            refreshTimer.Dispose()
             tips.Dispose()
         End If
         MyBase.Dispose(disposing)

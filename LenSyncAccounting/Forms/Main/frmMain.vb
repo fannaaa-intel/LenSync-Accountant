@@ -334,7 +334,7 @@ Public Class frmMain
 
 #Region "Sidebar drawing"
 
-    ''' <summary>Navy sidebar with the LenSync lens mark at the top and a divider line on its right edge.</summary>
+    ''' <summary>Navy sidebar with the LenSync logo at the top and a divider line on its right edge.</summary>
     Private NotInheritable Class SidebarPanel
         Inherits Panel
 
@@ -354,23 +354,9 @@ Public Class frmMain
             Dim g As Graphics = e.Graphics
             g.Clear(UiTheme.Navy)
             g.SmoothingMode = SmoothingMode.AntiAlias
-            Dim s As Single = UiHelper.Dpi(34.0F)
+            Dim s As Single = UiHelper.Dpi(44.0F)
             Dim r As New RectangleF((Width - s) / 2.0F, (BrandHeight - s) / 2.0F - UiHelper.Dpi(4.0F), s, s)
-            Dim stroke As Single = UiHelper.Dpi(1.8F)
-            ' Lens mark: gold viewfinder corners around two white rings (same mark as the login screen).
-            Dim arm As Single = r.Width * 0.28F
-            Using p As New Pen(UiTheme.Gold, stroke) With {.StartCap = LineCap.Square, .EndCap = LineCap.Square}
-                g.DrawLines(p, {New PointF(r.Left, r.Top + arm), New PointF(r.Left, r.Top), New PointF(r.Left + arm, r.Top)})
-                g.DrawLines(p, {New PointF(r.Right - arm, r.Top), New PointF(r.Right, r.Top), New PointF(r.Right, r.Top + arm)})
-                g.DrawLines(p, {New PointF(r.Right, r.Bottom - arm), New PointF(r.Right, r.Bottom), New PointF(r.Right - arm, r.Bottom)})
-                g.DrawLines(p, {New PointF(r.Left + arm, r.Bottom), New PointF(r.Left, r.Bottom), New PointF(r.Left, r.Bottom - arm)})
-            End Using
-            Using p As New Pen(UiTheme.White, stroke)
-                Dim cx As Single = r.X + r.Width / 2, cy As Single = r.Y + r.Height / 2
-                Dim d1 As Single = r.Width * 0.52F, d2 As Single = r.Width * 0.24F
-                g.DrawEllipse(p, cx - d1 / 2, cy - d1 / 2, d1, d1)
-                g.DrawEllipse(p, cx - d2 / 2, cy - d2 / 2, d2, d2)
-            End Using
+            AppInfo.DrawLogo(g, r)
             Using p As New Pen(UiTheme.NavyBorder, 1.0F)
                 Dim lineY As Integer = BrandHeight - UiHelper.Dpi(8)
                 g.DrawLine(p, UiHelper.Dpi(20), lineY, Width - UiHelper.Dpi(20), lineY)

@@ -5,7 +5,7 @@ Imports MySql.Data.MySqlClient
 ''' Income (Revenue) Monitoring, Phase 4. Payments imported from the Billing System through
 ''' IntegrationService: refresh, search and filter, verify, flag / unflag likely duplicates, resolve them
 ''' (administrator only), details / invoice / history, and revenue by service, package, method, customer.
-''' Page (top to bottom): header (caption, title, subline; Records | Breakdowns, Refresh from Billing,
+''' Page (top to bottom): header (caption, title, subline; Records | Breakdowns, auto-sync indicator,
 ''' Export menu (Export, Print), Close icon), a notice bar, the summary row (one band with the four figures,
 ''' the Daily / Weekly / Monthly / Annual list beside it), then either the records card (status tabs and
 ''' Details / Verify / More; one filter bar; grid; counts) or the four breakdown tiles. Less used row actions
@@ -131,6 +131,7 @@ Public Class ucRevenue
     Private _refreshing As Boolean
     Private _busy As Boolean
     Private _autoRefreshPending As Boolean
+    Private _autoRefreshAsked As Boolean   ' the pending refresh was asked for (dashboard link), so report the result
     Private _suppressFilterEvents As Boolean
     Private _customFrom As Date = Date.Today
     Private _customTo As Date = Date.Today
@@ -167,7 +168,9 @@ Public Class ucRevenue
         _suppressFilterEvents = False
         ApplyContext()
         ArrangeTabOrder()
-        ResumeLayout(False) : AddHandler refreshTimer.Tick, AddressOf RefreshTick : _autoRefreshPending = True
+        AddHandler refreshTimer.Tick, AddressOf RefreshTick
+        _autoRefreshPending = True   ' sync with Billing as soon as the screen opens
+        ResumeLayout(False)
     End Sub
 
 #Region "Public members (shell and render tool)"
@@ -223,9 +226,11 @@ Public Class ucRevenue
         swView.AccessibleName = "View"
         AddHandler swView.SelectedIndexChanged, Sub(s, e) OnViewChanged()
 
-        SetupButton(btnRefresh, "Refresh from Billing", RoundedButtonStyle.Primary,
+        SetupButton(btnRefresh, SyncLabel, RoundedButtonStyle.Secondary,
                     "Import new payments from the Billing System (already imported ones are skipped)")
         btnRefresh.IconGlyph = Icons.Refresh
+        btnRefresh.Interactive = False   ' status indicator, not a button: syncing is automatic
+        btnRefresh.Spinning = True
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the list")
         btnExport.IconGlyph = Icons.Download
         btnExport.ShowChevron = True
@@ -236,7 +241,6 @@ Public Class ucRevenue
         ThemedMenu.AddItem(mnuExport, "Export to PDF…", Icons.Document, Sub() RunExport(ExportFormat.Pdf))
         ThemedMenu.AddSeparator(mnuExport)
         ThemedMenu.AddItem(mnuExport, "Print…", Icons.Print, Sub() RunPrint())
-        AddHandler btnRefresh.Click, Sub(s, e) RunRefresh(manual:=True)
         AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
 
 
@@ -407,8 +411,6 @@ Public Class ucRevenue
         Dim g As ThemedGrid = dgvRevenue
         g.MultiSelect = True
         g.AccessibleName = "Income records"
-        g.RowTemplate.Height = UiHelper.Dpi(38)
-        g.ColumnHeadersHeight = UiHelper.Dpi(40)
         ' Minimum widths fit the header (with its sort-glyph space) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate") and add up to 1164: the grid's width at 1366 × 768 even with
         ' the page scroll bar showing. Fixed-content columns have weights near their minimums, so extra
@@ -522,6 +524,7 @@ Public Class ucRevenue
             If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)   ' Today / Week / Month / Year line up with the presets
         ElseIf NavContexts.Is(c, NavContexts.RefreshFromBilling) Then
             _autoRefreshPending = True
+            _autoRefreshAsked = True
         End If
         _suppressFilterEvents = False
     End Sub
@@ -605,7 +608,7 @@ Public Class ucRevenue
 
         Dim right As Integer = x + cw
         For Each b In New RoundedButton() {btnExport, btnRefresh}
-            Dim bw As Integer = b.PreferredWidth(If(b Is btnRefresh, "Refresh from Billing", Nothing))
+            Dim bw As Integer = b.PreferredWidth(Nothing)
             b.Bounds = New Rectangle(right - bw, by, bw, bh)
             right = b.Left - Dpi(8)
         Next
@@ -741,7 +744,7 @@ Public Class ucRevenue
             parts.Add(If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual basis", "Cash basis"))
         End If
         If _refreshing Then
-            parts.Add("Refreshing from Billing…")
+            parts.Add("Syncing with Billing…")
         ElseIf _loading Then
             parts.Add("Loading…")
         ElseIf _loadedAt.HasValue Then
@@ -857,7 +860,8 @@ Public Class ucRevenue
 #Region "Loading"
 
     Protected Overrides Sub OnLoad(e As EventArgs)
-        MyBase.OnLoad(e) : refreshTimer.Start()
+        MyBase.OnLoad(e)
+        refreshTimer.Start()
         Reload()
     End Sub
 
@@ -960,7 +964,8 @@ Public Class ucRevenue
 
         If _autoRefreshPending AndAlso failure Is Nothing Then
             _autoRefreshPending = False
-            RunRefresh()
+            RunRefresh(manual:=_autoRefreshAsked)
+            _autoRefreshAsked = False
         End If
     End Sub
 
@@ -1330,12 +1335,15 @@ Public Class ucRevenue
 
 #Region "Refresh from Billing"
 
-    ''' <summary>Imports new Billing payments (IntegrationService, off the UI thread), shows the result, reloads.</summary>
+    ''' <summary>
+    ''' Imports new Billing payments (IntegrationService, off the UI thread), shows the result, reloads.
+    ''' Fully automatic: runs when the screen opens and every 30 seconds after. The header's sync indicator
+    ''' spins the whole time and can't be clicked. Only imports and problems show a notice, and the list only
+    ''' reloads when something changed, so the selection and scroll position aren't lost every 30 seconds.
+    ''' </summary>
     Public Async Sub RunRefresh(Optional manual As Boolean = False)
         If _refreshing Then Return
         _refreshing = True
-        btnRefresh.Enabled = False
-        btnRefresh.Text = "Refreshing…"
         pnlPage.Invalidate()
         Dim result As BillingImportResult = Nothing
         Dim failure As String = Nothing
@@ -1350,13 +1358,12 @@ Public Class ucRevenue
         End Try
         If IsDisposed Then Return
         _refreshing = False
-        btnRefresh.Text = "Refresh from Billing"
-        btnRefresh.Enabled = True
+        tips.SetToolTip(btnRefresh, SyncTip(failure Is Nothing))
 
         If failure IsNot Nothing Then
             ShowNotice(MessageKind.Error, failure)
         Else
-            Dim text As String = "Refresh from Billing: " & result.Summary & "."
+            Dim text As String = "Billing sync: " & result.Summary & "."
             If result.Imported > 0 Then
                 text &= " New records are unverified: they count in the totals once someone verifies them."
             Else
@@ -1369,7 +1376,9 @@ Public Class ucRevenue
                                          If(result.Imported > 0, MessageKind.Success, MessageKind.Info))
             If manual OrElse kind <> MessageKind.Info Then ShowNotice(kind, text)
         End If
-        Reload()
+        Dim changed As Boolean = manual OrElse (failure Is Nothing AndAlso
+                                 (result.Imported > 0 OrElse result.Flagged > 0 OrElse result.Failed > 0))
+        If changed Then Reload() Else pnlPage.Invalidate()
     End Sub
 
 #End Region
@@ -1529,13 +1538,23 @@ Public Class ucRevenue
 
 #End Region
 
+#Region "Auto-sync"
 
-    Private ReadOnly refreshTimer As New System.Windows.Forms.Timer() With {.Interval = 120000}   ' auto-import every 2 minutes
+    ''' <summary>Imports new Billing payments in the background every 30 seconds while the screen is open.</summary>
+    Private ReadOnly refreshTimer As New System.Windows.Forms.Timer() With {.Interval = 30000}
+    Private Const SyncLabel As String = "Auto-syncing with Billing"
+
+    Private Shared Function SyncTip(ok As Boolean) As String
+        Return "New Billing payments are imported automatically every 30 seconds (already imported ones are skipped)." &
+               Environment.NewLine & If(ok, "Last synced ", "Last attempt failed at ") & Date.Now.ToString("h:mm:ss tt", Formatters.Culture)
+    End Function
 
     Private Sub RefreshTick(sender As Object, e As EventArgs)
         If IsDisposed OrElse _busy OrElse _loading OrElse _refreshing Then Return
         RunRefresh()
     End Sub
+
+#End Region
 
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
         Select Case keyData

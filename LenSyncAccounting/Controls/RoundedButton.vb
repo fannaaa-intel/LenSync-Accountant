@@ -30,6 +30,10 @@ Public Class RoundedButton
     Private _pressed As Boolean
     Private _iconGlyph As String = ""
     Private _showChevron As Boolean
+    Private _spinning As Boolean
+    Private _spinAngle As Single
+    Private _spinTimer As System.Windows.Forms.Timer
+    Private _interactive As Boolean = True
 
     Public Sub New()
         SetStyle(ControlStyles.UserPaint Or
@@ -97,6 +101,59 @@ Public Class RoundedButton
             Invalidate()
         End Set
     End Property
+
+    ''' <summary>
+    ''' Busy state: the icon is replaced by a continuously rotating sync arrow (a circle with an arrowhead).
+    ''' The button keeps its normal colors so it doesn't look disabled; the owner ignores clicks while busy.
+    ''' </summary>
+    <Category("Appearance"), DefaultValue(False)>
+    Public Property Spinning As Boolean
+        Get
+            Return _spinning
+        End Get
+        Set(value As Boolean)
+            If _spinning = value Then Return
+            _spinning = value
+            If value Then
+                If _spinTimer Is Nothing Then
+                    _spinTimer = New System.Windows.Forms.Timer() With {.Interval = 30}
+                    AddHandler _spinTimer.Tick, Sub(s, e)
+                                                    _spinAngle = (_spinAngle + 12.0F) Mod 360.0F
+                                                    Invalidate()
+                                                End Sub
+                End If
+                _spinTimer.Start()
+            ElseIf _spinTimer IsNot Nothing Then
+                _spinTimer.Stop()
+                _spinAngle = 0.0F
+            End If
+            Invalidate()
+        End Set
+    End Property
+
+    ''' <summary>
+    ''' False turns the button into a status indicator: no hover or pressed look, arrow cursor,
+    ''' not a Tab stop, and clicks do nothing (Click is never raised).
+    ''' </summary>
+    <Category("Behavior"), DefaultValue(True)>
+    Public Property Interactive As Boolean
+        Get
+            Return _interactive
+        End Get
+        Set(value As Boolean)
+            _interactive = value
+            Cursor = If(value, Cursors.Hand, Cursors.Default)
+            TabStop = value
+            SetStyle(ControlStyles.Selectable, value)
+            _hover = False
+            _pressed = False
+            Invalidate()
+        End Set
+    End Property
+
+    Protected Overrides Sub OnClick(e As EventArgs)
+        If _interactive Then MyBase.OnClick(e)
+    End Sub
 
     ''' <summary>Width that fits the icon, the text (or <paramref name="widestText"/>) and the chevron.</summary>
     Public Function PreferredWidth(Optional widestText As String = Nothing) As Integer
@@ -187,7 +244,7 @@ Public Class RoundedButton
         Dim flags As TextFormatFlags = TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or
                                        TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         If Not ShowKeyboardCues Then flags = flags Or TextFormatFlags.HidePrefix
-        If _iconGlyph.Length = 0 AndAlso Not _showChevron Then
+        If _iconGlyph.Length = 0 AndAlso Not _showChevron AndAlso Not _spinning Then
             Dim textRect As Rectangle = Rectangle.Inflate(ClientRectangle, -UiHelper.Dpi(8), 0)
             TextRenderer.DrawText(g, Text, Font, textRect, fore, flags)
             Return
@@ -195,7 +252,7 @@ Public Class RoundedButton
 
         ' Icon, text and chevron centred together as one group.
         Dim hasText As Boolean = Not String.IsNullOrEmpty(Text)
-        Dim iconW As Integer = If(_iconGlyph.Length > 0, IconSize(), 0)
+        Dim iconW As Integer = If(_iconGlyph.Length > 0 OrElse _spinning, IconSize(), 0)
         Dim chevW As Integer = If(_showChevron, UiHelper.Dpi(12), 0)
         Dim gap As Integer = UiHelper.Dpi(8)
         Dim maxText As Integer = Math.Max(0, Width - UiHelper.Dpi(16) - iconW - chevW - If(iconW > 0, gap, 0) - If(chevW > 0, UiHelper.Dpi(6), 0))
@@ -204,7 +261,11 @@ Public Class RoundedButton
         Dim total As Integer = iconW + textW + If(iconW > 0 AndAlso hasText, gap, 0) + If(chevW > 0, chevW + If(hasText OrElse iconW > 0, UiHelper.Dpi(6), 0), 0)
         Dim x As Integer = (Width - total) \ 2
         If iconW > 0 Then
-            Icons.Draw(g, _iconGlyph, UiTheme.FontIcon, fore, New Rectangle(x, 0, iconW, Height))
+            If _spinning Then
+                DrawSpinner(g, fore, New Rectangle(x, 0, iconW, Height))
+            Else
+                Icons.Draw(g, _iconGlyph, UiTheme.FontIcon, fore, New Rectangle(x, 0, iconW, Height))
+            End If
             x += iconW + If(hasText, gap, 0)
         End If
         If hasText Then
@@ -215,9 +276,44 @@ Public Class RoundedButton
         If chevW > 0 Then Icons.Draw(g, Icons.ChevronDown, UiTheme.FontIconSmall, fore, New Rectangle(x, 0, chevW, Height))
     End Sub
 
+    ''' <summary>A 280° arc with an arrowhead at its leading end, rotated by the current spin angle.</summary>
+    Private Sub DrawSpinner(g As Graphics, color As Color, bounds As Rectangle)
+        Dim size As Single = UiHelper.Dpi(14.0F)
+        Dim cx As Single = bounds.Left + bounds.Width / 2.0F
+        Dim cy As Single = bounds.Top + bounds.Height / 2.0F
+        Dim r As Single = size / 2.0F - UiHelper.Dpi(1.5F)
+        Const Sweep As Single = 280.0F
+        Using p As New Pen(color, Math.Max(1.5F, UiHelper.Dpi(1.8F)))
+            p.StartCap = LineCap.Round
+            p.EndCap = LineCap.Round
+            g.DrawArc(p, cx - r, cy - r, r * 2, r * 2, _spinAngle, Sweep)
+        End Using
+        ' Arrowhead pointing along the clockwise direction of travel.
+        Dim a As Double = (_spinAngle + Sweep) * Math.PI / 180.0
+        Dim ex As Single = cx + CSng(r * Math.Cos(a)), ey As Single = cy + CSng(r * Math.Sin(a))
+        Dim nx As Single = CSng(Math.Cos(a)), ny As Single = CSng(Math.Sin(a))   ' radial
+        Dim tx As Single = -ny, ty As Single = nx                                ' tangent (clockwise)
+        Dim h As Single = UiHelper.Dpi(3.6F)
+        Dim pts As PointF() = {
+            New PointF(ex + tx * h, ey + ty * h),
+            New PointF(ex + nx * h, ey + ny * h),
+            New PointF(ex - nx * h, ey - ny * h)}
+        Using b As New SolidBrush(color)
+            g.FillPolygon(b, pts)
+        End Using
+    End Sub
+
+    Protected Overrides Sub Dispose(disposing As Boolean)
+        If disposing AndAlso _spinTimer IsNot Nothing Then
+            _spinTimer.Dispose()
+            _spinTimer = Nothing
+        End If
+        MyBase.Dispose(disposing)
+    End Sub
+
     Protected Overrides Sub OnMouseEnter(e As EventArgs)
         MyBase.OnMouseEnter(e)
-        _hover = True
+        _hover = _interactive
         Invalidate()
     End Sub
 
@@ -230,7 +326,7 @@ Public Class RoundedButton
 
     Protected Overrides Sub OnMouseDown(mevent As MouseEventArgs)
         MyBase.OnMouseDown(mevent)
-        If mevent.Button = MouseButtons.Left Then
+        If mevent.Button = MouseButtons.Left AndAlso _interactive Then
             _pressed = True
             Invalidate()
         End If

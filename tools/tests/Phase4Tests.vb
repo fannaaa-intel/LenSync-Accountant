@@ -63,8 +63,9 @@ Module Phase4Tests
         Console.WriteLine("   second: " & r2.Summary)
         Check($"second refresh imports 0 and skips all {staged}", r2.Imported = 0 AndAlso r2.Skipped = staged, r2.Summary)
         Check($"still {staged} revenue rows", Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions") = staged)
-        Check("one summary audit row per refresh", Scalar(Of Integer)(
-              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND table_name = 'revenue_transactions' AND record_id IS NULL") = 2)
+        ' Auto-sync runs every 30 s, so a refresh that changes nothing writes no summary row (no log flooding).
+        Check("a summary audit row only for the refresh that imported (none for the empty second one)", Scalar(Of Integer)(
+              "SELECT COUNT(*) FROM audit_log WHERE action = 'Import' AND table_name = 'revenue_transactions' AND record_id IS NULL") = 1)
 
         ' A paid row that just came in, other than the one section 5 works on.
         Dim copySrc As String = Scalar(Of String)(

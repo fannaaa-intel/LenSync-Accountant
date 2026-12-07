@@ -729,7 +729,7 @@ Public Class frmLogin
             ' 1) Logo lockup top-left, today's date top-right.
             Dim top As Integer = UiHelper.Dpi(48)
             Dim pLogo As Single = Progress(0)
-            Dim markS As Integer = UiHelper.Dpi(42)
+            Dim markS As Integer = UiHelper.Dpi(48)
             DrawAppMark(g, New Rectangle(pad, top, markS, markS), pLogo)
             Dim wordX As Integer = pad + markS + UiHelper.Dpi(14)
             Dim wordW As Integer = UiHelper.TextWidth(g, AppInfo.ProductName, UiTheme.FontBrand)
@@ -806,23 +806,9 @@ Public Class frmLogin
             End If
         End Sub
 
-        ''' <summary>The app mark: a gold rounded square with a navy lens (two rings and a glint).</summary>
+        ''' <summary>The LenSync logo, faded in with the rest of the brand panel.</summary>
         Private Shared Sub DrawAppMark(g As Graphics, r As Rectangle, p As Single)
-            Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(r.X, r.Y, r.Width, r.Height), UiHelper.Dpi(12.0F))
-                Using b As New SolidBrush(Fade(UiTheme.Gold, p))
-                    g.FillPath(b, path)
-                End Using
-            End Using
-            Dim cx As Single = r.X + r.Width / 2.0F, cy As Single = r.Y + r.Height / 2.0F
-            Dim d1 As Single = r.Width * 0.56F, d2 As Single = r.Width * 0.24F
-            Using pen As New Pen(UiTheme.Navy, UiHelper.Dpi(2.2F))
-                g.DrawEllipse(pen, cx - d1 / 2, cy - d1 / 2, d1, d1)
-                g.DrawEllipse(pen, cx - d2 / 2, cy - d2 / 2, d2, d2)
-            End Using
-            Dim dot As Single = UiHelper.Dpi(4.0F)
-            Using b As New SolidBrush(UiTheme.Navy)
-                g.FillEllipse(b, r.X + r.Width * 0.76F - dot / 2, r.Y + r.Height * 0.24F - dot / 2, dot, dot)
-            End Using
+            AppInfo.DrawLogo(g, New RectangleF(r.X, r.Y, r.Width, r.Height), p)
         End Sub
 
         ''' <summary>A rounded frosted-glass rectangle (alpha scaled by the fade-in).</summary>

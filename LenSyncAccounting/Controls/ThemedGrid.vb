@@ -29,8 +29,9 @@ Public Class ThemedGrid
         AutoGenerateColumns = False
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing
-        ColumnHeadersHeight = UiHelper.Dpi(38)
-        RowTemplate.Height = UiHelper.Dpi(34)
+        ' Roomy rows: text never touches the row lines (same height on every screen).
+        ColumnHeadersHeight = UiHelper.Dpi(44)
+        RowTemplate.Height = UiHelper.Dpi(44)
         StandardTab = True
         Font = UiTheme.FontBody
 

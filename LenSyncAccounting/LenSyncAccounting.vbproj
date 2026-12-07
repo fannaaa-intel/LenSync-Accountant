@@ -17,6 +17,7 @@
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <Deterministic>true</Deterministic>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\lensync.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -381,6 +382,15 @@
     <None Include="smtp.secret.config" Condition="Exists('smtp.secret.config')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\lensync-logo.png">
+      <LogicalName>LenSyncAccounting.lensync-logo.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Resources\lensync.ico">
+      <LogicalName>LenSyncAccounting.lensync.ico</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

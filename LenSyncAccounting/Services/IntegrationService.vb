@@ -49,7 +49,9 @@ Public NotInheritable Class IntegrationService
                     known.Add(p.SourceRef)
                 End If
             Next
-            AuditService.Log(conn, Nothing, AuditService.Actions.Import, RevenueTable, Nothing, Nothing,
+            ' Auto-sync runs every 30 seconds: only log a summary when the run did something (each imported row
+            ' already has its own audit entry), so the activity log isn't flooded with "0 imported" lines.
+            If result.Imported + result.Flagged + result.Failed + result.ClosedPeriod > 0 Then AuditService.Log(conn, Nothing, AuditService.Actions.Import, RevenueTable, Nothing, Nothing,
                              AuditService.Values("source", BillingSystem, "imported", result.Imported, "skipped", result.Skipped,
                                                  "flagged", result.Flagged, "closed_period", result.ClosedPeriod,
                                                  "failed", result.Failed, "new_customers", result.NewCustomers),
@@ -387,7 +389,7 @@ Public NotInheritable Class IntegrationService
                     known.Add(p.SourceRef)
                 End If
             Next
-            AuditService.Log(conn, Nothing, AuditService.Actions.Import, ExpenseTable, Nothing, Nothing,
+            If result.Imported + result.Flagged + result.Failed + result.ClosedPeriod > 0 Then AuditService.Log(conn, Nothing, AuditService.Actions.Import, ExpenseTable, Nothing, Nothing,
                              AuditService.Values("source", InventorySystem, "imported", result.Imported, "skipped", result.Skipped,
                                                  "flagged", result.Flagged, "closed_period", result.ClosedPeriod,
                                                  "failed", result.Failed, "new_suppliers", result.NewSuppliers,
