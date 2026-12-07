@@ -1,0 +1,7 @@
+*.vb text eol=crlf
+*.sql text eol=crlf
+*.md text eol=crlf
+*.config text eol=crlf
+*.resx text eol=crlf
+*.vbproj text eol=crlf
+*.sln text eol=crlf
