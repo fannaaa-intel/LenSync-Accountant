@@ -77,8 +77,11 @@ Public NotInheritable Class ExportUi
         End Try
     End Sub
 
-    ''' <summary>Print preview of the table (landscape, studio header, footer); Print in the preview asks for the printer.</summary>
-    Public Shared Sub Print(owner As Control, table As ExportTable)
+    ''' <summary>
+    ''' Print preview of the table (studio header, footer); Print in the preview asks for the printer. With
+    ''' preview:=False the printer dialog opens straight away (Financial Reports has separate Preview and Print).
+    ''' </summary>
+    Public Shared Sub Print(owner As Control, table As ExportTable, Optional preview As Boolean = True)
         Dim form As Form = owner?.FindForm()
         If Not CheckAllowed(form, table) Then Return
         If PrinterSettings.InstalledPrinters.Count = 0 Then
@@ -95,9 +98,15 @@ Public NotInheritable Class ExportUi
         Try
             Using doc As New ExportPrintDocument(table, header)
                 AddHandler doc.Printed, Sub(pages) LogQuietly(table, ExportService.ActionPrint, "Printer", doc.PrinterSettings.PrinterName & $" ({pages} pages)")
-                Using dlg As PrintPreviewDialog = CreatePreview(doc, table, form)
-                    dlg.ShowDialog(form)
-                End Using
+                If preview Then
+                    Using dlg As PrintPreviewDialog = CreatePreview(doc, table, form)
+                        dlg.ShowDialog(form)
+                    End Using
+                Else
+                    Using pd As New PrintDialog With {.Document = doc, .UseEXDialog = True, .AllowSomePages = False, .AllowSelection = False}
+                        If pd.ShowDialog(form) = DialogResult.OK Then doc.Print()
+                    End Using
+                End If
             End Using
         Catch ex As InvalidPrinterException
             AppLog.Error("Print failed.", ex)

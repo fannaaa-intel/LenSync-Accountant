@@ -30,6 +30,10 @@ Public NotInheritable Class AuditService
         Public Const Post As String = "Post"
         Public Const Reverse As String = "Reverse"
         Public Const Void As String = "Void"
+        ''' <summary>A Financial Report was generated (and saved to report_history).</summary>
+        Public Const Generate As String = "Generate"
+        ''' <summary>A saved report was opened from View Report History.</summary>
+        Public Const View As String = "View"
     End Class
 
     ''' <summary>

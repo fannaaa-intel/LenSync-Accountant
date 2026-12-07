@@ -10,6 +10,7 @@
 ''' </summary>
 Public Class ucJournalEntries
     Inherits UserControl
+    Implements IStudioNameScreen
 
     Public Event CloseRequested As EventHandler
     ''' <summary>Back to Expenses was pressed.</summary>
@@ -778,6 +779,12 @@ Public Class ucJournalEntries
             tips.Dispose()
         End If
         MyBase.Dispose(disposing)
+    End Sub
+
+    ''' <summary>The studio name arrived after the screen opened (frmMain loads the settings after it is shown).</summary>
+    Public Sub SetStudioName(studioName As String) Implements IStudioNameScreen.SetStudioName
+        _studioName = If(studioName, "")
+        pnlPage.Invalidate()
     End Sub
 
 End Class

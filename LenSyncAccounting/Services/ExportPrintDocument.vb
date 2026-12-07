@@ -59,7 +59,8 @@ Public Class ExportPrintDocument
             End Try
         End If
         DocumentName = table.Title
-        DefaultPageSettings.Landscape = True
+        ' Lists print landscape; a statement (PreferPortrait) prints portrait when its columns fit.
+        DefaultPageSettings.Landscape = Not table.PreferPortrait OrElse table.NeedsLandscape()
         DefaultPageSettings.Margins = New Margins(50, 50, 50, 50)
         OriginAtMargins = False
     End Sub
@@ -115,7 +116,7 @@ Public Class ExportPrintDocument
         Dim n As Integer = _table.Rows.Count
         _rowHeights = New Single(n - 1) {}
         For i As Integer = 0 To n - 1
-            _rowHeights(i) = RowHeight(g, _table.Rows(i).Values, _fBody)
+            _rowHeights(i) = RowHeight(g, _table.Rows(i), RowFont(_table.Rows(i)))
         Next
         Dim headH As Single = HeaderRowHeight(g)
         Dim totalsH As Single = If(_table.Totals.Count > 0, LineH(g, _fBold) + CellPad * 2, 0)
@@ -166,13 +167,13 @@ Public Class ExportPrintDocument
         Return g.MeasureString(text, f, CInt(Math.Max(1, width - CellPad * 2)), StringFormat.GenericTypographic).Height + 2
     End Function
 
-    Private Function RowHeight(g As Graphics, values As Object(), f As Font) As Single
+    Private Function RowHeight(g As Graphics, r As ExportRow, f As Font) As Single
         Dim h As Single = LineH(g, f)
         For i As Integer = 0 To _table.Columns.Count - 1
-            Dim v As Object = If(i < values.Length, values(i), Nothing)
-            h = Math.Max(h, CellTextHeight(g, ExportService.DisplayText(v, _table.Columns(i)), f, _colWidths(i)))
+            Dim v As Object = If(i < r.Values.Length, r.Values(i), Nothing)
+            h = Math.Max(h, CellTextHeight(g, ExportService.DisplayText(v, _table.Columns(i)), f, _colWidths(i) - If(i = 0, IndentWidth(r), 0)))
         Next
-        Return h + CellPad * 2
+        Return h + CellPad * 2 + If(r.Mark = ExportRowMark.GrandTotal, 6, 0)
     End Function
 
     Private Function HeaderRowHeight(g As Graphics) As Single
@@ -334,8 +335,21 @@ Public Class ExportPrintDocument
         Return y + h
     End Function
 
+    Private Function RowFont(r As ExportRow) As Font
+        Select Case r.Mark
+            Case ExportRowMark.Section, ExportRowMark.Subtotal, ExportRowMark.GrandTotal : Return _fBold
+            Case Else : Return _fBody
+        End Select
+    End Function
+
+    ''' <summary>Statement indent of a row's first cell (document units).</summary>
+    Private Shared Function IndentWidth(r As ExportRow) As Single
+        Return r.Indent * 50.0F
+    End Function
+
     Private Function DrawRow(g As Graphics, area As RectangleF, y As Single, r As ExportRow) As Single
-        Dim h As Single = RowHeight(g, r.Values, _fBody)
+        Dim f As Font = RowFont(r)
+        Dim h As Single = RowHeight(g, r, f)
         Dim fill As Color = Color.Empty
         If r.Mark = ExportRowMark.Unverified Then fill = UiTheme.LightGold
         If r.Mark = ExportRowMark.Duplicate Then fill = UiTheme.RowDuplicate
@@ -345,13 +359,31 @@ Public Class ExportPrintDocument
             End Using
         End If
         Dim x As Single = area.Left
-        Using b As New SolidBrush(If(r.Mark = ExportRowMark.Inactive, UiTheme.TextDisabled, UiTheme.TextPrimary))
+        Dim textColor As Color = UiTheme.TextPrimary
+        If r.Mark = ExportRowMark.Inactive Then textColor = UiTheme.TextDisabled
+        If r.Mark = ExportRowMark.Section Then textColor = UiTheme.Navy
+        Using b As New SolidBrush(textColor), red As New SolidBrush(UiTheme.Danger)
             For i As Integer = 0 To _table.Columns.Count - 1
                 Dim v As Object = If(i < r.Values.Length, r.Values(i), Nothing)
-                DrawCell(g, ExportService.DisplayText(v, _table.Columns(i)), _fBody, b, x, y, _colWidths(i), h, _table.Columns(i).RightAlign)
+                Dim indent As Single = If(i = 0, IndentWidth(r), 0)
+                DrawCell(g, ExportService.DisplayText(v, _table.Columns(i)), f, If(_table.Columns(i).IsRedNegative(v), red, b),
+                         x + indent, y, _colWidths(i) - indent, h, _table.Columns(i).RightAlign)
                 x += _colWidths(i)
             Next
         End Using
+        If r.Mark = ExportRowMark.Subtotal OrElse r.Mark = ExportRowMark.GrandTotal Then
+            Using p As New Pen(UiTheme.Navy, 2)
+                g.DrawLine(p, area.Left, y, area.Right, y)
+            End Using
+        End If
+        If r.Mark = ExportRowMark.GrandTotal Then
+            Using p As New Pen(UiTheme.Navy, 2)
+                ' RowHeight left 6 units for the second line of the double rule.
+                g.DrawLine(p, area.Left, y + h - 8, area.Right, y + h - 8)
+                g.DrawLine(p, area.Left, y + h, area.Right, y + h)
+            End Using
+            Return y + h
+        End If
         Using p As New Pen(UiTheme.CardBorder, 1.5F)
             g.DrawLine(p, area.Left, y + h, area.Right, y + h)
         End Using

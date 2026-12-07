@@ -890,7 +890,7 @@ Public Class ucExpenses
                     Dim res As New LoadResult With {.Settings = s, .Filter = filter}
                     If needOptions Then res.Options = ExpenseRepository.LoadFilterOptions()
                     res.Page = ExpenseRepository.LoadPage(filter, New RevenueRepository.PageOptions With {
-                        .Method = ReportRules.ParseMethod(s.AccountingMethod), .Today = today,
+                        .Method = FinancialService.Basis(s.AccountingMethod), .Today = today,
                         .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay})
                     Return res
                 End Function)

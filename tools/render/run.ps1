@@ -87,7 +87,16 @@ $jobs = @(
     @('staff_1366_expenses_export',  'staff1', 1366, 697,  'expenses:preset=Year:menu'),
     @('admin_1920_expenses_export',  'admin',  1920, 1001, 'expenses:preset=Year:tab=Inventory:menu'),
     @('admin_1366_journal_export',   'admin',  1366, 697,  'journal:menu'),
-    @('admin_1920_journal_export',   'admin',  1920, 1001, 'journal:menu')
+    @('admin_1920_journal_export',   'admin',  1920, 1001, 'journal:menu'),
+    @('admin_1366_reports',          'admin',  1366, 697,  'reports'),
+    @('admin_1920_reports',          'admin',  1920, 1001, 'reports'),
+    @('admin_1366_reports_quarter',  'admin',  1366, 697,  'reports:period=Quarterly'),
+    @('admin_1920_reports_quarter',  'admin',  1920, 1001, 'reports:period=Quarterly'),
+    @('admin_1366_reports_saved',    'admin',  1366, 697,  'reports:saved'),
+    @('admin_dlg_report_line',       'admin',  1366, 697,  'reports:period=Quarterly:line=TOTAL/OPX'),
+    @('admin_dlg_report_net',        'admin',  1366, 697,  'reports:line=NET'),
+    @('admin_dlg_report_excluded',   'admin',  1366, 697,  'reports:period=Quarterly:excluded'),
+    @('admin_dlg_report_history',    'admin',  1366, 697,  'reports:history')
 )
 $failed = 0
 foreach ($j in $jobs) {

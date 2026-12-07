@@ -1,21 +1,20 @@
-Imports MySql.Data.MySqlClient
-
-''' <summary>Cash or accrual basis (studio_settings.accounting_method).</summary>
+''' <summary>Cash or accrual basis (studio_settings.accounting_method). Only Cash is supported: see FinancialService.Basis.</summary>
 Public Enum AccountingMethod
     Cash
     Accrual
 End Enum
 
 ''' <summary>
-''' THE definition of what counts as income and spending, shared by the dashboard and Financial Reports
-''' (Phase 7) so their numbers always match. What counts:
+''' The SQL that defines what counts as income and spending (docs/REPORT_RULES.md §2). Only
+''' Services/FinancialService and the Income / Expense repositories use it; the totals themselves are
+''' computed by FinancialService so the dashboard, the summary cards and Financial Reports always agree.
+''' What counts:
 '''   * revenue / expense transactions that are verified, not deleted and not flagged as duplicates;
 '''   * lines of POSTED journal entries on Revenue, Cost of Services and Operating Expense accounts
 '''     (Draft and Void entries never count).
-''' Cash basis:    revenue = amount_paid on payment_date; expenses = amount_paid on expense_date.
-''' Accrual basis: revenue = invoice_total once per invoice on invoice_date; expenses = total_amount on expense_date.
+''' Cash basis: revenue = amount_paid on payment_date; expenses = amount_paid on expense_date.
+''' Accrual is not supported (REPORT_RULES.md §3): asking for it throws NotSupportedException.
 ''' Each transaction lands on its category's ledger account; the account type decides the report line.
-''' Unverified and duplicate-flagged rows are counted separately (dashboard "Needs attention").
 ''' </summary>
 Public NotInheritable Class ReportRules
 
@@ -26,40 +25,56 @@ Public NotInheritable Class ReportRules
     Public Const KindCostOfServices As String = "Cost of Services"
     Public Const KindOperatingExpense As String = "Operating Expense"
 
+    ''' <summary>Where a fact comes from (column "source").</summary>
+    Public Const SourceIncome As String = "Income"
+    Public Const SourceExpense As String = "Expense"
+    Public Const SourceJournal As String = "Journal"
+
     ''' <summary>Rows that may reach reports (use with table alias r or e).</summary>
     Public Const ReportableRevenue As String = "r.is_verified = 1 AND r.is_deleted = 0 AND r.is_duplicate = 0"
     Public Const ReportableExpense As String = "e.is_verified = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0"
 
+    Public Const AccrualNotSupported As String =
+        "Accrual basis isn't available yet: Billing sends payments, not a complete list of invoices. See docs/REPORT_RULES.md."
+
+    ''' <summary>The studio_settings text as an enum (what the admin chose; FinancialService.Basis decides what is used).</summary>
     Public Shared Function ParseMethod(value As String) As AccountingMethod
         Return If(String.Equals(value, "Accrual", StringComparison.OrdinalIgnoreCase), AccountingMethod.Accrual, AccountingMethod.Cash)
     End Function
 
-#Region "SQL"
+    Private Shared Sub RequireCash(method As AccountingMethod)
+        If method <> AccountingMethod.Cash Then Throw New NotSupportedException(AccrualNotSupported)
+    End Sub
 
-    Private Const CashRevenueSql As String =
-        "SELECT r.payment_date AS fact_date, 'Revenue' AS kind, rc.account_id AS account_id, r.amount_paid AS amount " &
+#Region "Facts"
+
+    ' Every fact has the same columns: fact_date, kind (Revenue / Cost of Services / Operating Expense),
+    ' account_id, amount, source (Income / Expense / Journal), source_id (transaction id or journal entry id),
+    ' line_id (transaction id or journal line id), ref_no, group_name (service, category or account),
+    ' description, party.
+
+    Private Const RevenueFactsSql As String =
+        "SELECT r.payment_date AS fact_date, 'Revenue' AS kind, rc.account_id AS account_id, r.amount_paid AS amount, " &
+        "       'Income' AS source, r.id AS source_id, r.id AS line_id, r.transaction_no AS ref_no, r.service_name AS group_name, " &
+        "       CONCAT(r.invoice_no, ' · ', COALESCE(NULLIF(r.package_name, ''), r.service_name)) AS description, r.customer_name AS party " &
         "FROM revenue_transactions r JOIN revenue_categories rc ON rc.id = r.revenue_category_id " &
         "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to"
 
-    ' One amount per invoice (an invoice has a row per payment, all with the same invoice_total).
-    Private Const AccrualRevenueSql As String =
-        "SELECT MIN(r.invoice_date) AS fact_date, 'Revenue' AS kind, MIN(rc.account_id) AS account_id, MAX(r.invoice_total) AS amount " &
-        "FROM revenue_transactions r JOIN revenue_categories rc ON rc.id = r.revenue_category_id " &
-        "WHERE " & ReportableRevenue & " " &
-        "GROUP BY r.invoice_no " &
-        "HAVING MIN(r.invoice_date) >= @from AND MIN(r.invoice_date) < @to"
-
-    Private Const ExpenseSqlTemplate As String =
-        "SELECT e.expense_date AS fact_date, la.account_type AS kind, la.id AS account_id, {0} AS amount " &
+    Private Const ExpenseFactsSql As String =
+        "SELECT e.expense_date AS fact_date, la.account_type AS kind, la.id AS account_id, e.amount_paid AS amount, " &
+        "       'Expense' AS source, e.id AS source_id, e.id AS line_id, e.transaction_no AS ref_no, ec.name AS group_name, " &
+        "       e.expense_name AS description, COALESCE(e.supplier_name, '') AS party " &
         "FROM expense_transactions e " &
         "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
         "JOIN ledger_accounts la ON la.id = ec.account_id " &
         "WHERE " & ReportableExpense & " AND la.account_type IN ('Cost of Services', 'Operating Expense') " &
-        "AND e.expense_date >= @from AND e.expense_date < @to"
+        "AND e.amount_paid > 0 AND e.expense_date >= @from AND e.expense_date < @to"
 
-    Private Const JournalSql As String =
+    Private Const JournalFactsSql As String =
         "SELECT je.entry_date AS fact_date, la.account_type AS kind, la.id AS account_id, " &
-        "CASE WHEN la.account_type = 'Revenue' THEN l.credit - l.debit ELSE l.debit - l.credit END AS amount " &
+        "       CASE WHEN la.account_type = 'Revenue' THEN l.credit - l.debit ELSE l.debit - l.credit END AS amount, " &
+        "       'Journal' AS source, je.id AS source_id, l.id AS line_id, je.entry_no AS ref_no, la.name AS group_name, " &
+        "       COALESCE(NULLIF(l.description, ''), je.description) AS description, je.entry_type AS party " &
         "FROM journal_entries je " &
         "JOIN journal_entry_lines l ON l.journal_entry_id = je.id " &
         "JOIN ledger_accounts la ON la.id = l.account_id " &
@@ -67,35 +82,62 @@ Public NotInheritable Class ReportRules
         "AND je.entry_date >= @from AND je.entry_date < @to"
 
     ''' <summary>
-    ''' Every amount that counts, one row each: fact_date, kind (Revenue / Cost of Services /
-    ''' Operating Expense), account_id, amount. Parameters: @from (inclusive), @to (exclusive).
-    ''' Built only from the constant fragments above; values always go in as parameters.
+    ''' Every amount that counts in [@from, @to), one row each, with the columns listed above. Built only from
+    ''' the constant fragments here; values always go in as parameters. Cash basis only.
     ''' </summary>
     Public Shared Function FactsSql(method As AccountingMethod) As String
-        Dim revenue As String = If(method = AccountingMethod.Accrual, AccrualRevenueSql, CashRevenueSql)
-        Dim expense As String = String.Format(ExpenseSqlTemplate, If(method = AccountingMethod.Accrual, "e.total_amount", "e.amount_paid"))
-        Return revenue & " UNION ALL " & expense & " UNION ALL " & JournalSql
+        RequireCash(method)
+        Return RevenueFactsSql & " UNION ALL " & ExpenseFactsSql & " UNION ALL " & JournalFactsSql
     End Function
+
+    ''' <summary>
+    ''' Items dated in [@from, @to) that are NOT counted but should be looked at: unverified transactions, likely
+    ''' duplicates, and Draft journal entries on income / expense accounts. Same dates and amounts as the facts
+    ''' they would become. Columns: reason, source, source_id, ref_no, item_date, description, party, amount.
+    ''' </summary>
+    Public Shared Function ExcludedItemsSql(method As AccountingMethod) As String
+        RequireCash(method)
+        Return "SELECT IF(r.is_duplicate = 1, 'Likely duplicate', 'Unverified') AS reason, 'Income' AS source, r.id AS source_id, " &
+               "       r.transaction_no AS ref_no, r.payment_date AS item_date, " &
+               "       CONCAT(r.invoice_no, ' · ', COALESCE(NULLIF(r.package_name, ''), r.service_name)) AS description, " &
+               "       r.customer_name AS party, r.amount_paid AS amount " &
+               "FROM revenue_transactions r " &
+               "WHERE r.is_deleted = 0 AND (r.is_verified = 0 OR r.is_duplicate = 1) AND r.amount_paid > 0 " &
+               "  AND r.payment_date >= @from AND r.payment_date < @to " &
+               "UNION ALL " &
+               "SELECT IF(e.is_duplicate = 1, 'Likely duplicate', 'Unverified'), 'Expense', e.id, e.transaction_no, e.expense_date, " &
+               "       e.expense_name, COALESCE(e.supplier_name, ''), e.amount_paid " &
+               "FROM expense_transactions e " &
+               "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
+               "JOIN ledger_accounts la ON la.id = ec.account_id " &
+               "WHERE e.is_deleted = 0 AND (e.is_verified = 0 OR e.is_duplicate = 1) AND e.amount_paid > 0 " &
+               "  AND la.account_type IN ('Cost of Services', 'Operating Expense') " &
+               "  AND e.expense_date >= @from AND e.expense_date < @to " &
+               "UNION ALL " &
+               "SELECT 'Draft journal entry', 'Journal', je.id, je.entry_no, je.entry_date, je.description, je.entry_type, " &
+               "       (SELECT COALESCE(SUM(l.debit), 0) FROM journal_entry_lines l WHERE l.journal_entry_id = je.id) " &
+               "FROM journal_entries je " &
+               "WHERE je.status = 'Draft' AND je.entry_date >= @from AND je.entry_date < @to " &
+               "  AND EXISTS (SELECT 1 FROM journal_entry_lines l JOIN ledger_accounts la ON la.id = l.account_id " &
+               "              WHERE l.journal_entry_id = je.id AND la.account_type IN ('Revenue', 'Cost of Services', 'Operating Expense')) " &
+               "ORDER BY item_date, ref_no"
+    End Function
+
+#End Region
+
+#Region "Breakdowns used by the Income and Expense screens"
 
     ''' <summary>
     ''' Revenue per group (service, package, payment method or customer) for [@from, @to) under the same
     ''' rules. Transactions only: journal lines are per account, not per service or customer.
     ''' Columns: name, amount, transactions. withLimit adds LIMIT @limit (biggest first).
-    ''' Payment method always uses payments received (cash style): an invoice has no single method.
     ''' </summary>
     Public Shared Function RevenueBreakdownSql(method As AccountingMethod, dimension As RevenueDimension,
                                                Optional withLimit As Boolean = False) As String
+        RequireCash(method)
         Dim expr As String = DimensionSql(dimension)
         Dim joins As String = If(dimension = RevenueDimension.Method, " LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id", "")
         Dim limit As String = If(withLimit, " LIMIT @limit", "")
-        If method = AccountingMethod.Accrual AndAlso dimension <> RevenueDimension.Method Then
-            Return "SELECT x.name, SUM(x.amount) AS amount, COUNT(*) AS transactions " &
-                   "FROM (SELECT MAX(" & expr & ") AS name, MAX(r.invoice_total) AS amount " &
-                   "      FROM revenue_transactions r" & joins & " WHERE " & ReportableRevenue & " " &
-                   "      GROUP BY r.invoice_no " &
-                   "      HAVING MIN(r.invoice_date) >= @from AND MIN(r.invoice_date) < @to) x " &
-                   "GROUP BY x.name HAVING SUM(x.amount) > 0 ORDER BY amount DESC, x.name" & limit
-        End If
         Return "SELECT " & expr & " AS name, SUM(r.amount_paid) AS amount, COUNT(*) AS transactions " &
                "FROM revenue_transactions r" & joins & " " &
                "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to " &
@@ -117,30 +159,16 @@ Public NotInheritable Class ReportRules
         Return RevenueBreakdownSql(method, RevenueDimension.Service, withLimit:=True)
     End Function
 
-    ''' <summary>
-    ''' Count and revenue of the transactions that count in [@from, @to), journal lines left out:
-    ''' cash = verified payments (amount_paid on payment_date); accrual = verified invoices (invoice_total
-    ''' on invoice_date). Columns: transactions, amount.
-    ''' </summary>
+    ''' <summary>Count and revenue of the verified payments in [@from, @to), journal lines left out. Columns: transactions, amount.</summary>
     Public Shared Function TransactionRevenueSql(method As AccountingMethod) As String
-        If method = AccountingMethod.Accrual Then
-            Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(x.amount), 0) AS amount " &
-                   "FROM (SELECT MAX(r.invoice_total) AS amount FROM revenue_transactions r " &
-                   "      WHERE " & ReportableRevenue & " GROUP BY r.invoice_no " &
-                   "      HAVING MIN(r.invoice_date) >= @from AND MIN(r.invoice_date) < @to) x"
-        End If
-        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(r.amount_paid), 0) AS amount " &
-               "FROM revenue_transactions r " &
-               "WHERE " & ReportableRevenue & " AND r.amount_paid > 0 AND r.payment_date >= @from AND r.payment_date < @to"
+        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(f.amount), 0) AS amount " &
+               "FROM (" & FactsSql(method) & ") f WHERE f.source = 'Income'"
     End Function
 
-    ''' <summary>
-    ''' Count and amount of the expense transactions that count in [@from, @to), journal lines left out
-    ''' (cash: amount_paid, accrual: total_amount; rows adding nothing are not counted). Columns: transactions, amount.
-    ''' </summary>
+    ''' <summary>Count and amount of the expense transactions that count in [@from, @to), journal lines left out. Columns: transactions, amount.</summary>
     Public Shared Function TransactionExpenseSql(method As AccountingMethod) As String
-        Dim expense As String = String.Format(ExpenseSqlTemplate, If(method = AccountingMethod.Accrual, "e.total_amount", "e.amount_paid"))
-        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(x.amount), 0) AS amount FROM (" & expense & ") x WHERE x.amount > 0"
+        Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(f.amount), 0) AS amount " &
+               "FROM (" & FactsSql(method) & ") f WHERE f.source = 'Expense'"
     End Function
 
     ''' <summary>
@@ -157,41 +185,6 @@ Public NotInheritable Class ReportRules
     End Function
 
 #End Region
-
-    ''' <summary>Totals per day and kind for [fromDate, toExclusive). Uses the caller's open connection.</summary>
-    Public Shared Function GetDailyTotals(conn As MySqlConnection, method As AccountingMethod,
-                                          fromDate As Date, toExclusive As Date) As List(Of DailyTotal)
-        Dim sql As String = "SELECT f.fact_date, f.kind, SUM(f.amount) AS amount FROM (" & FactsSql(method) & ") f " &
-                            "GROUP BY f.fact_date, f.kind"
-        Dim list As New List(Of DailyTotal)
-        Using cmd As New MySqlCommand(sql, conn)
-            cmd.Parameters.AddWithValue("@from", fromDate.Date)
-            cmd.Parameters.AddWithValue("@to", toExclusive.Date)
-            Using r = cmd.ExecuteReader()
-                While r.Read()
-                    list.Add(New DailyTotal With {
-                        .Day = Convert.ToDateTime(r("fact_date")).Date,
-                        .Kind = Convert.ToString(r("kind")),
-                        .Amount = Convert.ToDecimal(r("amount"))})
-                End While
-            End Using
-        End Using
-        Return list
-    End Function
-
-    ''' <summary>Adds up daily totals inside [fromDate, toExclusive).</summary>
-    Public Shared Function Sum(days As IEnumerable(Of DailyTotal), fromDate As Date, toExclusive As Date) As PeriodTotals
-        Dim t As New PeriodTotals()
-        For Each d In days
-            If d.Day < fromDate OrElse d.Day >= toExclusive Then Continue For
-            Select Case d.Kind
-                Case KindRevenue : t.Revenue += d.Amount
-                Case KindCostOfServices : t.CostOfServices += d.Amount
-                Case KindOperatingExpense : t.OperatingExpenses += d.Amount
-            End Select
-        Next
-        Return t
-    End Function
 
 End Class
 

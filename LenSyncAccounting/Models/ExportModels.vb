@@ -15,6 +15,8 @@ Public Enum ExportColumnKind
     ''' <summary>Other numbers (counts, quantities).</summary>
     Number
     [Date]
+    ''' <summary>A fraction shown as a percentage with one decimal (0.253 → 25.3%); Excel format 0.0%.</summary>
+    Percent
 End Enum
 
 ''' <summary>How a row is marked, the same way the screens tint their grid rows.</summary>
@@ -26,6 +28,12 @@ Public Enum ExportRowMark
     Duplicate
     ''' <summary>Grey text: resolved, deleted or void.</summary>
     Inactive
+    ''' <summary>Statements: a section heading ("Revenue"), bold navy.</summary>
+    Section
+    ''' <summary>Statements: a subtotal ("Total Revenue", "Gross Profit"), bold with a line above.</summary>
+    Subtotal
+    ''' <summary>Statements: the bottom line ("Net Income"), bold with a line above and a double line below.</summary>
+    GrandTotal
 End Enum
 
 ''' <summary>One column of an export.</summary>
@@ -39,6 +47,11 @@ Public Class ExportColumn
     Public Property RightAlign As Boolean
     ''' <summary>DataTable column name (FromDataTable only).</summary>
     Public Property DataField As String = ""
+    ''' <summary>
+    ''' Amount columns: negatives as (₱1,234.00) in red (statements, REPORT_RULES.md §5) instead of −₱1,234.00.
+    ''' Excel format ₱#,##0.00;[Red](₱#,##0.00). Percent columns likewise: (12.5%), Excel 0.0%;[Red](0.0%).
+    ''' </summary>
+    Public Property NegativeInParens As Boolean
 
     Public Sub New()
     End Sub
@@ -48,8 +61,13 @@ Public Class ExportColumn
         Me.Kind = kind
         Me.DataField = dataField
         Me.Weight = weight
-        Me.RightAlign = kind = ExportColumnKind.Amount OrElse kind = ExportColumnKind.Number
+        Me.RightAlign = kind = ExportColumnKind.Amount OrElse kind = ExportColumnKind.Number OrElse kind = ExportColumnKind.Percent
     End Sub
+
+    ''' <summary>True when this value is drawn in red: a negative amount or percentage in a NegativeInParens column.</summary>
+    Public Function IsRedNegative(value As Object) As Boolean
+        Return NegativeInParens AndAlso (Kind = ExportColumnKind.Amount OrElse Kind = ExportColumnKind.Percent) AndAlso TypeOf value Is Decimal AndAlso CDec(value) < 0D
+    End Function
 End Class
 
 ''' <summary>
@@ -59,6 +77,8 @@ End Class
 Public Class ExportRow
     Public Property Values As Object()
     Public Property Mark As ExportRowMark = ExportRowMark.None
+    ''' <summary>Indent of the first column, in steps (statements: 1 = a line in a section, 2 = a sub-line).</summary>
+    Public Property Indent As Integer
 End Class
 
 ''' <summary>
@@ -73,7 +93,11 @@ Public Class ExportTable
     Public Property ScreenName As String = ""
     ''' <summary>The table the rows come from (audit_log.table_name), e.g. revenue_transactions.</summary>
     Public Property SourceTable As String = ""
-    ''' <summary>Only an administrator may export or print it (Journal Entries).</summary>
+    ''' <summary>The record the export is of (audit_log.record_id), e.g. the report_history id of a saved report.</summary>
+    Public Property SourceRecordId As Integer?
+    ''' <summary>Print on portrait paper when the columns fit (statements). Lists print landscape.</summary>
+    Public Property PreferPortrait As Boolean
+    ''' <summary>Only an administrator may export or print it (Journal Entries, Financial Reports).</summary>
     Public Property RequiresAdmin As Boolean
     Public ReadOnly Property Columns As New List(Of ExportColumn)
     Public ReadOnly Property Rows As New List(Of ExportRow)
@@ -110,6 +134,9 @@ Public Class ExportTable
         Return sum
     End Function
 
+    ''' <summary>Characters of room one ExportRow.Indent step takes.</summary>
+    Public Const IndentChars As Integer = 4
+
     ''' <summary>Longest text a column gets room for before it wraps (characters).</summary>
     Public Const MaxColumnChars As Integer = 34
 
@@ -123,7 +150,8 @@ Public Class ExportTable
         For i As Integer = 0 To Columns.Count - 1
             Dim c As ExportColumn = Columns(i)
             Dim col As Integer = i
-            Dim lengths As List(Of Integer) = Rows.Select(Function(r) If(col < r.Values.Length, ExportService.DisplayText(r.Values(col), c).Length, 0)).ToList()
+            Dim lengths As List(Of Integer) = Rows.Select(Function(r) If(col < r.Values.Length, ExportService.DisplayText(r.Values(col), c).Length, 0) +
+                                                                    If(col = 0, r.Indent * IndentChars, 0)).ToList()
             If Totals.ContainsKey(i) Then lengths.Add(ExportService.DisplayText(Totals(i), c).Length)
             lengths.Sort()
             Dim content As Integer = 0

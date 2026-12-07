@@ -1,12 +1,12 @@
-# Phase 4, 5 + 6 tests: for each suite (Phase4Tests.vb, Phase5Tests.vb, Phase6Tests.vb) rebuilds the TEST database from
+# Phase 4, 5, 6 + 7 tests: for each suite (Phase4Tests.vb, Phase5Tests.vb, Phase6Tests.vb, Phase7Tests.vb) rebuilds the TEST database from
 # database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
 # it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
-# Phase 6 writes its sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
+# Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
 # The dev database (lensync_accounting_db) is never touched.
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -17,7 +17,7 @@ $repo = (Resolve-Path (Join-Path $here '..\..')).Path
 $bin = Join-Path $here 'bin'
 $msbuild = if ($env:MSBUILD) { $env:MSBUILD } else { 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe' }
 $vbc = Join-Path (Split-Path $msbuild) 'Roslyn\vbc.exe'
-# ClosedXML and PDFsharp are .NET Standard 2.0 libraries: the Phase 6 suite compiles against this facade.
+# ClosedXML and PDFsharp are .NET Standard 2.0 libraries: the Phase 6 and 7 suites compile against this facade.
 $netstandard = 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\Facades\netstandard.dll'
 $env:LENSYNC_SAMPLES = Join-Path $repo 'tools\samples'
 $mysql = if ($env:MYSQL) { $env:MYSQL } else { 'C:\xampp\mysql\bin\mysql.exe' }
@@ -53,7 +53,7 @@ $total = 0
 foreach ($suite in $Only) {
     [IO.File]::WriteAllText((Join-Path $bin "$suite.exe.config"), $testConfig, (New-Object Text.UTF8Encoding $false))
     & $vbc /nologo /target:exe /optionstrict- /out:"$bin\$suite.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
-        /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll `
+        /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll /r:System.Runtime.Serialization.dll `
         /r:"$bin\ClosedXML.dll" /r:"$bin\DocumentFormat.OpenXml.dll" /r:"$bin\DocumentFormat.OpenXml.Framework.dll" `
         /r:"$bin\PdfSharp.dll" /r:"$bin\PdfSharp.Shared.dll" /r:"$netstandard" `
         (Join-Path $here "$suite.vb") | Out-Host

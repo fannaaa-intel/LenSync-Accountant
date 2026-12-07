@@ -168,7 +168,7 @@ Module Phase4Tests
 
         Section("7. Totals match the dashboard (same report rules)")
         Dim s As StudioSettings = AuthService.GetSettingsOrDefaults()
-        Dim method As AccountingMethod = ReportRules.ParseMethod(s.AccountingMethod)
+        Dim method As AccountingMethod = FinancialService.Basis(s.AccountingMethod)
         For Each p As DashboardPeriod In [Enum].GetValues(GetType(DashboardPeriod))
             Dim range As PeriodRange = PeriodRange.For(p, Date.Today, s.FiscalYearStartMonth, s.FiscalYearStartDay)
             Dim page As RevenuePageData = RevenueRepository.LoadPage(

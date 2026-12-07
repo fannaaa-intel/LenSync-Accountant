@@ -175,6 +175,11 @@ Public Class frmMain
             AddHandler journal.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler journal.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
             view = journal
+        ElseIf screen = AppScreen.Reports Then
+            If TypeOf _current Is ucFinancialReports AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim reports As New ucFinancialReports(context, _studioName)
+            AddHandler reports.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            view = reports
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)
             AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
@@ -221,6 +226,9 @@ Public Class frmMain
         If IsDisposed Then Return
         _studioName = s.StudioName
         If _studioName.Length > 0 Then Text = AppInfo.ProductTitle & "  ·  " & _studioName
+        ' A screen opened before the settings arrived (e.g. straight to Reports) got "" for the studio name.
+        Dim named As IStudioNameScreen = TryCast(_current, IStudioNameScreen)
+        If named IsNot Nothing Then named.SetStudioName(_studioName)
         idle.Minutes = s.AutoLogoutMinutes
         AppLog.Info($"Auto-logout after {If(s.AutoLogoutMinutes > 0, s.AutoLogoutMinutes & " minutes", "never (off)")} of inactivity.")
     End Sub

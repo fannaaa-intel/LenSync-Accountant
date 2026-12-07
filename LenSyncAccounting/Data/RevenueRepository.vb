@@ -190,8 +190,8 @@ Public NotInheritable Class RevenueRepository
     Private Shared Function LoadSummary(conn As MySqlConnection, method As AccountingMethod, fromDate As Date, toExclusive As Date) As RevenueSummary
         Dim s As New RevenueSummary()
         ' Total Revenue: exactly what the dashboard's Total Revenue tile adds up for the same dates.
-        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, method, fromDate, toExclusive)
-        s.TotalRevenue = ReportRules.Sum(days, fromDate, toExclusive).Revenue
+        Dim days As List(Of DailyTotal) = FinancialService.GetDailyTotals(conn, method, fromDate, toExclusive)
+        s.TotalRevenue = FinancialService.Sum(days, fromDate, toExclusive).Revenue
 
         Dim tx As Tuple(Of Integer, Decimal) = CountAndAmount(conn, ReportRules.TransactionRevenueSql(method), fromDate, toExclusive)
         s.Transactions = tx.Item1
@@ -248,12 +248,12 @@ Public NotInheritable Class RevenueRepository
         Dim ranges As List(Of PeriodRange) = periods.Select(
             Function(p) PeriodRange.For(p, o.Today, o.FiscalStartMonth, o.FiscalStartDay)).ToList()
         Dim fromDate As Date = ranges.Min(Function(r) r.Start)
-        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, o.Method, fromDate, o.Today.Date.AddDays(1))
+        Dim days As List(Of DailyTotal) = FinancialService.GetDailyTotals(conn, o.Method, fromDate, o.Today.Date.AddDays(1))
         Dim list As New List(Of RevenuePeriodTotal)
         For i As Integer = 0 To periods.Length - 1
             list.Add(New RevenuePeriodTotal With {
                 .Label = labels(i), .Range = ranges(i),
-                .Amount = ReportRules.Sum(days, ranges(i).Start, ranges(i).EndExclusive).Revenue})
+                .Amount = FinancialService.Sum(days, ranges(i).Start, ranges(i).EndExclusive).Revenue})
         Next
         Return list
     End Function

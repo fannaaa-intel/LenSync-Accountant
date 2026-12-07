@@ -29,7 +29,7 @@ Module Phase5Tests
         Dim attachDir As String = Path.Combine(Path.GetTempPath(), "LenSyncPhase5Tests-" & Guid.NewGuid().ToString("N").Substring(0, 8))
         Try
             _settings = AuthService.GetSettingsOrDefaults()
-            _method = ReportRules.ParseMethod(_settings.AccountingMethod)
+            _method = FinancialService.Basis(_settings.AccountingMethod)
             RunAll(admin, staff, attachDir)
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())

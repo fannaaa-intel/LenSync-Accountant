@@ -33,6 +33,7 @@ Public NotInheritable Class PdfExport
     Private Shared ReadOnly CUnverified As MDColor = MDColor.FromRgb(&HFB, &HF3, &HDC)
     Private Shared ReadOnly CDuplicate As MDColor = MDColor.FromRgb(&HF7, &HE3, &HDF)
     Private Shared ReadOnly CInactive As MDColor = MDColor.FromRgb(&H9A, &HA6, &HB8)
+    Private Shared ReadOnly CDanger As MDColor = MDColor.FromRgb(&HB4, &H44, &H2E)
 
     Public Shared Sub Write(table As ExportTable, header As ExportHeader, path As String)
         SegoeFontResolver.EnsureRegistered()
@@ -193,10 +194,25 @@ Public NotInheritable Class PdfExport
                 Case ExportRowMark.Unverified : row.Shading.Color = CUnverified
                 Case ExportRowMark.Duplicate : row.Shading.Color = CDuplicate
                 Case ExportRowMark.Inactive : row.Format.Font.Color = CInactive
+                Case ExportRowMark.Section
+                    row.Format.Font.Bold = True
+                    row.Format.Font.Color = CNavy
+                    row.KeepWith = 1
+                Case ExportRowMark.Subtotal, ExportRowMark.GrandTotal
+                    row.Format.Font.Bold = True
+                    row.Borders.Top.Width = 0.8
+                    row.Borders.Top.Color = CNavy
             End Select
+            If r.Mark = ExportRowMark.GrandTotal Then
+                ' MigraDoc has no double rule: a heavier navy line below the bottom line.
+                row.Borders.Bottom.Width = 2
+                row.Borders.Bottom.Color = CNavy
+            End If
             For i As Integer = 0 To table.Columns.Count - 1
                 Dim v As Object = If(i < r.Values.Length, r.Values(i), Nothing)
-                row.Cells(i).AddParagraph(Breakable(ExportService.DisplayText(v, table.Columns(i))))
+                Dim p As Paragraph = row.Cells(i).AddParagraph(Breakable(ExportService.DisplayText(v, table.Columns(i))))
+                If i = 0 AndAlso r.Indent > 0 Then p.Format.LeftIndent = Unit.FromPoint(12 * r.Indent)
+                If table.Columns(i).IsRedNegative(v) Then p.Format.Font.Color = CDanger
             Next
         Next
         If table.Rows.Count = 0 Then

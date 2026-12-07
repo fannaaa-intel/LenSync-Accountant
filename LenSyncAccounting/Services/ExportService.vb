@@ -126,7 +126,12 @@ Public NotInheritable Class ExportService
         If value Is Nothing OrElse IsDBNull(value) Then Return ""
         Select Case column.Kind
             Case ExportColumnKind.Amount
-                If TypeOf value Is Decimal Then Return Formatters.Peso(CDec(value))
+                If TypeOf value Is Decimal Then
+                    Dim d As Decimal = CDec(value)
+                    Return If(column.NegativeInParens, Formatters.StatementPeso(d), Formatters.Peso(d))
+                End If
+            Case ExportColumnKind.Percent
+                If TypeOf value Is Decimal Then Return If(column.NegativeInParens, Formatters.StatementPercent(CDec(value)), Formatters.Percent(CDec(value)))
             Case ExportColumnKind.Number
                 If TypeOf value Is Decimal Then Return CDec(value).ToString(If(column.Format.Length > 0, column.Format, "#,##0.##"), Formatters.Culture)
             Case ExportColumnKind.Date
@@ -221,7 +226,8 @@ Public NotInheritable Class ExportService
 
     ''' <summary>One audit_log row per export or print: screen, format, row count, file name.</summary>
     Public Shared Sub LogExport(table As ExportTable, action As String, formatText As String, fileName As String)
-        AuditService.Log(action, If(table.SourceTable.Length > 0, table.SourceTable, Nothing), Nothing, Nothing,
+        AuditService.Log(action, If(table.SourceTable.Length > 0, table.SourceTable, Nothing),
+                         If(table.SourceRecordId.HasValue, CType(table.SourceRecordId.Value, Long?), Nothing), Nothing,
                          AuditService.Values("screen", table.ScreenName, "format", formatText, "rows", table.Rows.Count,
                                              "file", If(fileName, ""), "filters", String.Join(" | ", table.FilterLines)),
                          $"{action} {table.ScreenName} ({formatText}, {Formatters.Count(table.Rows.Count, "row", "rows")})" &
@@ -261,6 +267,10 @@ Public NotInheritable Class ExportService
     Private Shared ReadOnly XInactive As XLColor = XLColor.FromHtml("#9AA6B8")
 
     Public Const ExcelPesoFormat As String = "₱#,##0.00"
+    ''' <summary>Statements: negatives in red with parentheses.</summary>
+    Public Const ExcelPesoParensFormat As String = "₱#,##0.00;[Red](₱#,##0.00)"
+    Public Const ExcelPercentFormat As String = "0.0%"
+    Public Const ExcelPercentParensFormat As String = "0.0%;[Red](0.0%)"
     Public Const ExcelDateFormat As String = "mmm d, yyyy"
     Private Const MaxColumnWidth As Double = 48
 
@@ -319,14 +329,31 @@ Public NotInheritable Class ExportService
                 For i As Integer = 0 To table.Columns.Count - 1
                     WriteCell(ws.Cell(r, i + 1), If(i < row.Values.Length, row.Values(i), Nothing), table.Columns(i))
                 Next
+                If row.Indent > 0 Then ws.Cell(r, 1).Style.Alignment.Indent = row.Indent * 2
                 Dim style As IXLStyle = ws.Range(r, 1, r, nCols).Style
                 Select Case row.Mark
                     Case ExportRowMark.Unverified : style.Fill.BackgroundColor = XUnverified
                     Case ExportRowMark.Duplicate : style.Fill.BackgroundColor = XDuplicate
                     Case ExportRowMark.Inactive : style.Font.FontColor = XInactive
+                    Case ExportRowMark.Section
+                        style.Font.Bold = True
+                        style.Font.FontColor = XNavy
+                    Case ExportRowMark.Subtotal
+                        style.Font.Bold = True
+                        style.Border.TopBorder = XLBorderStyleValues.Thin
+                        style.Border.TopBorderColor = XNavy
+                    Case ExportRowMark.GrandTotal
+                        style.Font.Bold = True
+                        style.Border.TopBorder = XLBorderStyleValues.Thin
+                        style.Border.TopBorderColor = XNavy
                 End Select
-                style.Border.BottomBorder = XLBorderStyleValues.Hair
-                style.Border.BottomBorderColor = XBorder
+                If row.Mark = ExportRowMark.GrandTotal Then
+                    style.Border.BottomBorder = XLBorderStyleValues.Double
+                    style.Border.BottomBorderColor = XNavy
+                Else
+                    style.Border.BottomBorder = XLBorderStyleValues.Hair
+                    style.Border.BottomBorderColor = XBorder
+                End If
                 r += 1
             Next
             Dim lastDataRow As Integer = r - 1
@@ -345,7 +372,7 @@ Public NotInheritable Class ExportService
                 For Each kv In table.Totals
                     Dim c As IXLCell = ws.Cell(totalsRow, kv.Key + 1)
                     c.Value = kv.Value
-                    c.Style.NumberFormat.Format = If(table.Columns(kv.Key).Kind = ExportColumnKind.Amount, ExcelPesoFormat, "#,##0.##")
+                    c.Style.NumberFormat.Format = NumberFormatFor(table.Columns(kv.Key))
                 Next
                 With ws.Range(totalsRow, 1, totalsRow, nCols).Style
                     .Font.Bold = True
@@ -427,10 +454,10 @@ Public NotInheritable Class ExportService
     Private Shared Sub WriteCell(cell As IXLCell, value As Object, column As ExportColumn)
         If value Is Nothing OrElse IsDBNull(value) Then Return
         Select Case column.Kind
-            Case ExportColumnKind.Amount
+            Case ExportColumnKind.Amount, ExportColumnKind.Percent
                 If TypeOf value Is Decimal Then
                     cell.Value = CDec(value)
-                    cell.Style.NumberFormat.Format = ExcelPesoFormat
+                    cell.Style.NumberFormat.Format = NumberFormatFor(column)
                     Return
                 End If
             Case ExportColumnKind.Number
@@ -451,6 +478,15 @@ Public NotInheritable Class ExportService
         cell.Value = text
         If column.RightAlign Then cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right
     End Sub
+
+    ''' <summary>Excel number format of an amount / percent / number column.</summary>
+    Public Shared Function NumberFormatFor(column As ExportColumn) As String
+        Select Case column.Kind
+            Case ExportColumnKind.Amount : Return If(column.NegativeInParens, ExcelPesoParensFormat, ExcelPesoFormat)
+            Case ExportColumnKind.Percent : Return If(column.NegativeInParens, ExcelPercentParensFormat, ExcelPercentFormat)
+            Case Else : Return "#,##0.##"
+        End Select
+    End Function
 
     ''' <summary>The column the "Total" label goes in: the first text column (else the first column).</summary>
     Public Shared Function FirstTextColumn(table As ExportTable) As Integer

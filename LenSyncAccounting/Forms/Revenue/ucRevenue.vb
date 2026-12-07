@@ -926,7 +926,7 @@ Public Class ucRevenue
                     Dim res As New LoadResult With {.Settings = s, .Filter = filter}
                     If needOptions Then res.Options = RevenueRepository.LoadFilterOptions()
                     res.Page = RevenueRepository.LoadPage(filter, New RevenueRepository.PageOptions With {
-                        .Method = ReportRules.ParseMethod(s.AccountingMethod), .Today = today,
+                        .Method = FinancialService.Basis(s.AccountingMethod), .Today = today,
                         .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay})
                     Return res
                 End Function)

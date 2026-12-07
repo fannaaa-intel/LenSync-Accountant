@@ -93,7 +93,7 @@ Public NotInheritable Class ExpenseRepository
                 End Using
             End Using
             Using cmd As New MySqlCommand("SELECT accounting_method FROM studio_settings WHERE id = 1", conn)
-                o.AccountingMethod = ReportRules.ParseMethod(Convert.ToString(cmd.ExecuteScalar()))
+                o.AccountingMethod = FinancialService.Basis(Convert.ToString(cmd.ExecuteScalar()))
             End Using
         End Using
         Return o
@@ -223,8 +223,8 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function LoadSummary(conn As MySqlConnection, method As AccountingMethod, fromDate As Date, toExclusive As Date) As ExpenseSummary
         Dim s As New ExpenseSummary()
         ' Total Expenses: exactly what the dashboard's Expenses tile adds up for the same dates.
-        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, method, fromDate, toExclusive)
-        s.TotalExpenses = ReportRules.Sum(days, fromDate, toExclusive).Expenses
+        Dim days As List(Of DailyTotal) = FinancialService.GetDailyTotals(conn, method, fromDate, toExclusive)
+        s.TotalExpenses = FinancialService.Sum(days, fromDate, toExclusive).Expenses
 
         Using cmd As New MySqlCommand(ReportRules.TransactionExpenseSql(method), conn)
             cmd.Parameters.AddWithValue("@from", fromDate.Date)
@@ -308,12 +308,12 @@ Public NotInheritable Class ExpenseRepository
         Dim ranges As List(Of PeriodRange) = periods.Select(
             Function(p) PeriodRange.For(p, o.Today, o.FiscalStartMonth, o.FiscalStartDay)).ToList()
         Dim fromDate As Date = ranges.Min(Function(r) r.Start)
-        Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, o.Method, fromDate, o.Today.Date.AddDays(1))
+        Dim days As List(Of DailyTotal) = FinancialService.GetDailyTotals(conn, o.Method, fromDate, o.Today.Date.AddDays(1))
         Dim list As New List(Of RevenuePeriodTotal)
         For i As Integer = 0 To periods.Length - 1
             list.Add(New RevenuePeriodTotal With {
                 .Label = labels(i), .Range = ranges(i),
-                .Amount = ReportRules.Sum(days, ranges(i).Start, ranges(i).EndExclusive).Expenses})
+                .Amount = FinancialService.Sum(days, ranges(i).Start, ranges(i).EndExclusive).Expenses})
         Next
         Return list
     End Function
@@ -521,7 +521,7 @@ Public NotInheritable Class ExpenseRepository
                     .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                     .CategoryId = Convert.ToInt32(r("expense_category_id")),
                     .MethodAccountId = NullableInt(r("method_account")),
-                    .Method = ReportRules.ParseMethod(Str(r("accounting_method"))),
+                    .Method = FinancialService.Basis(Str(r("accounting_method"))),
                     .ClosedPeriodName = Str(r("closed_period"))}
             End Using
         End Using

@@ -267,11 +267,52 @@ Goal: role-based navigation and the home screen.
       each screen: `tools/render/run.ps1`. Checklist in `docs/TESTS_PHASE6.md`
 
 ## Phase 7 — Financial Reports (Admin only)
-- [ ] Filters: report type (Income Statement), period (daily/monthly/quarterly/annual), start/end date
-- [ ] Generate: Revenue → Cost of Services → Gross Profit → Operating Expenses → Total → Net Income/Loss
-- [ ] Only verified, non-deleted transactions and **posted** journal entries count
-- [ ] Preview, Print, Export PDF/Excel, Clear, Back
-- [ ] Save each generated report to `report_history`; View Report History
+Rules first: `docs/REPORT_RULES.md` (what counts, cash basis, classification, layout, periods,
+history, audit). If code and that file disagree, the code is wrong.
+- [x] Filters: report type (Income Statement), period (daily/monthly/quarterly/annual), start/end date
+      _(`Forms/Reports/ucFinancialReports.vb`: Report Type, Period (Daily / Monthly / Quarterly /
+      Annual / Custom), Start / End, Basis. Quarters and years follow the studio's fiscal year
+      (`Helpers/ReportPeriods.vb`); changing End switches to Custom; End before Start is refused.
+      **Cash basis only**: Accrual is greyed out with `FinancialService.AccrualUnavailableNote`
+      (REPORT_RULES §3); `SegmentedSwitch.SetItemEnabled` / `DisabledClicked` added for it)_
+- [x] Generate: Revenue → Cost of Services → Gross Profit → Operating Expenses → Total → Net Income/Loss
+      _(`Services/FinancialService.vb` over the facts in `Data/ReportRules.vb`, the one calculation the
+      dashboard also uses. Generate runs off the UI thread (Ctrl+G); F5 does nothing because each
+      Generate saves a report. Sections come from each category's ledger account type, never names.
+      Revenue categories have service sub-lines; % of revenue on every line; Net Loss and any negative
+      line or % in red parentheses. Every line double-clicks to `frmReportLineDetails`: the
+      transactions and journal lines behind it, adding up to the line, Open record → the Income /
+      Expense details, journal rows list their entry's lines. The report card grows to show every
+      line and the page scrolls)_
+- [x] Only verified, non-deleted transactions and **posted** journal entries count
+      _(unverified, likely duplicates, soft-deleted, Draft and Void are left out. What is left out but
+      dated in the period is counted in a warning bar ("3 items in this period are not included
+      (…)") with **Show items** listing them. A closed-period badge names any Closed accounting
+      period in the range)_
+- [x] Preview, Print, Export PDF/Excel, Clear, Back
+      _(Phase 6 export pipeline with new statement features: section / subtotal / grand-total rows,
+      indents, Percent columns (Excel `0.0%`), `NegativeInParens` (Excel
+      `₱#,##0.00;[Red](₱#,##0.00)` and `0.0%;[Red](0.0%)`), portrait. Print goes straight to the
+      printer dialog; Preview opens the print preview. Export / Print are audited on the report's
+      `report_history` id)_
+- [x] Save each generated report to `report_history`; View Report History
+      _(migration `database/migrations/001_report_history_snapshot.sql` (also in schema.sql; the RPT
+      sequence is in seed.sql), applied to `lensync_accounting_db`. Each Generate saves RPT-000001…
+      with the totals, excluded counts, closed periods and a JSON snapshot of every line and fact;
+      triggers refuse UPDATE / DELETE. `frmReportHistory`: search by number, period, user, month or
+      date; Open shows the report **exactly as saved** (drill-downs from the snapshot) with a banner
+      and **Regenerate with current data**, which saves a new report linked by `regenerated_from_id`)_
+- [x] Admin only, checked twice: Reports button hidden for Staff, `frmMain` refuses the screen,
+      `ucFinancialReports` re-checks `Session.IsAdmin`, and `FinancialService` refuses statement,
+      drill-down and history calls for non-admins. Dashboard quick action "Generate report" opens it
+      (`NavContexts.GenerateReport`)
+- [x] Tests: `tools/tests/Phase7Tests.vb` (105 checks: independent SQL totals, arithmetic to the
+      centavo, dashboard = report, drill-downs add up, snapshot + audit, drafts / void / unverified /
+      deleted have no effect, post and reverse an adjustment, saved reports unchanged, cash only,
+      closed badge, screen, Excel / PDF, Staff refused); Phase 4–6 still pass. Screenshots:
+      `tools/render/run.ps1` `reports…` jobs. Checklist in `docs/TESTS_PHASE7.md`.
+      Known gaps for the Accounting goals check: expenses have no payment date (REPORT_RULES §3);
+      Equipment is expensed, not depreciated (§4)
 
 ## Phase 8 — User Management (Admin only) + My Account (Staff)
 - [ ] User list + counts (Total / Active / Pending), search, filter by role/status

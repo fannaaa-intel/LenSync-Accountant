@@ -347,7 +347,7 @@ Public Class ucDashboard
         AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, NavContexts.JournalsToPost)
         AddHandler rowAddExpense.Click, Sub(s, e) Go(AppScreen.Expenses, NavContexts.AddOperatingExpense)
         AddHandler rowRefreshBilling.Click, Sub(s, e) Go(AppScreen.Income, NavContexts.RefreshFromBilling)
-        AddHandler rowGenerateReport.Click, Sub(s, e) Go(AppScreen.Reports, "Quick action: Generate report")
+        AddHandler rowGenerateReport.Click, Sub(s, e) Go(AppScreen.Reports, NavContexts.GenerateReport)
     End Sub
 
     Private Sub Go(screen As AppScreen, context As String)
@@ -519,7 +519,7 @@ Public Class ucDashboard
                     Dim s As StudioSettings = AuthService.GetSettingsOrDefaults()
                     s.Logo?.Dispose()
                     Dim d As DashboardData = DashboardRepository.Load(New DashboardRepository.Options With {
-                        .Period = period, .Today = today, .Method = ReportRules.ParseMethod(s.AccountingMethod),
+                        .Period = period, .Today = today, .Method = FinancialService.Basis(s.AccountingMethod),
                         .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay,
                         .IncludeAdminItems = includeAdmin})
                     Return Tuple.Create(s.StudioName, d)

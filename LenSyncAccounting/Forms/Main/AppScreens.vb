@@ -32,6 +32,7 @@ Public NotInheritable Class NavContexts
     Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
     Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
     Public Const JournalsToPost As String = "Needs attention: journal entries to post"
+    Public Const GenerateReport As String = "Quick action: Generate report"
 
     Private Const PeriodSeparator As String = " · "
 
@@ -97,8 +98,7 @@ Public NotInheritable Class AppScreens
     ''' <summary>Build phase (docs/PHASES.md) that delivers the screen; 0 = already built.</summary>
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
-            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries : Return 0
-            Case AppScreen.Reports : Return 7
+            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.Reports : Return 0
             Case AppScreen.Users, AppScreen.MyAccount : Return 8
             Case Else : Return 9
         End Select
@@ -126,3 +126,11 @@ Public NotInheritable Class AppScreens
     End Function
 
 End Class
+
+''' <summary>
+''' A screen that shows the studio name in its header caption. frmMain loads the studio settings after the window
+''' is shown, so a screen opened before that gets "" and is given the name here when it arrives.
+''' </summary>
+Public Interface IStudioNameScreen
+    Sub SetStudioName(studioName As String)
+End Interface

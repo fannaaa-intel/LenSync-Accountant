@@ -16,6 +16,23 @@ Public NotInheritable Class Formatters
         Return amount.ToString(PesoFormat, Culture)
     End Function
 
+    ''' <summary>Statements (REPORT_RULES.md §5): ₱12,345.00; negatives in parentheses, (₱1,234.00).</summary>
+    Public Shared Function StatementPeso(amount As Decimal) As String
+        If amount < 0 Then Return "(" & (-amount).ToString(PesoFormat, Culture) & ")"
+        Return amount.ToString(PesoFormat, Culture)
+    End Function
+
+    ''' <summary>Statements: a percentage like Percent, negatives in parentheses to match the amounts: (12.5%).</summary>
+    Public Shared Function StatementPercent(fraction As Decimal) As String
+        If fraction < 0 Then Return "(" & Percent(-fraction) & ")"
+        Return Percent(fraction)
+    End Function
+
+    ''' <summary>A fraction as a percentage with one decimal: 0.253 → "25.3%".</summary>
+    Public Shared Function Percent(fraction As Decimal) As String
+        Return (Math.Round(fraction * 100D, 1, MidpointRounding.AwayFromZero)).ToString("#,##0.0", Culture) & "%"
+    End Function
+
     ''' <summary>+₱1,234.00 / −₱1,234.00 (amounts in transaction lists).</summary>
     Public Shared Function SignedPeso(amount As Decimal) As String
         If amount < 0 Then Return "−" & Math.Abs(amount).ToString(PesoFormat, Culture)

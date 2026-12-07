@@ -61,6 +61,7 @@
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 
   <ItemGroup>
@@ -172,6 +173,7 @@
     <Compile Include="Models\DashboardData.vb" />
     <Compile Include="Models\ExpenseModels.vb" />
     <Compile Include="Models\ExportModels.vb" />
+    <Compile Include="Models\FinancialModels.vb" />
     <Compile Include="Models\JournalModels.vb" />
     <Compile Include="Models\RevenueModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
@@ -199,6 +201,7 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Services\ExportService.vb" />
+    <Compile Include="Services\FinancialService.vb" />
     <Compile Include="Services\PdfExport.vb" />
     <Compile Include="Services\IntegrationService.vb" />
 
@@ -276,10 +279,22 @@
       <SubType>Form</SubType>
     </Compile>
 
+    <!-- Financial reports (Phase 7) -->
+    <Compile Include="Forms\Reports\ucFinancialReports.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Reports\frmReportLineDetails.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Reports\frmReportHistory.vb">
+      <SubType>Form</SubType>
+    </Compile>
+
     <!-- Helpers -->
     <Compile Include="Helpers\AppInfo.vb" />
     <Compile Include="Helpers\AppLog.vb" />
     <Compile Include="Helpers\Formatters.vb" />
+    <Compile Include="Helpers\ReportPeriods.vb" />
     <Compile Include="Helpers\Icons.vb" />
     <Compile Include="Helpers\IdleWatcher.vb" />
     <Compile Include="Helpers\Session.vb" />

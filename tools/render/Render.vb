@@ -7,7 +7,8 @@ Imports LenSyncAccounting
 
 ' Screenshot harness: renders the main window for a user at an exact client size, without logging in
 ' through the UI (no login_history / session rows are written). run.ps1 builds it and points its config
-' at the TEST database. Read-only: it never presses Refresh, Verify or any other action.
+' at the TEST database. Read-only: it never presses Refresh, Verify or any other action, except that the
+' reports target presses Generate (which saves a report_history row in the test database).
 '
 ' Usage: Render.exe <username> <width> <height> <out.png> <target>
 '   dashboard[:Today|Week|Month|Year][:scroll]
@@ -19,6 +20,10 @@ Imports LenSyncAccounting
 '   addexpense[:<transaction no. to edit>]                           Add / Edit Operating Expense dialog
 '   expdetails:<Details|Source|Adjustments|History>[:<no.>]          expense details dialog (default: an adjusted row)
 '   adjust[:<transaction no.>]                                       Expense Adjustment dialog (default: first adjustable row)
+'   reports[:period=<ReportPeriodType>][:saved][:line=<line key, / for :>][:excluded][:history][:scroll]
+'                                                                    Financial Reports: Generate (this month by default);
+'                                                                    saved = reopen it from history; line / excluded /
+'                                                                    history = capture that dialog instead
 '   screen:<AppScreen>                                               any other screen (placeholders)
 ' Flags on income / expenses / journal: panel (Filters panel open), menu (Export menu open).
 Module Render
@@ -145,6 +150,11 @@ Module Render
                                   CaptureStage()
                               End Sub)
                     End Sub
+            Case "reports"
+                _main.Navigate(AppScreen.Reports, NavContexts.GenerateReport)
+                Dim rp As ucFinancialReports = TryCast(_main.CurrentView, ucFinancialReports)
+                If rp Is Nothing Then Fail("Financial Reports did not open")
+                AddHandler rp.DataLoaded, AddressOf ReportsLoaded
             Case "addexpense"
                 Dim editNo As String = Part(1)
                 Dim dlg As frmAddOperatingExpense = If(editNo.Length > 0, New frmAddOperatingExpense(FindExpense(editNo, Nothing).Id), New frmAddOperatingExpense())
@@ -247,6 +257,61 @@ Module Render
         Later(Sub()
                   If HasFlag("scroll") Then ex.AutoScrollPosition = New Point(0, 10000)
                   Application.DoEvents()
+                  CaptureStage()
+              End Sub)
+    End Sub
+
+    Private _reportStage As Integer
+
+    Private Function Flag(prefix As String) As String
+        Dim p As String = _target.FirstOrDefault(Function(t) t.StartsWith(prefix & "=", StringComparison.OrdinalIgnoreCase))
+        Return If(p Is Nothing, Nothing, p.Substring(prefix.Length + 1))
+    End Function
+
+    ''' <summary>reports: settings loaded → Generate → (saved: reopen from history) → capture the screen or a dialog.</summary>
+    Private Sub ReportsLoaded(sender As Object, e As EventArgs)
+        Dim rp As ucFinancialReports = DirectCast(sender, ucFinancialReports)
+        _reportStage += 1
+        Select Case _reportStage
+            Case 1
+                Dim period As String = Flag("period")
+                If period IsNot Nothing Then rp.SetFilters(DirectCast([Enum].Parse(GetType(ReportPeriodType), period), ReportPeriodType), Date.Today)
+                rp.GenerateNow()
+                Return
+            Case 2
+                If rp.Statement Is Nothing Then Fail("Generate failed")
+                If HasFlag("saved") Then
+                    rp.OpenSaved(rp.Statement.HistoryId)
+                    Return
+                End If
+        End Select
+        RemoveHandler rp.DataLoaded, AddressOf ReportsLoaded
+        Dim st As IncomeStatement = rp.Statement
+        If st Is Nothing Then Fail("no statement")
+        Console.WriteLine($"report {st.ReportNo} {st.PeriodLabel}: rev={st.TotalRevenue} cos={st.CostOfServices} gp={st.GrossProfit} opx={st.OperatingExpenses} net={st.NetIncome} " &
+                          $"lines={st.Lines.Count} facts={st.Facts.Count} excluded={st.Excluded.Total} closed='{String.Join(", ", st.ClosedPeriods)}' fromHistory={st.FromHistory}")
+        Dim lineKey As String = Flag("line")?.Replace("/"c, ":"c)   ' keys contain ":" (the target separator): written with "/"
+        If lineKey IsNot Nothing Then
+            Dim line As StatementLine = st.FindLine(lineKey)
+            If line Is Nothing Then Fail("no line " & lineKey)
+            Dim dlg As frmReportLineDetails = frmReportLineDetails.Create(st, line)
+            ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Return
+        End If
+        If HasFlag("excluded") Then
+            Dim dlg As frmReportLineDetails = frmReportLineDetails.Create(st, Nothing)
+            ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Return
+        End If
+        If HasFlag("history") Then
+            Dim dlg As New frmReportHistory()
+            ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Return
+        End If
+        Later(Sub()
+                  If HasFlag("scroll") Then rp.AutoScrollPosition = New Point(0, 10000)
+                  Application.DoEvents()
+                  Console.WriteLine($"  view {rp.ClientSize.Width}x{rp.ClientSize.Height}, display {rp.DisplayRectangle.Size}, vbar {rp.VerticalScroll.Visible}")
                   CaptureStage()
               End Sub)
     End Sub

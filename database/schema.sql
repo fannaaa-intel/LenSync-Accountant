@@ -692,30 +692,41 @@ CREATE TABLE expense_adjustments (
 -- 7. HISTORY, AUDIT AND NOTIFICATIONS
 -- =====================================================================================================
 
--- Every generated Income Statement: totals plus a JSON snapshot of the lines, so it can be reopened
--- exactly as it was even if data changes later.
+-- Every generated Income Statement: totals plus a JSON snapshot of every line and every amount behind
+-- it, so it can be reopened exactly as it was even if data changes later (docs/REPORT_RULES.md §7).
+-- accounting_method = basis used; requested_method = the setting at the time. Read-only (triggers).
 CREATE TABLE report_history (
     id                  INT AUTO_INCREMENT PRIMARY KEY,
+    report_no           VARCHAR(20)   NOT NULL,                    -- RPT-000001
     report_type         VARCHAR(40)   NOT NULL DEFAULT 'Income Statement',
     period_type         VARCHAR(10)   NOT NULL,
     start_date          DATE          NOT NULL,
     end_date            DATE          NOT NULL,
     accounting_method   VARCHAR(10)   NOT NULL,
+    requested_method    VARCHAR(10)   NOT NULL,
     total_revenue       DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     cost_of_services    DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     gross_profit        DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     operating_expenses  DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     net_income          DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-    report_data         LONGTEXT      NULL,
+    excluded_items      INT           NOT NULL DEFAULT 0,          -- unverified / duplicates / drafts left out
+    closed_periods      VARCHAR(255)  NULL,                        -- closed periods the range touched
+    report_data         LONGTEXT      NULL,                        -- JSON snapshot (lines + facts)
     generated_by        INT           NOT NULL,
     generated_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    regenerated_from_id INT           NULL,                        -- "Regenerate with current data"
     export_path         VARCHAR(500)  NULL,
+    UNIQUE KEY uq_reports_no (report_no),
     KEY ix_reports_generated (generated_at),
     KEY ix_reports_range (start_date, end_date),
-    CONSTRAINT fk_reports_user   FOREIGN KEY (generated_by) REFERENCES users (id),
-    CONSTRAINT ck_reports_period CHECK (period_type IN ('Daily', 'Monthly', 'Quarterly', 'Annual', 'Custom')),
-    CONSTRAINT ck_reports_method CHECK (accounting_method IN ('Cash', 'Accrual')),
-    CONSTRAINT ck_reports_range  CHECK (end_date >= start_date)
+    KEY ix_reports_user (generated_by, generated_at),
+    CONSTRAINT fk_reports_user        FOREIGN KEY (generated_by)        REFERENCES users (id),
+    CONSTRAINT fk_reports_regenerated FOREIGN KEY (regenerated_from_id) REFERENCES report_history (id),
+    CONSTRAINT ck_reports_period    CHECK (period_type IN ('Daily', 'Monthly', 'Quarterly', 'Annual', 'Custom')),
+    CONSTRAINT ck_reports_method    CHECK (accounting_method IN ('Cash', 'Accrual')),
+    CONSTRAINT ck_reports_requested CHECK (requested_method IN ('Cash', 'Accrual')),
+    CONSTRAINT ck_reports_excluded  CHECK (excluded_items >= 0),
+    CONSTRAINT ck_reports_range     CHECK (end_date >= start_date)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Every backup and restore (manual or scheduled), with its result.
@@ -970,6 +981,17 @@ END$$
 CREATE TRIGGER trg_audit_bd BEFORE DELETE ON audit_log FOR EACH ROW
 BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The audit log is append-only.';
+END$$
+
+-- ---------- report_history: a saved report never changes (migration 001) ----------
+CREATE TRIGGER trg_report_history_bu BEFORE UPDATE ON report_history FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Saved reports are read-only. Generate a new report instead.';
+END$$
+
+CREATE TRIGGER trg_report_history_bd BEFORE DELETE ON report_history FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Saved reports are never deleted.';
 END$$
 
 DELIMITER ;

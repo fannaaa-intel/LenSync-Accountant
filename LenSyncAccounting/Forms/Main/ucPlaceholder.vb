@@ -5,10 +5,11 @@
 ''' </summary>
 Public Class ucPlaceholder
     Inherits UserControl
+    Implements IStudioNameScreen
 
     Private ReadOnly _screen As AppScreen
     Private ReadOnly _context As String
-    Private ReadOnly _studioName As String
+    Private _studioName As String
     Private ReadOnly _allowed As Boolean
     Private ReadOnly card As New RoundedPanel()
     Private ReadOnly btnBack As New RoundedButton()
@@ -123,6 +124,12 @@ Public Class ucPlaceholder
 
     Protected Overrides Sub OnResize(e As EventArgs)
         MyBase.OnResize(e)
+        Invalidate()
+    End Sub
+
+    ''' <summary>The studio name arrived after the screen opened (frmMain loads the settings after it is shown).</summary>
+    Public Sub SetStudioName(studioName As String) Implements IStudioNameScreen.SetStudioName
+        _studioName = If(studioName, "")
         Invalidate()
     End Sub
 

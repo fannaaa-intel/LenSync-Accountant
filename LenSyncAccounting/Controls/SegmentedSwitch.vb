@@ -12,6 +12,7 @@ Public Class SegmentedSwitch
     Private _items As String() = {}
     Private _selected As Integer = -1
     Private _hover As Integer = -1
+    Private ReadOnly _disabled As New HashSet(Of Integer)
 
     Public Event SelectedIndexChanged As EventHandler
 
@@ -53,6 +54,32 @@ Public Class SegmentedSwitch
         End Set
     End Property
 
+    ''' <summary>
+    ''' Greys an option out: it is drawn in disabled text and can't be picked by click or keys (e.g. Accrual on
+    ''' Financial Reports). DisabledClicked fires when the user clicks it, so the screen can say why.
+    ''' </summary>
+    Public Sub SetItemEnabled(index As Integer, enabled As Boolean)
+        If enabled Then _disabled.Remove(index) Else _disabled.Add(index)
+        Invalidate()
+    End Sub
+
+    Public Function IsItemEnabled(index As Integer) As Boolean
+        Return Not _disabled.Contains(index)
+    End Function
+
+    ''' <summary>A greyed-out option was clicked.</summary>
+    Public Event DisabledClicked As EventHandler
+
+    ''' <summary>The next enabled option from index in direction step (±1), or the current one.</summary>
+    Private Function NextEnabled(index As Integer, [step] As Integer) As Integer
+        Dim i As Integer = index
+        While i >= 0 AndAlso i < _items.Length
+            If Not _disabled.Contains(i) Then Return i
+            i += [step]
+        End While
+        Return _selected
+    End Function
+
     ''' <summary>Width that fits every option with comfortable padding.</summary>
     Public Function PreferredWidth() As Integer
         Dim w As Integer = UiHelper.Dpi(8)
@@ -92,7 +119,9 @@ Public Class SegmentedSwitch
         For i As Integer = 0 To _items.Length - 1
             Dim r As Rectangle = SegmentBounds(i)
             Dim fore As Color = UiTheme.TextMuted
-            If i = _selected Then
+            If _disabled.Contains(i) AndAlso i <> _selected Then
+                fore = UiTheme.TextDisabled
+            ElseIf i = _selected Then
                 Using path = UiHelper.RoundedRect(r, UiHelper.Dpi(CSng(UiTheme.RadiusInput)))
                     Using b As New SolidBrush(UiTheme.Navy)
                         g.FillPath(b, path)
@@ -123,6 +152,7 @@ Public Class SegmentedSwitch
     Protected Overrides Sub OnMouseMove(e As MouseEventArgs)
         MyBase.OnMouseMove(e)
         Dim h As Integer = HitTest(e.Location)
+        If h >= 0 AndAlso _disabled.Contains(h) Then h = -1
         If h <> _hover Then
             _hover = h
             Invalidate()
@@ -139,7 +169,11 @@ Public Class SegmentedSwitch
         MyBase.OnMouseDown(e)
         If e.Button <> MouseButtons.Left Then Return
         Dim h As Integer = HitTest(e.Location)
-        If h >= 0 Then SelectedIndex = h
+        If h >= 0 AndAlso _disabled.Contains(h) Then
+            RaiseEvent DisabledClicked(Me, EventArgs.Empty)
+        ElseIf h >= 0 Then
+            SelectedIndex = h
+        End If
     End Sub
 
     Protected Overrides Function IsInputKey(keyData As Keys) As Boolean
@@ -152,10 +186,10 @@ Public Class SegmentedSwitch
     Protected Overrides Sub OnKeyDown(e As KeyEventArgs)
         MyBase.OnKeyDown(e)
         Select Case e.KeyCode
-            Case Keys.Left : SelectedIndex = Math.Max(0, _selected - 1)
-            Case Keys.Right : SelectedIndex = Math.Min(_items.Length - 1, _selected + 1)
-            Case Keys.Home : SelectedIndex = 0
-            Case Keys.End : SelectedIndex = _items.Length - 1
+            Case Keys.Left : SelectedIndex = NextEnabled(_selected - 1, -1)
+            Case Keys.Right : SelectedIndex = NextEnabled(_selected + 1, 1)
+            Case Keys.Home : SelectedIndex = NextEnabled(0, 1)
+            Case Keys.End : SelectedIndex = NextEnabled(_items.Length - 1, -1)
         End Select
     End Sub
 

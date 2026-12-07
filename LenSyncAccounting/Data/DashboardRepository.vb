@@ -35,9 +35,9 @@ Public NotInheritable Class DashboardRepository
         Dim fromDate As Date = {range.PreviousStart, sparkBuckets(0).Start, trendBuckets(0).Start}.Min()
 
         Using conn = Db.GetConnection()
-            Dim days As List(Of DailyTotal) = ReportRules.GetDailyTotals(conn, o.Method, fromDate, range.EndExclusive)
-            data.Current = ReportRules.Sum(days, range.Start, range.EndExclusive)
-            data.Previous = ReportRules.Sum(days, range.PreviousStart, range.PreviousEndExclusive)
+            Dim days As List(Of DailyTotal) = FinancialService.GetDailyTotals(conn, o.Method, fromDate, range.EndExclusive)
+            data.Current = FinancialService.Sum(days, range.Start, range.EndExclusive)
+            data.Previous = FinancialService.Sum(days, range.PreviousStart, range.PreviousEndExclusive)
             data.Sparkline = ToPoints(days, sparkBuckets)
             data.SparklineCaption = SparklineCaption(o.Period)
             data.Trend = ToPoints(days, trendBuckets)
@@ -103,7 +103,7 @@ Public NotInheritable Class DashboardRepository
     Private Shared Function ToPoints(days As List(Of DailyTotal), buckets As List(Of Bucket)) As List(Of ChartPoint)
         Return buckets.Select(
             Function(b)
-                Dim t As PeriodTotals = ReportRules.Sum(days, b.Start, b.EndExclusive)
+                Dim t As PeriodTotals = FinancialService.Sum(days, b.Start, b.EndExclusive)
                 Return New ChartPoint With {.Label = b.Label, .Revenue = t.Revenue, .Expenses = t.Expenses}
             End Function).ToList()
     End Function

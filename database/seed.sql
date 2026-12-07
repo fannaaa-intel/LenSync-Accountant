@@ -611,7 +611,8 @@ SELECT @exp_fare, @je2, 'Reclassification',
 INSERT INTO document_sequences (doc_type, prefix, next_no, pad_length)
 SELECT 'REV', 'REV-', COUNT(*) + 1, 6 FROM revenue_transactions
 UNION ALL SELECT 'EXP', 'EXP-', COUNT(*) + 1, 6 FROM expense_transactions
-UNION ALL SELECT 'JE',  'JE-',  COUNT(*) + 1, 6 FROM journal_entries;
+UNION ALL SELECT 'JE',  'JE-',  COUNT(*) + 1, 6 FROM journal_entries
+UNION ALL SELECT 'RPT', 'RPT-', COUNT(*) + 1, 6 FROM report_history;
 
 -- -----------------------------------------------------------------------------------------------------
 -- 14. Accounting periods: this month and the 3 before it. The oldest is Closed (read-only),
