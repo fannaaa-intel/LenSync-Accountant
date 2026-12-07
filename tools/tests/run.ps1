@@ -1,4 +1,4 @@
-# Phase 4, 5, 6 + 7 tests: for each suite (Phase4Tests.vb, Phase5Tests.vb, Phase6Tests.vb, Phase7Tests.vb) rebuilds the TEST database from
+# Phase 4, 5, 6, 7 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase7Tests.vb, GoalsTests.vb) rebuilds the TEST database from
 # database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
 # it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
 # Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
@@ -6,7 +6,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'GoalsTests'),
     [switch]$NoBuild,
     [switch]$Keep
 )

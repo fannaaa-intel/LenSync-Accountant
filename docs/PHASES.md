@@ -351,20 +351,28 @@ history, audit). If code and that file disagree, the code is wrong.
 Purpose: prove the system actually does the accounting job, not just shows screens.
 Reference: the accounting module of the user's **POS Paint Store** project (path from the user;
 read only). Compare it with LenSync and list anything it does that LenSync is missing.
-- [ ] Every peso of income is traceable: Billing payment → revenue transaction → report line
-- [ ] Every peso of expense is traceable: Inventory purchase or operating expense → report line
-- [ ] Receivables = billed − paid per customer; Payables = owed − paid per supplier; both match the dashboard
-- [ ] Income Statement is correct: Revenue − Cost of Services = Gross Profit;
+- [x] Every peso of income is traceable: Billing payment → revenue transaction → report line
+      _(first pass 2026-12-07: evidence in `docs/ACCOUNTING_GOALS.md`; checks in `tools/tests/GoalsTests.vb`,
+      28 checks, run by `tools/tests/run.ps1` with the Phase 4–7 suites)_
+- [x] Every peso of expense is traceable: Inventory purchase or operating expense → report line
+- [x] Receivables = billed − paid per customer; Payables = owed − paid per supplier; both match the dashboard
+- [x] Income Statement is correct: Revenue − Cost of Services = Gross Profit;
       Gross Profit − Operating Expenses = Net Income/Loss (check by hand with seed data)
-- [ ] Corrections never overwrite history: adjustments are journal entries, posted entries are
+- [x] Corrections never overwrite history: adjustments are journal entries, posted entries are
       reversed instead of edited, deletes are soft, everything is in the audit log
-- [ ] Only verified / posted records reach reports; unverified imports are flagged on the dashboard
-- [ ] Closed accounting periods cannot be changed by anyone
-- [ ] No duplicate imports; duplicates are flagged
+- [x] Only verified / posted records reach reports; unverified imports are flagged on the dashboard
+- [x] Closed accounting periods cannot be changed by anyone
+      _(Phase 9: nothing controls **re-opening** a period yet; decide who may, with a reason and an audit row)_
+- [x] No duplicate imports; duplicates are flagged
 - [ ] Staff can record but cannot see Financial Reports, Users or Settings
+      _(first pass: recording and the refusal PASS (Reports: Phase 7 §14; Users / Settings / Journal: GoalsTests §5).
+      PENDING Phase 8 / 9: re-check with the real User Management and Settings screens)_
 - [ ] Data can be backed up, restored and exported (Excel/PDF)
-- [ ] Gap list from the POS Paint Store comparison written to `docs/ACCOUNTING_GAPS.md`,
+      _(first pass: export PASS (Phase 6, Phase 7 §13). PENDING Phase 9: backup and a tested restore)_
+- [x] Gap list from the POS Paint Store comparison written to `docs/ACCOUNTING_GAPS.md`,
       each gap marked: add now / later / not needed for a photo studio
+      _(ADD NOW: payments against bills (supplier payment with its own date) and equipment as a
+      depreciated asset. Plan them as a phase before Phase 10)_
 
 ## Phase 10 — Testing & finishing
 - [ ] Test every screen as Admin and as Staff (staff must not reach admin screens)
