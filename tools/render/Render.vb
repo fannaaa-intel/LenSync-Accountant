@@ -305,9 +305,54 @@ Module Render
         closer.Start()
     End Sub
 
+    Private _picked As Boolean
+
+    Private Function FindFacets(root As Control) As FilterFacetsButton
+        For Each c As Control In root.Controls
+            If TypeOf c Is FilterFacetsButton AndAlso c.Visible Then Return DirectCast(c, FilterFacetsButton)
+            Dim inner As FilterFacetsButton = FindFacets(c)
+            If inner IsNot Nothing Then Return inner
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' Flags for the Filters button: pick=&lt;facet title&gt;=&lt;item index&gt; (repeatable) sets filters first;
+    ''' panel opens the Filters panel and draws it over the screenshot.
+    ''' </summary>
     Private Sub CaptureStage()
+        Dim facets As FilterFacetsButton = FindFacets(_stage)
+        Dim picks As String() = _target.Where(Function(t) t.StartsWith("pick=", StringComparison.OrdinalIgnoreCase)).ToArray()
+        If facets IsNot Nothing AndAlso picks.Length > 0 AndAlso Not _picked Then
+            _picked = True
+            For Each p In picks
+                Dim kv As String() = p.Substring(5).Split("="c)
+                Dim f = facets.Facets.FirstOrDefault(Function(x) x.Title = kv(0))
+                If f Is Nothing Then Fail("no facet " & kv(0))
+                f.Source.SelectedIndex = Integer.Parse(kv(1))
+                Console.WriteLine($"  picked {f.Title} = {f.Source.SelectedItem}")
+            Next
+            Later(AddressOf CaptureStage, 2500)   ' let the reload finish
+            Return
+        End If
         Using bmp As New Bitmap(_stage.Width, _stage.Height)
             _stage.DrawToBitmap(bmp, New Rectangle(0, 0, bmp.Width, bmp.Height))
+            If HasFlag("panel") AndAlso facets IsNot Nothing Then
+                facets.OpenPanel()
+                Application.DoEvents()
+                Dim drop As ToolStripDropDown = DirectCast(GetType(FilterFacetsButton).GetField("_drop", BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(facets), ToolStripDropDown)
+                ' The real drop-down is clamped onto a screen (the host is off-screen); draw it where it opens: right-aligned under the button.
+                Dim btn As Point = _stage.PointToClient(facets.PointToScreen(Point.Empty))
+                Dim at As New Point(btn.X + facets.Width - drop.Width, btn.Y + facets.Height + 4)
+                Using shot As New Bitmap(drop.Width, drop.Height)
+                    drop.DrawToBitmap(shot, New Rectangle(0, 0, drop.Width, drop.Height))
+                    Using g As Graphics = Graphics.FromImage(bmp)
+                        g.DrawImage(shot, at)
+                    End Using
+                End Using
+                Console.WriteLine($"  panel {drop.Width}x{drop.Height} at {at}")
+                drop.Close()
+            End If
             bmp.Save(_out, ImageFormat.Png)
         End Using
         Console.WriteLine($"saved {_out} ({_stage.Width}x{_stage.Height})")

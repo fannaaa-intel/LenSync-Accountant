@@ -65,7 +65,10 @@ Run the app against the dev database (or a copy). Tick each one.
 **Filters and search**
 - [ ] Each date preset (Today, This week, This month, This year (fiscal), Last 30 days, All dates).
 - [ ] Custom: pick From / To with the calendar pop-ups; the preset switches to Custom.
-- [ ] Service, Method, Review drop-downs and the All / Paid / Partial / Unpaid / With balance switch.
+- [ ] Filters button: the panel lists Service, Payment method and Review as chips; picking one
+      reloads at once, the button shows a gold count, and a removable chip appears under the bar.
+      ✕ on a chip, "Clear filters", "Reset all" and Esc / Done all work by keyboard too.
+- [ ] The All / Paid / Partial / Unpaid / With balance switch.
 - [ ] Search by customer, invoice no., transaction no., reference no.; Enter searches at once;
       Esc clears the search box; Ctrl+F focuses it; F5 reloads; Clear resets every filter.
 - [ ] The period strip (Daily / Weekly / Monthly / Annual) doesn't change with the filters; the one

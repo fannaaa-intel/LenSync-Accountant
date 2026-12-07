@@ -75,7 +75,11 @@ $jobs = @(
     @('admin_dlg_expdetails_source', 'admin',  1366, 697,  'expdetails:Source'),
     @('admin_dlg_expdetails_adj',    'admin',  1366, 697,  'expdetails:Adjustments'),
     @('staff_dlg_expdetails',        'staff1', 1366, 697,  'expdetails:Details'),
-    @('admin_dlg_adjust',            'admin',  1366, 697,  'adjust')
+    @('admin_dlg_adjust',            'admin',  1366, 697,  'adjust'),
+    @('admin_1366_expenses_filtered','admin',  1366, 697,  'expenses:preset=Year:pick=Category=2:pick=Review=1'),
+    @('admin_1366_expenses_panel',   'admin',  1366, 697,  'expenses:preset=Year:pick=Review=1:panel'),
+    @('admin_1920_income_filtered',  'admin',  1920, 1001, 'income:preset=Year:pick=Service=1:pick=Review=2'),
+    @('staff_1366_income_panel',     'staff1', 1366, 697,  'income:preset=Year:panel')
 )
 $failed = 0
 foreach ($j in $jobs) {

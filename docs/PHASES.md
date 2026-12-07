@@ -233,6 +233,12 @@ Goal: role-based navigation and the home screen.
       freshly reset test database, all passing. Screenshots: `tools/render/run.ps1` (Expenses tabs,
       Journal Entries, the three dialogs, admin and staff, 1366 × 697 and 1920 × 1001).
       Checklist in `docs/TESTS_PHASE5.md`
+- _2026-12-07: Filters on Income and Expenses redesigned at the user's request. The bar is now
+  search | dates | **Filters** (`Controls/FacetFilters.vb`): one button with a gold count badge that
+  opens a panel of chip choices (Income: service, payment method, review; Expenses: category,
+  payment method, payment status, review), with Reset all / Done. Filters in use show as removable
+  chips under the bar ("Category: Rent ✕", Clear filters). The panel fits the screen and scrolls when
+  it must. Dashboard links still set the same filters (shown as chips)._
 
 ## Phase 6 — Exports & printing (shared)
 - [ ] NuGet: ClosedXML, PDFsharp-MigraDoc

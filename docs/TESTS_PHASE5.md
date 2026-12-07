@@ -77,6 +77,11 @@ Run the app against the dev database (or a copy). Tick each one.
 - [ ] Journal Entries (Expenses › Journal Entries): no sidebar item of its own, **Expenses stays lit**;
       Back to Expenses and Close work.
 
+**Filters**
+- [ ] Filters button: Category, Payment method, Payment status and Review as chips; the count badge
+      and the removable chips under the bar match; Reset all / Clear filters do one reload.
+- [ ] At 1366 × 768 the panel fits on screen (it scrolls instead of running off the bottom).
+
 **Refresh from Inventory**
 - [ ] Press Refresh: responsive, then a notice with imported / skipped / flagged. Press again: 0 imported.
 - [ ] New rows are gold (Unverified) and not in Total Expenses until verified.

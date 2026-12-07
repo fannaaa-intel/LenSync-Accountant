@@ -80,6 +80,9 @@ Public Class ucExpenses
     Private ReadOnly cboStatus As New RoundedDropDown()
     Private ReadOnly cboReview As New RoundedDropDown()
     Private ReadOnly btnClear As New RoundedButton()
+    ' Category / method / status / review live in one Filters panel (chips); the drop-downs above only hold the choice.
+    Private ReadOnly btnFilters As New FilterFacetsButton()
+    Private ReadOnly chipsActive As New ActiveFilterChips()
     Private ReadOnly btnDetails As New RoundedButton()
     Private ReadOnly btnVerify As New RoundedButton()
     Private ReadOnly btnMore As New RoundedButton()      ' opens mnuActions without Details / Verify
@@ -342,11 +345,20 @@ Public Class ucExpenses
         barFilters.AddSegment(cboDate, 200)
         barFilters.AddSegment(dtpFrom, 124)
         barFilters.AddSegment(dtpTo, 124)
-        For Each c In New RoundedDropDown() {cboCategory, cboMethod, cboStatus, cboReview}
-            barFilters.AddSegment(c, FitWidth96(c))
-        Next
+        barFilters.AddSegment(btnFilters, btnFilters.PreferredWidth96())
         barFilters.SetSegmentVisible(dtpFrom, False)
         barFilters.SetSegmentVisible(dtpTo, False)
+        btnFilters.AddFacet("Category", cboCategory)
+        btnFilters.AddFacet("Payment method", cboMethod)
+        btnFilters.AddFacet("Payment status", cboStatus, "With balance = everything still owed (the Payables).")
+        btnFilters.AddFacet("Review", cboReview, "Unverified and likely-duplicate records don't count in any total until they are verified.")
+        btnFilters.ResetAction = AddressOf ResetFacets
+        tips.SetToolTip(btnFilters, "Category, payment method, payment status and review")
+        chipsActive.Bind(btnFilters)
+        AddHandler btnFilters.ActiveChanged, Sub(s, e) ArrangeCard()
+        For Each c In New RoundedDropDown() {cboCategory, cboMethod, cboStatus, cboReview}
+            c.Visible = False   ' state only; chosen in the Filters panel
+        Next
         SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Clear search and filters (This month)")
         AddHandler btnClear.Click, Sub(s, e) ClearFilters()
 
@@ -368,14 +380,11 @@ Public Class ucExpenses
         BuildActionMenu()
 
         BuildGrid()
-        card.Controls.AddRange(New Control() {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvExpenses})
+        card.Controls.AddRange(New Control() {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvExpenses,
+                                              cboCategory, cboMethod, cboStatus, cboReview})
         pnlPage.Controls.Add(card)
     End Sub
 
-    ''' <summary>Filter width (logical px) that fits its "All ..." label; longer choices ellipsize.</summary>
-    Private Shared Function FitWidth96(c As RoundedDropDown) As Integer
-        Return CInt(Math.Ceiling(c.PreferredWidthFor(c.Items(0)) / UiHelper.DpiScale)) + 4
-    End Function
 
     ''' <summary>Every row action. The More button shows it without Details / Verify (they have buttons).</summary>
     Private Sub BuildActionMenu()
@@ -505,11 +514,11 @@ Public Class ucExpenses
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inCard As Control() = {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvExpenses}
+        Dim inCard As Control() = {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvExpenses}
         For i As Integer = 0 To inCard.Length - 1
             inCard(i).TabIndex = i
         Next
-        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, cboCategory, cboMethod, cboStatus, cboReview}
+        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, btnFilters}
         For i As Integer = 0 To inBar.Length - 1
             inBar(i).TabIndex = i
         Next
@@ -673,7 +682,14 @@ Public Class ucExpenses
         barFilters.Bounds = New Rectangle(pad, y, inner - clearW - Dpi(8), fh)
         btnClear.Bounds = New Rectangle(barFilters.Right + Dpi(8), y + (fh - rh) \ 2, clearW, rh)
 
-        Dim gridTop As Integer = barFilters.Bottom + Dpi(14)
+        ' Row 3 (only while filters are in use): removable chips.
+        chipsActive.Visible = chipsActive.HasChips
+        Dim below As Integer = barFilters.Bottom
+        If chipsActive.Visible Then
+            chipsActive.Bounds = New Rectangle(pad, barFilters.Bottom + Dpi(10), inner, FilterChip.PreferredHeight())
+            below = chipsActive.Bottom
+        End If
+        Dim gridTop As Integer = below + Dpi(14)
         Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
         dgvExpenses.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
         card.Invalidate()
@@ -1060,6 +1076,17 @@ Public Class ucExpenses
         End If
         _suppressFilterEvents = True
         cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.Custom)
+        _suppressFilterEvents = False
+        Reload()
+    End Sub
+
+    ''' <summary>Filters panel "Reset all" / "Clear filters": category, method, status and review back to All, one reload.</summary>
+    Private Sub ResetFacets()
+        _suppressFilterEvents = True
+        cboCategory.SelectedIndex = 0
+        cboMethod.SelectedIndex = 0
+        cboStatus.SelectedIndex = 0
+        cboReview.SelectedIndex = 0
         _suppressFilterEvents = False
         Reload()
     End Sub

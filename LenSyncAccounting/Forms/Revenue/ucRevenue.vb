@@ -92,6 +92,9 @@ Public Class ucRevenue
     Private ReadOnly cboMethod As New RoundedDropDown()
     Private ReadOnly cboReview As New RoundedDropDown()
     Private ReadOnly btnClear As New RoundedButton()
+    ' Service / method / review live in one Filters panel (chips); the drop-downs above only hold the choice.
+    Private ReadOnly btnFilters As New FilterFacetsButton()
+    Private ReadOnly chipsActive As New ActiveFilterChips()
     Private ReadOnly swStatus As New SegmentedSwitch()
     Private ReadOnly btnDetails As New RoundedButton()
     Private ReadOnly btnVerify As New RoundedButton()
@@ -279,7 +282,7 @@ Public Class ucRevenue
         UiHelper.SetDoubleBuffered(card)
         AddHandler card.Paint, AddressOf PaintCard
 
-        ' One filter bar: search | dates (| from | to while Custom) | service | method | review.
+        ' One filter bar: search | dates (| from | to while Custom) | Filters (service, method, review in a panel).
         txtSearch.Borderless = True
         txtSearch.IconGlyph = Icons.Search
         txtSearch.PlaceholderText = "Search customer, invoice, transaction or reference no."
@@ -328,11 +331,19 @@ Public Class ucRevenue
         barFilters.AddSegment(cboDate, 200)
         barFilters.AddSegment(dtpFrom, 132)
         barFilters.AddSegment(dtpTo, 132)
-        For Each c In New RoundedDropDown() {cboService, cboMethod, cboReview}
-            barFilters.AddSegment(c, FitWidth96(c))
-        Next
+        barFilters.AddSegment(btnFilters, btnFilters.PreferredWidth96())
         barFilters.SetSegmentVisible(dtpFrom, False)
         barFilters.SetSegmentVisible(dtpTo, False)
+        btnFilters.AddFacet("Service", cboService)
+        btnFilters.AddFacet("Payment method", cboMethod)
+        btnFilters.AddFacet("Review", cboReview, "Unverified and likely-duplicate records don't count in any total until they are verified.")
+        btnFilters.ResetAction = AddressOf ResetFacets
+        tips.SetToolTip(btnFilters, "Service, payment method and review")
+        chipsActive.Bind(btnFilters)
+        AddHandler btnFilters.ActiveChanged, Sub(s, e) ArrangeCard()
+        For Each c In New RoundedDropDown() {cboService, cboMethod, cboReview}
+            c.Visible = False   ' state only; chosen in the Filters panel
+        Next
         SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Clear search and filters (This month)")
         AddHandler btnClear.Click, Sub(s, e) ClearFilters()
 
@@ -359,14 +370,11 @@ Public Class ucRevenue
         BuildActionMenu()
 
         BuildGrid()
-        card.Controls.AddRange(New Control() {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvRevenue})
+        card.Controls.AddRange(New Control() {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvRevenue,
+                                              cboService, cboMethod, cboReview})
         pnlPage.Controls.Add(card)
     End Sub
 
-    ''' <summary>Filter width (logical px) that fits its "All ..." label; longer choices ellipsize.</summary>
-    Private Shared Function FitWidth96(c As RoundedDropDown) As Integer
-        Return CInt(Math.Ceiling(c.PreferredWidthFor(c.Items(0)) / UiHelper.DpiScale)) + 4
-    End Function
 
     ''' <summary>Every row action. The More button shows it without Details / Verify (they have buttons).</summary>
     Private Sub BuildActionMenu()
@@ -479,11 +487,11 @@ Public Class ucRevenue
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inCard As Control() = {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, dgvRevenue}
+        Dim inCard As Control() = {swStatus, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvRevenue}
         For i As Integer = 0 To inCard.Length - 1
             inCard(i).TabIndex = i
         Next
-        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, cboService, cboMethod, cboReview}
+        Dim inBar As Control() = {txtSearch, cboDate, dtpFrom, dtpTo, btnFilters}
         For i As Integer = 0 To inBar.Length - 1
             inBar(i).TabIndex = i
         Next
@@ -672,8 +680,15 @@ Public Class ucRevenue
         If Not records Then barW = Math.Min(barW, barFilters.NaturalWidth())
         barFilters.Bounds = New Rectangle(pad, y, barW, fh)
         btnClear.Bounds = New Rectangle(barFilters.Right + Dpi(8), y + (fh - Dpi(ToolbarHeight96)) \ 2, clearW, Dpi(ToolbarHeight96))
+        ' Row 3 (records, only while filters are in use): removable chips.
+        chipsActive.Visible = records AndAlso chipsActive.HasChips
+        Dim below As Integer = barFilters.Bottom
+        If chipsActive.Visible Then
+            chipsActive.Bounds = New Rectangle(pad, barFilters.Bottom + Dpi(10), inner, FilterChip.PreferredHeight())
+            below = chipsActive.Bottom
+        End If
         If records Then
-            Dim gridTop As Integer = barFilters.Bottom + Dpi(14)
+            Dim gridTop As Integer = below + Dpi(14)
             Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
             dgvRevenue.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
         End If
@@ -741,7 +756,7 @@ Public Class ucRevenue
         If ShowBreakdowns Then
             Dim y As Integer = barFilters.Bottom + Dpi(10)
             Dim text As String = "Verified income only, " & RangeText() &
-                                 ". Breakdowns follow the dates; search, service, method and review apply to Records."
+                                 ". Breakdowns follow the dates; search and the other filters apply to Records."
             TextRenderer.DrawText(g, text, UiTheme.FontSmall, New Rectangle(pad, y, card.Width - pad * 2, FooterHeight), UiTheme.TextMuted, one)
             Return
         End If
@@ -1098,6 +1113,16 @@ Public Class ucRevenue
         Reload()
     End Sub
 
+    ''' <summary>Filters panel "Reset all" / "Clear filters": service, method and review back to All, one reload.</summary>
+    Private Sub ResetFacets()
+        _suppressFilterEvents = True
+        cboService.SelectedIndex = 0
+        cboMethod.SelectedIndex = 0
+        cboReview.SelectedIndex = 0
+        _suppressFilterEvents = False
+        Reload()
+    End Sub
+
     Private Sub ClearFilters()
         _suppressFilterEvents = True
         txtSearch.Clear()
@@ -1152,7 +1177,7 @@ Public Class ucRevenue
             t.Visible = breakdowns
         Next
         ' Breakdowns follow the dates only; the other filters are for the record list.
-        For Each c As Control In New Control() {txtSearch, cboService, cboMethod, cboReview}
+        For Each c As Control In New Control() {txtSearch, btnFilters}
             barFilters.SetSegmentVisible(c, Not breakdowns)
         Next
         PerformLayout()
