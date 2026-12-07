@@ -102,8 +102,8 @@ Public NotInheritable Class AppScreens
     ''' <summary>Build phase (docs/PHASES.md) that delivers the screen; 0 = already built.</summary>
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
-            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.FixedAssets, AppScreen.Reports : Return 0
-            Case AppScreen.Users, AppScreen.MyAccount : Return 8
+            Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.FixedAssets, AppScreen.Reports,
+                 AppScreen.Users, AppScreen.MyAccount : Return 0
             Case Else : Return 9
         End Select
     End Function

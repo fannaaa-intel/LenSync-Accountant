@@ -14,7 +14,8 @@ Imports MySql.Data.MySqlClient
 '   2. expense pesos traced: an Inventory purchase, an operating expense and a posted adjustment
 '   3. receivables per customer and payables per supplier from independent SQL (not the views) = views = dashboard
 '   4. last month's Income Statement = the raw verified rows added up here
-'   5. Staff are refused User Management, Settings and Journal Entries (and Financial Reports)
+'   5. Staff are refused User Management (real screen + repository since Phase 8), Settings and Journal Entries
+'      (and Financial Reports); they reach My Account
 '   6. unverified imports and likely duplicates are flagged on the dashboard (the only section that changes data:
 '      it runs Refresh from Billing / Inventory last)
 ' The IDs are printed so the doc can quote them. Exit code = failures.
@@ -309,14 +310,21 @@ Module GoalsTests
               adminOnly.All(Function(s) AppScreens.IsAdminOnly(s) AndAlso Not AppScreens.CanOpen(s)))
         Check("staff can open Dashboard, Income, Expenses and My Account",
               {AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.MyAccount}.All(Function(s) AppScreens.CanOpen(s)))
-        Dim placeholderOk As Boolean = True
-        For Each s In {AppScreen.Users, AppScreen.Settings}
-            Using p As New ucPlaceholder(s, Nothing, "Test")
-                Dim allowed As Boolean = CBool(GetType(ucPlaceholder).GetField("_allowed", BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(p))
-                If allowed Then placeholderOk = False
-            End Using
-        Next
-        Check("the Users and Settings screens (placeholders until Phase 8 / 9) re-check the role and show ""Administrators only""", placeholderOk)
+        Using p As New ucPlaceholder(AppScreen.Settings, Nothing, "Test")
+            Dim allowed As Boolean = CBool(GetType(ucPlaceholder).GetField("_allowed", BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(p))
+            Check("the Settings screen (placeholder until Phase 9) re-checks the role and shows ""Administrators only""", Not allowed)
+        End Using
+        Using um As New ucUserManagement(Nothing, "Test")
+            Check("the real User Management screen (Phase 8) re-checks the role: refused for staff", Not um.IsAllowed)
+        End Using
+        Dim umRefused As Boolean = False
+        Try
+            UserManagementRepository.LoadPage()
+        Catch ex As ActionRefusedException
+            umRefused = True
+        End Try
+        Check("…and its repository refuses staff too (UserManagementRepository.LoadPage)", umRefused)
+        Check("staff reach My Account (the real screen; their own row only)", AccountService.GetMyAccount().Id = staff.Id)
         Using rep As New ucFinancialReports(Nothing, "Test")
             Check("Financial Reports re-checks the role: refused for staff", Not rep.IsAllowed)
         End Using

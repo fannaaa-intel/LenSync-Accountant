@@ -1,4 +1,4 @@
-# Phase 4, 5, 6, 7, 7.5 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase75Tests.vb, GoalsTests.vb) rebuilds the TEST database from
+# Phase 4, 5, 6, 7, 7.5, 8 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase8Tests.vb, GoalsTests.vb) rebuilds the TEST database from
 # database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
 # it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
 # Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
@@ -6,7 +6,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'GoalsTests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'GoalsTests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -55,7 +55,7 @@ foreach ($suite in $Only) {
     & $vbc /nologo /target:exe /optionstrict- /out:"$bin\$suite.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
         /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll /r:System.Runtime.Serialization.dll `
         /r:"$bin\ClosedXML.dll" /r:"$bin\DocumentFormat.OpenXml.dll" /r:"$bin\DocumentFormat.OpenXml.Framework.dll" `
-        /r:"$bin\PdfSharp.dll" /r:"$bin\PdfSharp.Shared.dll" /r:"$netstandard" `
+        /r:"$bin\PdfSharp.dll" /r:"$bin\PdfSharp.Shared.dll" /r:"$bin\BCrypt-Net-Next.dll" /r:"$netstandard" `
         (Join-Path $here "$suite.vb") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "$suite compile failed" }
 }

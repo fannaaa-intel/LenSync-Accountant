@@ -15,6 +15,8 @@
 --   * Bill payments (expense_payments) are never edited or deleted, only verified or voided, and can't
 --     exceed the bill. Paid / balance / payment status are computed from them (v_expense_balances).
 --   * One active depreciation run per month; depreciation never goes past cost - salvage value.
+--   * Users are never hard-deleted (soft delete: is_deleted = 1), and the last active administrator
+--     can't be deactivated, suspended, demoted or deleted (migration 003).
 -- =====================================================================================================
 
 SET NAMES utf8mb4;
@@ -1301,6 +1303,28 @@ END$$
 CREATE TRIGGER trg_depline_bd BEFORE DELETE ON depreciation_run_lines FOR EACH ROW
 BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Depreciation lines are never deleted.';
+END$$
+
+-- ---------- users: never hard-deleted; always one active administrator (migration 003) ----------
+CREATE TRIGGER trg_users_bu BEFORE UPDATE ON users FOR EACH ROW
+BEGIN
+    IF OLD.role = 'Administrator' AND OLD.status = 'Active' AND OLD.is_deleted = 0
+       AND NOT (NEW.role = 'Administrator' AND NEW.status = 'Active' AND NEW.is_deleted = 0)
+       AND NOT EXISTS (SELECT 1 FROM users
+                       WHERE id <> OLD.id AND role = 'Administrator' AND status = 'Active' AND is_deleted = 0) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This is the only active administrator. Make another administrator active first.';
+    END IF;
+    IF NEW.is_deleted = 1 AND (NEW.deleted_at IS NULL OR NEW.deleted_by IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A deleted user needs deleted_by and deleted_at.';
+    END IF;
+    IF OLD.is_deleted = 1 AND NEW.is_deleted = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A deleted user cannot be restored. Add a new account instead.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_users_bd BEFORE DELETE ON users FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Users are never deleted. Deactivate or soft-delete the account instead.';
 END$$
 
 -- ---------- audit_log: append-only ----------

@@ -32,7 +32,7 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 | 6 | Only verified / posted reach reports; unverified flagged on the dashboard | **PASS** | Phase 7 §2, §7; GoalsTests §6 (new) |
 | 7 | Closed periods can't be changed by anyone | **PASS** (see note) | Phase 4 §3; Phase 5 §8; triggers |
 | 8 | No duplicate imports; duplicates flagged | **PASS** | Phase 4 §1–2, §6; Phase 5 §1 |
-| 9 | Staff can record but can't see Reports, Users, Settings | **PARTIAL**: refusal PASS; Users / Settings screens PENDING (Phase 8 / 9) | Phase 7 §14; GoalsTests §5 (new); Phase 4 §5, Phase 5 §2 |
+| 9 | Staff can record but can't see Reports, Users, Settings | **PARTIAL**: refusal PASS; Users re-checked with the real screen (Phase 8); Settings screen PENDING (Phase 9) | Phase 7 §14; Phase 8 §1; GoalsTests §5; Phase 4 §5, Phase 5 §2 |
 | 10 | Backup, restore and export | **PARTIAL**: export PASS; backup / restore PENDING (Phase 9) | Phase 6 (44 checks); Phase 7 export checks |
 | 11 | POS gap list written | **PASS** (both ADD NOW gaps done in Phase 7.5) | docs/ACCOUNTING_GAPS.md |
 
@@ -237,8 +237,11 @@ adjustment's default date is the expense's date when its period is open, otherwi
   (it is the first thing `frmMain.Navigate` checks), the sidebar adds those buttons only for admins
   (`frmMain`, `If Session.IsAdmin`), and the screen itself (`ucPlaceholder` until Phase 8 / 9) re-checks
   and shows "Administrators only". **Refusal PASS.**
-- **PENDING (Phase 8 / 9):** repeat with the real User Management and Settings screens and their
-  repository calls (as Phase 7 does for Reports).
+- **User Management: PASS (Phase 8, 2026-12-08).** The real screen replaced the placeholder. GoalsTests §5:
+  `ucUserManagement.IsAllowed` is false for staff, `UserManagementRepository.LoadPage` refuses them, and staff
+  reach My Account (their own row only). Phase 8 §1: all 15 repository calls refuse staff with nothing changed,
+  and the screen's exports are admin-only (`RequiresAdmin`, `SourceTable`).
+- **PENDING (Phase 9):** repeat with the real Settings screen and its repository calls.
 
 ## 10. Backup, restore, export
 

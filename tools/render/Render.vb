@@ -30,6 +30,11 @@ Imports LenSyncAccounting
 '   depreciation[:ahead=<months>]                                    Post depreciation dialog, as if today were <months> later
 '   asset:<FA no.>[:<tab 0-2>]                                       Fixed asset details dialog
 '   dispose:<FA no.>                                                 Dispose dialog
+'   users[:tab=<Users|Security|Activity>][:status=<filter index>][:user=<username>][:actions][:menu]
+'                                                                    User Management (admin); actions = the row's Actions menu
+'   account                                                          My Account (any role)
+'   usereditor:<Add|Edit|View>[:<username>]                          Add / Edit / View user dialog
+'   resetpw:<username>                                               Reset password dialog
 '   screen:<AppScreen>                                               any other screen (placeholders)
 ' Flags on income / expenses / journal: panel (Filters panel open), menu (Export menu open).
 Module Render
@@ -223,6 +228,38 @@ Module Render
                     Dim dlg As New frmDisposeAsset(a)
                     ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
                 End If
+            Case "users"
+                _main.Navigate(AppScreen.Users, Nothing)
+                Dim um As ucUserManagement = TryCast(_main.CurrentView, ucUserManagement)
+                If um Is Nothing Then Fail("User Management did not open")
+                AddHandler um.DataLoaded, AddressOf UsersLoaded
+            Case "account"
+                _main.Navigate(AppScreen.MyAccount, Nothing)
+                Dim acc As ucMyAccount = TryCast(_main.CurrentView, ucMyAccount)
+                If acc Is Nothing Then Fail("My Account did not open")
+                AddHandler acc.DataLoaded,
+                    Sub()
+                        Console.WriteLine($"my account: {acc.Account?.Username} {acc.Account?.Role} {acc.Account?.Status}")
+                        Later(Sub()
+                                  Application.DoEvents()
+                                  CaptureStage()
+                              End Sub)
+                    End Sub
+            Case "usereditor"
+                Dim mode As UserEditorMode = DirectCast([Enum].Parse(GetType(UserEditorMode), Part(1)), UserEditorMode)
+                Dim uid As Integer = 0
+                If mode <> UserEditorMode.Add Then
+                    Dim u As User = UserRepository.GetByUsername(Part(2))
+                    If u Is Nothing Then Fail("no user " & Part(2))
+                    uid = u.Id
+                End If
+                Dim dlg As New frmUserEditor(mode, uid)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.DataLoaded, h)
+            Case "resetpw"
+                Dim u As User = UserRepository.GetByUsername(Part(1))
+                If u Is Nothing Then Fail("no user " & Part(1))
+                Dim dlg As New frmResetUserPassword(UserManagementRepository.GetUser(u.Id))
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
             Case "screen"
                 Later(Sub()
                           StartMessageCloser()
@@ -233,6 +270,46 @@ Module Render
             Case Else
                 Fail("unknown target " & _target(0))
         End Select
+    End Sub
+
+    Private _usersStage As Integer
+
+    ''' <summary>users: list loaded → (tab switch → its data loaded) → filters → capture.</summary>
+    Private Sub UsersLoaded(sender As Object, e As EventArgs)
+        Dim um As ucUserManagement = DirectCast(sender, ucUserManagement)
+        RemoveHandler um.DataLoaded, AddressOf UsersLoaded
+        Console.WriteLine($"users={um.Data?.Users.Count} total={um.Data?.Total} active={um.Data?.CountStatus("Active")} pending={um.Data?.CountStatus("Pending")} locked={um.Data?.Locked} sessions={um.Data?.ActiveSessions.Count}")
+        Dim status As String = Flag("status")
+        If status IsNot Nothing Then um.ShowStatus(Integer.Parse(status))
+        Dim pick As String = Flag("user")
+        If pick IsNot Nothing AndAlso Not um.SelectUser(pick) Then Fail("no user row " & pick)
+        Dim tabText As String = Flag("tab")
+        Dim tab As ucUserManagement.Tab = If(tabText Is Nothing, ucUserManagement.Tab.Users,
+                                            DirectCast([Enum].Parse(GetType(ucUserManagement.Tab), tabText), ucUserManagement.Tab))
+        Dim capture As Action =
+            Sub()
+                Later(Sub()
+                          Application.DoEvents()
+                          If tab = ucUserManagement.Tab.Activity Then Console.WriteLine($"  activity rows={um.AuditRows.Count}")
+                          If HasFlag("actions") Then
+                              Using bmp As New Bitmap(_stage.Width, _stage.Height)
+                                  _stage.DrawToBitmap(bmp, New Rectangle(0, 0, bmp.Width, bmp.Height))
+                                  DrawMenu(bmp, um.ActionsMenu, um.ActionsButton)
+                                  bmp.Save(_out, ImageFormat.Png)
+                              End Using
+                              Console.WriteLine($"saved {_out} ({_stage.Width}x{_stage.Height})")
+                              Finish()
+                          Else
+                              CaptureStage()
+                          End If
+                      End Sub, 900)
+            End Sub
+        If tab <> ucUserManagement.Tab.Users Then
+            AddHandler um.TabLoaded, Sub() If um.CurrentTab = tab Then capture()
+            um.CurrentTab = tab
+        Else
+            capture()
+        End If
     End Sub
 
     Private Sub IncomeLoaded(sender As Object, e As EventArgs)
@@ -503,9 +580,12 @@ Module Render
         Dim menuProp As PropertyInfo = view.GetType().GetProperty("ExportMenu")
         Dim btnProp As PropertyInfo = view.GetType().GetProperty("ExportButton")
         If menuProp Is Nothing OrElse btnProp Is Nothing Then Fail("screen has no Export menu")
-        Dim menu As ContextMenuStrip = DirectCast(menuProp.GetValue(view), ContextMenuStrip)
-        Dim btn As Control = DirectCast(btnProp.GetValue(view), Control)
-        If Not btn.Visible Then Fail("Export button is hidden")
+        DrawMenu(bmp, DirectCast(menuProp.GetValue(view), ContextMenuStrip), DirectCast(btnProp.GetValue(view), Control))
+    End Sub
+
+    ''' <summary>Opens a drop-down menu under its button and draws it into the screenshot.</summary>
+    Private Sub DrawMenu(bmp As Bitmap, menu As ContextMenuStrip, btn As Control)
+        If Not btn.Visible Then Fail("menu button is hidden")
         ThemedMenu.ShowBelow(menu, btn)
         Application.DoEvents()
         Dim pos As Point = _stage.PointToClient(btn.PointToScreen(Point.Empty))

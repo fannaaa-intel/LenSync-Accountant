@@ -179,6 +179,7 @@
     <Compile Include="Models\RevenueModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
     <Compile Include="Models\User.vb" />
+    <Compile Include="Models\UserModels.vb" />
 
     <!-- Data -->
     <Compile Include="Data\AccountingPeriods.vb" />
@@ -186,6 +187,7 @@
     <Compile Include="Data\Db.vb" />
     <Compile Include="Data\ExpenseRepository.vb" />
     <Compile Include="Data\FixedAssetRepository.vb" />
+    <Compile Include="Data\UserManagementRepository.vb" />
     <Compile Include="Data\JournalRepository.vb" />
     <Compile Include="Data\ReportRules.vb" />
     <Compile Include="Data\RevenueRepository.vb" />
@@ -196,6 +198,7 @@
 
     <!-- Services -->
     <Compile Include="Services\AttachmentService.vb" />
+    <Compile Include="Services\AccountService.vb" />
     <Compile Include="Services\AuditService.vb" />
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\EmailService.vb" />
@@ -293,6 +296,20 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="Forms\Revenue\frmRevenueDetails.vb">
+      <SubType>Form</SubType>
+    </Compile>
+
+    <!-- User management and My Account (Phase 8) -->
+    <Compile Include="Forms\Users\ucUserManagement.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Users\ucMyAccount.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Users\frmUserEditor.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Users\frmResetUserPassword.vb">
       <SubType>Form</SubType>
     </Compile>
 

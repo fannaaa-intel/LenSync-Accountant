@@ -21,6 +21,7 @@
 --
 -- Logins:  admin / Admin@123  (Administrator, must change the password at first login)
 --          staff1 / Staff@123, staff2 / Staff@123  (Staff)
+--          staff3 / Staff@123  (Staff sign-up still Pending: can't log in until an administrator approves it)
 -- =====================================================================================================
 
 SET NAMES utf8mb4;
@@ -763,6 +764,48 @@ SET status = 'Closed', closed_by = @admin,
     closed_at = TIMESTAMP(LAST_DAY(start_date) + INTERVAL 5 DAY, '17:00:00'),
     notes = 'Closed after month-end review (sample data)'
 WHERE start_date = CAST(DATE_FORMAT(CURDATE() - INTERVAL 3 MONTH, '%Y-%m-01') AS DATE);
+
+-- -----------------------------------------------------------------------------------------------------
+-- 14b. User Management samples (Phase 8): a sign-up waiting for approval (with its notification and
+--      audit row), a week of log-in history (two wrong passwords for staff2, an unknown username) and
+--      one session still open on the front-desk PC.
+-- -----------------------------------------------------------------------------------------------------
+INSERT INTO users (id, full_name, username, email, contact_no, password_hash, role, status,
+                   must_change_password, password_changed_at, terms_accepted_at, created_by, created_at) VALUES
+(4, 'Andrea Cruz', 'staff3', 'staff3@example.com', '09171230003',
+    '$2a$11$xV4Hw/DN6GuDUOTbSjr/.u/YpkL9MOI0BaEdFsRtJXmLs/delizVu',
+    'Staff', 'Pending', 0, NOW() - INTERVAL 2 DAY, NOW() - INTERVAL 2 DAY, NULL, NOW() - INTERVAL 2 DAY);
+
+INSERT INTO audit_log (user_id, username, action, table_name, record_id, new_values, description, machine_name, created_at)
+VALUES (4, 'staff3', 'Sign Up', 'users', 4,
+        '{"full_name":"Andrea Cruz","username":"staff3","email":"staff3@example.com","role":"Staff","status":"Pending"}',
+        'Self sign-up, waiting for approval', 'FRONT-DESK-PC', NOW() - INTERVAL 2 DAY);
+
+INSERT INTO notifications (notification_type, title, message, related_table, related_id, target_role, dedupe_key, created_at)
+VALUES ('System', 'New account waiting for approval', 'Andrea Cruz (staff3) signed up and needs an administrator''s approval.',
+        'users', 4, 'Administrator', 'signup:4', NOW() - INTERVAL 2 DAY);
+
+INSERT INTO user_sessions (id, user_id, session_token, machine_name, started_at, last_activity_at, ended_at, end_reason) VALUES
+(1, @admin,  SHA2('seed-session-1', 256), 'OWNER-LAPTOP',  NOW() - INTERVAL 6 DAY - INTERVAL 3 HOUR, NOW() - INTERVAL 6 DAY - INTERVAL 1 HOUR, NOW() - INTERVAL 6 DAY - INTERVAL 1 HOUR, 'Logout'),
+(2, @staff1, SHA2('seed-session-2', 256), 'FRONT-DESK-PC', NOW() - INTERVAL 3 DAY - INTERVAL 8 HOUR, NOW() - INTERVAL 3 DAY - INTERVAL 2 HOUR, NOW() - INTERVAL 3 DAY - INTERVAL 2 HOUR, 'Auto Logout'),
+(3, @staff2, SHA2('seed-session-3', 256), 'EDITING-PC',    NOW() - INTERVAL 1 DAY - INTERVAL 5 HOUR, NOW() - INTERVAL 1 DAY - INTERVAL 1 HOUR, NOW() - INTERVAL 1 DAY - INTERVAL 1 HOUR, 'Logout'),
+(4, @staff1, SHA2('seed-session-4', 256), 'FRONT-DESK-PC', NOW() - INTERVAL 2 HOUR,                    NOW() - INTERVAL 5 MINUTE,              NULL, NULL);
+
+INSERT INTO login_history (user_id, username, event_type, session_id, machine_name, details, occurred_at) VALUES
+(@admin,  'admin',   'Login',        1, 'OWNER-LAPTOP',  NULL,                      NOW() - INTERVAL 6 DAY - INTERVAL 3 HOUR),
+(@admin,  'admin',   'Logout',       1, 'OWNER-LAPTOP',  NULL,                      NOW() - INTERVAL 6 DAY - INTERVAL 1 HOUR),
+(@staff1, 'staff1',  'Login',        2, 'FRONT-DESK-PC', NULL,                      NOW() - INTERVAL 3 DAY - INTERVAL 8 HOUR),
+(@staff1, 'staff1',  'Auto Logout',  2, 'FRONT-DESK-PC', NULL,                      NOW() - INTERVAL 3 DAY - INTERVAL 2 HOUR),
+(NULL,    'staf2',   'Failed Login', NULL, 'EDITING-PC', 'Unknown username',        NOW() - INTERVAL 1 DAY - INTERVAL 6 HOUR),
+(@staff2, 'staff2',  'Failed Login', NULL, 'EDITING-PC', 'Wrong password (1 of 5)', NOW() - INTERVAL 1 DAY - INTERVAL 6 HOUR + INTERVAL 1 MINUTE),
+(@staff2, 'staff2',  'Login',        3, 'EDITING-PC',    NULL,                      NOW() - INTERVAL 1 DAY - INTERVAL 5 HOUR),
+(@staff2, 'staff2',  'Logout',       3, 'EDITING-PC',    NULL,                      NOW() - INTERVAL 1 DAY - INTERVAL 1 HOUR),
+(@staff2, 'staff2',  'Failed Login', NULL, 'EDITING-PC', 'Wrong password (1 of 5)', NOW() - INTERVAL 3 HOUR),
+(@staff1, 'staff1',  'Login',        4, 'FRONT-DESK-PC', NULL,                      NOW() - INTERVAL 2 HOUR);
+
+UPDATE users SET last_login_at = NOW() - INTERVAL 6 DAY - INTERVAL 3 HOUR WHERE id = @admin;
+UPDATE users SET last_login_at = NOW() - INTERVAL 2 HOUR WHERE id = @staff1;
+UPDATE users SET last_login_at = NOW() - INTERVAL 1 DAY - INTERVAL 5 HOUR, failed_login_attempts = 1 WHERE id = @staff2;
 
 -- -----------------------------------------------------------------------------------------------------
 -- 15. Audit trail entry for the seed itself

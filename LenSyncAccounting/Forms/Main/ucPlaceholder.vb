@@ -13,9 +13,12 @@ Public Class ucPlaceholder
     Private ReadOnly _allowed As Boolean
     Private ReadOnly card As New RoundedPanel()
     Private ReadOnly btnBack As New RoundedButton()
+    Private ReadOnly btnAccount As New RoundedButton()
 
     ''' <summary>Raised by "Back to Dashboard".</summary>
     Public Event BackRequested As EventHandler
+    ''' <summary>Raised by "Open My Account" (Settings only: the administrator's way to My Account until Phase 9).</summary>
+    Public Event MyAccountRequested As EventHandler
 
     Public Sub New(screen As AppScreen, context As String, studioName As String)
         _screen = screen
@@ -35,6 +38,11 @@ Public Class ucPlaceholder
         btnBack.ButtonStyle = RoundedButtonStyle.Primary
         AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
         card.Controls.Add(btnBack)
+        btnAccount.Text = "Open My Account"
+        btnAccount.ButtonStyle = RoundedButtonStyle.Secondary
+        btnAccount.Visible = _allowed AndAlso screen = AppScreen.Settings
+        AddHandler btnAccount.Click, Sub(s, e) RaiseEvent MyAccountRequested(Me, EventArgs.Empty)
+        card.Controls.Add(btnAccount)
         Controls.Add(card)
         ResumeLayout(False)
     End Sub
@@ -52,6 +60,7 @@ Public Class ucPlaceholder
                        "Ask the administrator if you need something from this screen."
             End If
             Dim text As String = $"This screen is built in Phase {AppScreens.Phase(_screen)}. " & AppScreens.Description(_screen)
+            If _screen = AppScreen.Settings Then text &= " Your own profile and password are in My Account."
             If _context.Length > 0 Then text &= Environment.NewLine & Environment.NewLine & "You opened it from: " & _context & "."
             Return text
         End Get
@@ -69,6 +78,7 @@ Public Class ucPlaceholder
         Dim iconH As Integer = UiHelper.Dpi(48)
         Dim y As Integer = pad + iconH + UiHelper.Dpi(16) + UiTheme.FontHeading.Height + UiHelper.Dpi(10) + bodyH + UiHelper.Dpi(24)
         btnBack.Bounds = New Rectangle(pad, y, UiHelper.Dpi(180), UiHelper.Dpi(42))
+        btnAccount.Bounds = New Rectangle(btnBack.Right + UiHelper.Dpi(10), y, UiHelper.Dpi(170), UiHelper.Dpi(42))
         card.Size = New Size(cw, btnBack.Bottom + pad)
         Dim top As Integer = UiHelper.Dpi(24) + HeaderHeight
         card.Location = New Point(Math.Max(UiHelper.Dpi(24), (ClientSize.Width - cw) \ 2),

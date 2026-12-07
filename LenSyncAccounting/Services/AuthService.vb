@@ -11,6 +11,11 @@ Public Enum LogoutKind
     AutoLogout
     ''' <summary>The user backed out of the forced first-login password change.</summary>
     DeclinedPasswordChange
+    ''' <summary>
+    ''' An administrator ended the session, or changed the account (deactivated, suspended, deleted, new role,
+    ''' password reset) while it was logged in. The session row was already closed by User Management.
+    ''' </summary>
+    EndedByAdmin
 End Enum
 
 ''' <summary>
@@ -158,11 +163,20 @@ Public NotInheritable Class AuthService
                 eventType = SecurityRepository.LoginEvents.AutoLogout
             Case LogoutKind.DeclinedPasswordChange
                 details = "Left the first log-in password change"
+            Case LogoutKind.EndedByAdmin
+                ' Usually already ended (with a "Session Ended" row) by User Management; a role change leaves it
+                ' open, so close it here.
+                endReason = SecurityRepository.SessionEndReasons.EndedByAdmin
+                eventType = SecurityRepository.LoginEvents.SessionEnded
+                details = "Logged out on this PC: the account was changed by an administrator"
         End Select
 
         Try
-            SecurityRepository.EndSession(sessionId, endReason)
-            SecurityRepository.AddLoginEvent(user.Id, user.Username, eventType, sessionId, details)
+            Dim closedHere As Boolean = SecurityRepository.EndSession(sessionId, endReason)
+            ' Ended by an administrator: their "Session Ended" row is already there.
+            If closedHere OrElse kind <> LogoutKind.EndedByAdmin Then
+                SecurityRepository.AddLoginEvent(user.Id, user.Username, eventType, sessionId, details)
+            End If
             AppLog.Info($"{user.Username} logged out ({endReason}).")
         Catch ex As Exception
             AppLog.Error($"Could not record the logout of {user.Username}.", ex)
@@ -358,7 +372,7 @@ Public NotInheritable Class AuthService
 
 #Region "Hashing"
 
-    Private Shared Function HashPassword(password As String) As String
+    Friend Shared Function HashPassword(password As String) As String
         Return Global.BCrypt.Net.BCrypt.HashPassword(password, PasswordWorkFactor)
     End Function
 
@@ -366,7 +380,7 @@ Public NotInheritable Class AuthService
         Return Global.BCrypt.Net.BCrypt.HashPassword(code, CodeWorkFactor)
     End Function
 
-    Private Shared Function VerifyPassword(password As String, hash As String) As Boolean
+    Friend Shared Function VerifyPassword(password As String, hash As String) As Boolean
         If String.IsNullOrEmpty(password) OrElse String.IsNullOrEmpty(hash) Then Return False
         Try
             Return Global.BCrypt.Net.BCrypt.Verify(password, hash)

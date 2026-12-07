@@ -81,16 +81,17 @@ Public NotInheritable Class SecurityRepository
         End Using
     End Function
 
-    Public Shared Sub EndSession(sessionId As Integer, reason As String)
+    ''' <summary>Closes the session if it is still open. Returns False when it had already ended.</summary>
+    Public Shared Function EndSession(sessionId As Integer, reason As String) As Boolean
         Using conn = Db.GetConnection()
             Using cmd As New MySqlCommand(
                 "UPDATE user_sessions SET ended_at = NOW(), end_reason = @r WHERE id = @id AND ended_at IS NULL", conn)
                 cmd.Parameters.AddWithValue("@r", reason)
                 cmd.Parameters.AddWithValue("@id", sessionId)
-                cmd.ExecuteNonQuery()
+                Return cmd.ExecuteNonQuery() > 0
             End Using
         End Using
-    End Sub
+    End Function
 
     Public Shared Sub TouchSession(sessionId As Integer)
         Using conn = Db.GetConnection()
@@ -100,6 +101,35 @@ Public NotInheritable Class SecurityRepository
             End Using
         End Using
     End Sub
+
+    ''' <summary>
+    ''' The session watcher's check (frmMain, every 30 s): stamps last_activity_at and reads whether the session was
+    ''' ended (e.g. by an administrator) and the account's status / role / deleted flag now.
+    ''' </summary>
+    Public Shared Function CheckSession(sessionId As Integer) As SessionState
+        Const sql As String =
+            "SELECT s.ended_at, COALESCE(s.end_reason, '') AS end_reason, u.status, u.role, u.is_deleted " &
+            "FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = @id"
+        Using conn = Db.GetConnection()
+            Using cmd As New MySqlCommand("UPDATE user_sessions SET last_activity_at = NOW() WHERE id = @id AND ended_at IS NULL", conn)
+                cmd.Parameters.AddWithValue("@id", sessionId)
+                cmd.ExecuteNonQuery()
+            End Using
+            Using cmd As New MySqlCommand(sql, conn)
+                cmd.Parameters.AddWithValue("@id", sessionId)
+                Using r = cmd.ExecuteReader()
+                    If Not r.Read() Then Return New SessionState()
+                    Return New SessionState With {
+                        .Exists = True,
+                        .Ended = Not r.IsDBNull(0),
+                        .EndReason = r.GetString("end_reason"),
+                        .UserStatus = r.GetString("status"),
+                        .UserRole = r.GetString("role"),
+                        .UserDeleted = r.GetBoolean("is_deleted")}
+                End Using
+            End Using
+        End Using
+    End Function
 
 #End Region
 

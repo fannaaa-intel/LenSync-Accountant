@@ -20,6 +20,9 @@ Public Class frmMain
     Private ReadOnly avatar As New AvatarBadge()
     Private ReadOnly tips As New ToolTip()
     Private ReadOnly idle As New IdleWatcher()
+    ''' <summary>Checks the session every 30 s: an administrator may have ended it or changed the account.</summary>
+    Private ReadOnly sessionWatch As New Timer With {.Interval = 30000}
+    Private _checkingSession As Boolean
 
     Private _dashboard As ucDashboard
     Private _current As Control
@@ -70,6 +73,7 @@ Public Class frmMain
         Controls.Add(pnlContent)
         Controls.Add(pnlSidebar)
         AddHandler idle.TimedOut, AddressOf OnIdleTimeout
+        AddHandler sessionWatch.Tick, AddressOf CheckSession
         ResumeLayout(False)
         Navigate(AppScreen.Dashboard)
     End Sub
@@ -188,9 +192,20 @@ Public Class frmMain
             Dim reports As New ucFinancialReports(context, _studioName)
             AddHandler reports.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = reports
+        ElseIf screen = AppScreen.Users Then
+            If TypeOf _current Is ucUserManagement AndAlso String.IsNullOrEmpty(context) Then Return
+            Dim users As New ucUserManagement(context, _studioName)
+            AddHandler users.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            view = users
+        ElseIf screen = AppScreen.MyAccount Then
+            If TypeOf _current Is ucMyAccount Then Return
+            Dim account As New ucMyAccount(_studioName)
+            AddHandler account.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            view = account
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)
             AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            AddHandler placeholder.MyAccountRequested, Sub(s, e) Navigate(AppScreen.MyAccount)
             view = placeholder
         End If
 
@@ -215,7 +230,9 @@ Public Class frmMain
 
         _currentScreen = screen
         ' Journal Entries and Fixed Assets have no sidebar button: they are opened from Expenses, so Expenses stays lit.
+        ' The administrator reaches My Account from Settings, so Settings stays lit.
         Dim lit As AppScreen = If(screen = AppScreen.JournalEntries OrElse screen = AppScreen.FixedAssets, AppScreen.Expenses, screen)
+        If screen = AppScreen.MyAccount AndAlso Not navButtons.ContainsKey(AppScreen.MyAccount) Then lit = AppScreen.Settings
         For Each kv In navButtons
             kv.Value.IsActive = kv.Key = lit
         Next
@@ -229,6 +246,7 @@ Public Class frmMain
     Protected Overrides Async Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
         idle.Start()
+        If Session.SessionId <> 0 Then sessionWatch.Start()
         Dim s As StudioSettings = Await Task.Run(Function() AuthService.GetSettingsOrDefaults())
         s.Logo?.Dispose()
         If IsDisposed Then Return
@@ -247,6 +265,31 @@ Public Class frmMain
         FinishLogout(LogoutKind.UserLogout)
     End Sub
 
+    ''' <summary>
+    ''' Session watcher: stamps the session's last activity and logs this PC out when an administrator ended the
+    ''' session or deactivated, suspended, deleted or re-roled the account (User Management).
+    ''' </summary>
+    Private Async Sub CheckSession(sender As Object, e As EventArgs)
+        If _checkingSession OrElse _loggingOut OrElse LoggedOut OrElse Not Session.IsLoggedIn OrElse Session.SessionId = 0 Then Return
+        _checkingSession = True
+        Dim sid As Integer = Session.SessionId
+        Dim role As String = Session.CurrentUser.Role
+        Dim state As SessionState = Nothing
+        Try
+            state = Await Task.Run(Function() SecurityRepository.CheckSession(sid))
+        Catch ex As Exception
+            ' The database may be briefly unreachable: try again next time.
+            AppLog.Warn("Session check failed: " & ex.Message)
+        End Try
+        _checkingSession = False
+        If state Is Nothing OrElse IsDisposed OrElse _loggingOut OrElse Not state.MustLogOut(role) Then Return
+        AppLog.Info($"Session {sid} was ended or the account was changed by an administrator: logging out.")
+        For Each f As Form In Application.OpenForms.Cast(Of Form)().ToList()
+            If f IsNot Me AndAlso f.Modal Then f.Close()
+        Next
+        BeginInvoke(New Action(Sub() FinishLogout(LogoutKind.EndedByAdmin)))
+    End Sub
+
     Private Sub OnIdleTimeout(sender As Object, e As EventArgs)
         If _loggingOut OrElse LoggedOut Then Return
         AppLog.Info($"No activity for {idle.Minutes} minutes: logging out.")
@@ -262,6 +305,7 @@ Public Class frmMain
         If _loggingOut OrElse IsDisposed Then Return
         _loggingOut = True
         idle.Stop()
+        sessionWatch.Stop()
         UseWaitCursor = True
         Await Task.Run(Sub() AuthService.Logout(kind))
         LogoutReason = kind
@@ -271,6 +315,7 @@ Public Class frmMain
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         idle.Stop()
+        sessionWatch.Stop()
         ' Closed with the X (or Windows shutting down) while still logged in: record the session end.
         If Not LoggedOut Then AuthService.Logout(LogoutKind.AppClosed)
         MyBase.OnFormClosed(e)
@@ -279,6 +324,7 @@ Public Class frmMain
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
             idle.Dispose()
+            sessionWatch.Dispose()
             tips.Dispose()
         End If
         MyBase.Dispose(disposing)

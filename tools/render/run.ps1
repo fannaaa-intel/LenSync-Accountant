@@ -122,7 +122,29 @@ $jobs = @(
     @('admin_dlg_depreciation_done', 'admin',  1366, 697,  'depreciation'),
     @('admin_dlg_asset',             'admin',  1366, 697,  'asset:FA-000001:0'),
     @('admin_dlg_asset_schedule',    'admin',  1920, 1001, 'asset:FA-000001:1'),
-    @('admin_dlg_dispose',           'admin',  1366, 697,  'dispose:FA-000001')
+    @('admin_dlg_dispose',           'admin',  1366, 697,  'dispose:FA-000001'),
+    # Phase 8: User Management (admin) and My Account (both roles)
+    @('admin_1366_users',            'admin',  1366, 697,  'users'),
+    @('admin_1920_users',            'admin',  1920, 1001, 'users'),
+    @('admin_1366_users_pending',    'admin',  1366, 697,  'users:user=staff3'),
+    @('admin_1366_users_actions',    'admin',  1366, 697,  'users:user=staff2:actions'),
+    @('admin_1366_users_export',     'admin',  1366, 697,  'users:menu'),
+    @('admin_1366_users_security',   'admin',  1366, 697,  'users:tab=Security'),
+    @('admin_1920_users_security',   'admin',  1920, 1001, 'users:tab=Security'),
+    @('admin_1366_users_activity',   'admin',  1366, 697,  'users:tab=Activity'),
+    @('admin_1920_users_activity',   'admin',  1920, 1001, 'users:tab=Activity'),
+    @('staff_1366_users_refused',    'staff1', 1366, 697,  'screen:Users'),
+    @('staff_1920_users_refused',    'staff1', 1920, 1001, 'screen:Users'),
+    @('staff_1366_account',          'staff1', 1366, 697,  'account'),
+    @('staff_1920_account',          'staff1', 1920, 1001, 'account'),
+    @('admin_1366_account',          'admin',  1366, 697,  'account'),
+    @('admin_1920_account',          'admin',  1920, 1001, 'account'),
+    @('admin_1366_settings_account', 'admin',  1366, 697,  'screen:Settings'),
+    @('admin_dlg_user_add',          'admin',  1366, 697,  'usereditor:Add'),
+    @('admin_dlg_user_edit',         'admin',  1366, 697,  'usereditor:Edit:staff1'),
+    @('admin_dlg_user_view',         'admin',  1366, 697,  'usereditor:View:staff2'),
+    @('admin_1920_dlg_user_view',    'admin',  1920, 1001, 'usereditor:View:staff2'),
+    @('admin_dlg_resetpw',           'admin',  1366, 697,  'resetpw:staff2')
 )
 $failed = 0
 foreach ($j in $jobs) {

@@ -363,18 +363,43 @@ The two ADD NOW gaps from the Accounting goals check (`docs/ACCOUNTING_GAPS.md`)
       (`tools/render/run.ps1`: assets, payment, capitalise, depreciation, asset, dispose, expdetails:Payments jobs)
 
 ## Phase 8 — User Management (Admin only) + My Account (Staff)
-- [ ] User list + counts (Total / Active / Pending), search, filter by role/status
-- [ ] Add / Edit / View / Delete user
+- [x] User list + counts (Total / Active / Pending), search, filter by role/status
+      _(`Forms/Users/ucUserManagement.vb`, tab "Registered users": KPI tiles Total / Active / Pending approval /
+      Locked (Pending and Locked are clickable filters); search by name, username, email or USR-id; role filter;
+      status filter Active / Pending / Inactive / Suspended / Locked / Deleted. Data from
+      `Data/UserManagementRepository.vb`, which re-checks `Session.IsAdmin` on every call AND that the acting
+      account is still an active administrator in the database)_
+- [x] Add / Edit / View / Delete user
       **Note:** "Delete user" = deactivate / soft delete (`status = 'Inactive'` and/or `is_deleted = 1`
       with `deleted_by` / `deleted_at`), **never** a hard `DELETE`: `audit_log`, `login_history`,
       `user_sessions`, `password_resets` and every transaction reference `users.id`.
-- [ ] Approve, Activate, Deactivate, Suspend, Unlock, Reset Password
+      _(`frmUserEditor` (card dialog, mockup fields) for Add / Edit / View; Add sets a generated temporary
+      password (can be replaced) with `must_change_password = 1`, shown once and copied to the clipboard.
+      Delete = `is_deleted = 1`, `deleted_by`, `deleted_at`, status Inactive, open sessions ended; username and
+      email stay taken. Migration 003: `trg_users_bd` refuses a hard DELETE, `trg_users_bu` refuses un-deleting)_
+- [x] Approve, Activate, Deactivate, Suspend, Unlock, Reset Password
       _(Approve = Pending accounts from Sign up; Phase 2 already adds a notification for each one.
       Unlock clears `is_locked`, `locked_at`, `failed_login_attempts`. An admin reset should set a
       temporary password with `must_change_password = 1`; the login already enforces it)_
-- [ ] Login & security: last login, history, failed attempts, locked accounts, active sessions, end session
-- [ ] Activity log viewer (search by user, activity, date)
-- [ ] My Account: staff edits own profile and changes own password
+      _(Done: Approve also marks the sign-up notification read. Deactivate / Suspend (reason required) / Reset
+      password end the user's open sessions. Reset (`frmResetUserPassword`) also unlocks. **Last administrator:**
+      the admin can't deactivate, suspend, demote, delete or reset their own account, and nothing may leave the
+      studio without an active administrator: app check + `trg_users_bu` (migration 003))_
+- [x] Login & security: last login, history, failed attempts, locked accounts, active sessions, end session
+      _(tab "Login & security": open sessions with End session; login history by text, event and dates;
+      emailed reset-code requests (never the code). Last login, failed tries and locks are columns in the Users
+      list. **End session works across PCs:** frmMain checks its session every 30 s
+      (`SecurityRepository.CheckSession`, also stamps last activity) and logs out with a message when the session
+      was ended or the account was deactivated / suspended / deleted / given another role)_
+- [x] Activity log viewer (search by user, activity, date)
+      _(tab "Activity log": user, activity, date range and text over audit_log, newest 2,000; the selected row's
+      old → new values field by field. Export to Excel / PDF and Print (also users list and login history)
+      through ExportService + ExportUi with `RequiresAdmin` and `SourceTable` set; each export is audited)_
+- [x] My Account: staff edits own profile and changes own password
+      _(`ucMyAccount` via `Services/AccountService.vb`: full name, email, contact (username / role read-only);
+      change password needs the current one, the sign-up password rules, confirmation, differs from the current;
+      BCrypt. Staff: sidebar; Admin: Settings › "Open My Account" until Phase 9. Tests: `tools/tests/Phase8Tests.vb`,
+      evidence in `docs/TESTS_PHASE8.md`)_
 
 ## Phase 9 — Settings (Admin only)
 - [ ] General: studio name, address, contact, logo, date/time format
@@ -422,7 +447,8 @@ read only). Compare it with LenSync and list anything it does that LenSync is mi
 - [x] No duplicate imports; duplicates are flagged
 - [ ] Staff can record but cannot see Financial Reports, Users or Settings
       _(first pass: recording and the refusal PASS (Reports: Phase 7 §14; Users / Settings / Journal: GoalsTests §5).
-      PENDING Phase 8 / 9: re-check with the real User Management and Settings screens)_
+      Phase 8: re-checked with the real User Management screen and its repository (GoalsTests §5, Phase 8 §1).
+      PENDING Phase 9: the same for the real Settings screen)_
 - [ ] Data can be backed up, restored and exported (Excel/PDF)
       _(first pass: export PASS (Phase 6, Phase 7 §13). PENDING Phase 9: backup and a tested restore)_
 - [x] Gap list from the POS Paint Store comparison written to `docs/ACCOUNTING_GAPS.md`,

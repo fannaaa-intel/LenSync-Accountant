@@ -101,26 +101,44 @@ Public Class frmCardDialog
     ''' <summary>Two caption + input fields side by side, as one row (halves of the content width).</summary>
     Protected Sub AddFieldPair(caption1 As String, box1 As RoundedTextBox, caption2 As String, box2 As RoundedTextBox,
                                Optional gapAfter96 As Integer = 14)
+        AddControlPair(caption1, box1, caption2, box2, gapAfter96)
+    End Sub
+
+    ''' <summary>
+    ''' Two caption + control fields side by side (any 40 px control: text boxes, drop-downs...). A caption of Nothing
+    ''' leaves that half empty. Returns the row's host panel.
+    ''' </summary>
+    Protected Function AddControlPair(caption1 As String, box1 As Control, caption2 As String, box2 As Control,
+                                      Optional gapAfter96 As Integer = 14) As Panel
         Dim host As New Panel With {.BackColor = UiTheme.White}
         Dim lbl1 As New Label With {.Text = caption1, .Font = UiTheme.FontLabel, .ForeColor = UiTheme.TextPrimary, .AutoSize = True}
         Dim lbl2 As New Label With {.Text = caption2, .Font = UiTheme.FontLabel, .ForeColor = UiTheme.TextPrimary, .AutoSize = True}
         box1.Height = UiHelper.Dpi(40)
-        box2.Height = UiHelper.Dpi(40)
-        host.Controls.AddRange(New Control() {lbl1, box1, lbl2, box2})
+        host.Controls.AddRange(New Control() {lbl1, box1})
+        If box2 IsNot Nothing Then
+            box2.Height = UiHelper.Dpi(40)
+            lbl2.Text = If(caption2, "")
+            host.Controls.AddRange(New Control() {lbl2, box2})
+        End If
         AddHandler host.Layout,
             Sub(s, e)
                 Dim gap As Integer = UiHelper.Dpi(12)
                 Dim half As Integer = (host.Width - gap) \ 2
                 Dim boxTop As Integer = lbl1.PreferredHeight + UiHelper.Dpi(5)
                 lbl1.Location = New Point(0, 0)
-                lbl2.Location = New Point(half + gap, 0)
                 box1.Bounds = New Rectangle(0, boxTop, half, box1.Height)
-                box2.Bounds = New Rectangle(half + gap, boxTop, host.Width - half - gap, box2.Height)
+                If box2 IsNot Nothing Then
+                    lbl2.Location = New Point(half + gap, 0)
+                    box2.Bounds = New Rectangle(half + gap, boxTop, host.Width - half - gap, box2.Height)
+                End If
             End Sub
         AddRow(host, gapAfter96, Function(w) lbl1.PreferredHeight + UiHelper.Dpi(5) + box1.Height)
-        _pairedBoxes.Add(box1)
-        _pairedBoxes.Add(box2)
-    End Sub
+        For Each b In {box1, box2}
+            Dim tb As RoundedTextBox = TryCast(b, RoundedTextBox)
+            If tb IsNot Nothing Then _pairedBoxes.Add(tb)
+        Next
+        Return host
+    End Function
 
     Private ReadOnly _pairedBoxes As New List(Of RoundedTextBox)
 

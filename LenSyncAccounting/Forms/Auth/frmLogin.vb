@@ -500,6 +500,10 @@ Public Class frmLogin
             If main.LogoutReason = LogoutKind.AutoLogout Then
                 ShowNotice(MessageKind.Warning,
                            $"You were logged out after {main.AutoLogoutMinutes} minutes without activity. Log in again to continue.")
+            ElseIf main.LogoutReason = LogoutKind.EndedByAdmin Then
+                ShowNotice(MessageKind.Warning,
+                           "You were logged out: the administrator ended your session or changed your account. " &
+                           "Log in again, or contact the administrator if you can't.")
             Else
                 ShowNotice(MessageKind.Info, "You have been logged out.")
             End If
