@@ -11,7 +11,6 @@ Public Class ucMyAccount
     Inherits UserControl
     Implements IStudioNameScreen
 
-    Public Event CloseRequested As EventHandler
     Public Event DataLoaded As EventHandler
 
     Private Const MinContentWidth96 As Integer = 1000
@@ -24,7 +23,8 @@ Public Class ucMyAccount
     Private Const MaxCardWidth96 As Integer = 620
 
     Private ReadOnly pnlPage As New Panel()
-    Private ReadOnly btnClose As New RoundedButton()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
+    Private _embedded As Boolean
     Private ReadOnly cardProfile As New RoundedPanel()
     Private ReadOnly cardPassword As New RoundedPanel()
     Private ReadOnly cardInfo As New RoundedPanel()
@@ -60,15 +60,10 @@ Public Class ucMyAccount
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
         pnlPage.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlPage)
         AddHandler pnlPage.Paint, AddressOf PaintHeader
-
-        btnClose.Text = "Close"
-        btnClose.ButtonStyle = RoundedButtonStyle.Secondary
-        tips.SetToolTip(btnClose, "Back to the dashboard")
-        AddHandler btnClose.Click, Sub(s, e) RaiseEvent CloseRequested(Me, EventArgs.Empty)
 
         For Each c In {cardProfile, cardPassword, cardInfo}
             c.BackColor = UiTheme.White
@@ -106,15 +101,14 @@ Public Class ucMyAccount
         fldInfo.BackColor = UiTheme.White
         cardInfo.Controls.Add(fldInfo)
 
-        pnlPage.Controls.AddRange(New Control() {btnClose, cardProfile, cardPassword, cardInfo})
+        pnlPage.Controls.AddRange(New Control() {cardProfile, cardPassword, cardInfo})
         Controls.Add(pnlPage)
-        Dim order As Control() = {txtFullName, txtEmail, txtContact, btnSaveProfile, txtCurrent, txtNew, txtConfirm, btnChangePassword, btnClose}
+        Dim order As Control() = {txtFullName, txtEmail, txtContact, btnSaveProfile, txtCurrent, txtNew, txtConfirm, btnChangePassword}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
         cardProfile.TabIndex = 0
         cardPassword.TabIndex = 1
-        btnClose.TabIndex = 2
         SetEnabled(False)
         ResumeLayout(False)
     End Sub
@@ -129,13 +123,13 @@ Public Class ucMyAccount
         card.Controls.Add(box)
     End Sub
 
-    ''' <summary>Shown inside Settings (the administrator's My Account): no Close button, Settings has its own way back.</summary>
+    ''' <summary>Shown inside Settings (the administrator's My Account): no page header of its own.</summary>
     Public Property Embedded As Boolean
         Get
-            Return Not btnClose.Visible
+            Return _embedded
         End Get
         Set(value As Boolean)
-            btnClose.Visible = Not value
+            _embedded = value
             PerformLayout()
         End Set
     End Property
@@ -200,13 +194,9 @@ Public Class ucMyAccount
     Private Sub LayoutPage()
         Dim w As Integer = Math.Max(ClientSize.Width, MinWidth)
         Dim needed As Integer = Arrange(w, measureOnly:=True)
-        If needed > ClientSize.Height AndAlso Not VerticalScroll.Visible Then
-            w = Math.Max(ClientSize.Width - SystemInformation.VerticalScrollBarWidth, MinWidth)
-            needed = Arrange(w, measureOnly:=True)
-        End If
         Dim h As Integer = Math.Max(ClientSize.Height, needed)
-        Dim pos As Point = AutoScrollPosition
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        pnlPage.Bounds = New Rectangle(0, 0, w, h)
+        _scroller?.ContentArranged(pnlPage.Size)
         Arrange(w, measureOnly:=False)
         pnlPage.Invalidate()
     End Sub
@@ -218,10 +208,6 @@ Public Class ucMyAccount
         Dim y As Integer = TopPad
         Dim hh As Integer = HeaderHeight()
         Dim bh As Integer = Dpi(FieldHeight96)
-        If Not measureOnly Then
-            Dim bw As Integer = TextRenderer.MeasureText(btnClose.Text, btnClose.Font).Width + Dpi(30)
-            btnClose.Bounds = New Rectangle(w - x - bw, y + (hh - bh) \ 2, bw, bh)
-        End If
         If hh > 0 Then y += hh + gap + Dpi(4)
         Dim avail As Integer = w - x - If(Embedded, Dpi(8), x)   ' embedded: the Settings panels' 8 px right gutter
         Dim colW As Integer = Math.Min(Dpi(MaxCardWidth96), (avail - gap) \ 2)
@@ -288,7 +274,7 @@ Public Class ucMyAccount
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim caption As String = AppInfo.ProductName.ToUpperInvariant() & If(_studioName.Length > 0, "  ·  " & _studioName.ToUpperInvariant(), "") &
                                 If(Session.IsLoggedIn, "  ·  " & Session.CurrentUser.Role.ToUpperInvariant(), "")
-        Dim textW As Integer = Math.Max(0, btnClose.Left - Dpi(16) - x)
+        Dim textW As Integer = Math.Max(0, pnlPage.Width - PadX - x)
         UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, x, y, UiHelper.Dpi(1.8F))
         y += UiTheme.FontCaption.Height + Dpi(6)
         TextRenderer.DrawText(g, AppScreens.Title(AppScreen.MyAccount), UiTheme.FontGreeting,
@@ -350,6 +336,8 @@ Public Class ucMyAccount
             _loadError = Db.FriendlyMessage(ex)
         End Try
         If IsDisposed Then Return
+        ' Also in the card: embedded in Settings there is no header subtitle to show it.
+        If _loadError IsNot Nothing Then ShowNotice(ntcProfile, MessageKind.Error, _loadError)
         If account IsNot Nothing Then
             _account = account
             _policy = policy

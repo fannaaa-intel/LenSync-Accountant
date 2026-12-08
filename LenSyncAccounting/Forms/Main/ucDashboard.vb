@@ -24,6 +24,7 @@ Public Class ucDashboard
 
     ' Page: holds header, error notice and grid; sized in OnLayout so the UserControl can scroll it.
     Private ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
 
     ' Header
     Private ReadOnly pnlHeader As New Panel()
@@ -84,7 +85,7 @@ Public Class ucDashboard
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
         Padding = Padding.Empty
         BuildHeader()
         BuildGrid()
@@ -412,13 +413,8 @@ Public Class ucDashboard
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
-        ' The vertical bar will appear after this layout and take its width from the page; allow for it now.
-        If minH > viewH AndAlso Not VerticalScroll.Visible Then
-            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
-            minH = PageMinHeight(Math.Max(viewW, minW))
-        End If
-        Dim pos As Point = AutoScrollPosition
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, Math.Max(viewW, minW), Math.Max(viewH, minH))
+        pnlPage.Bounds = New Rectangle(0, 0, Math.Max(viewW, minW), Math.Max(viewH, minH))
+        _scroller?.ContentArranged(pnlPage.Size)
     End Sub
 
     ''' <summary>Header + error notice (sized for this page width) + the grid's minimum height.</summary>
@@ -555,6 +551,7 @@ Public Class ucDashboard
             ShowData()
         Else
             ShowError(failure)
+            If _data Is Nothing Then SetAttentionRows(Nothing, "Not loaded")
         End If
         pnlHeader.Invalidate()
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
@@ -668,15 +665,15 @@ Public Class ucDashboard
         End Get
     End Property
 
-    ''' <summary>Fills "Needs attention"; Nothing = not loaded yet.</summary>
-    Private Sub SetAttentionRows(a As AttentionCounts)
+    ''' <summary>Fills "Needs attention"; Nothing = not loaded (placeholder "Loading…", or "Not loaded" after a failure).</summary>
+    Private Sub SetAttentionRows(a As AttentionCounts, Optional placeholder As String = "Loading…")
         If a Is Nothing Then
-            rowBalances.SetContent("Balances due", Icons.Document, "Loading…", "", ActionRow.RowTone.Done)
-            rowBills.SetContent("Unpaid supplier bills", Icons.Bell, "Loading…", "", ActionRow.RowTone.Done)
-            rowVerify.SetContent("Imports to verify", Icons.CheckList, "Loading…", "", ActionRow.RowTone.Done)
-            rowDuplicates.SetContent("Likely duplicates", Icons.Copy, "Loading…", "", ActionRow.RowTone.Done)
-            rowJournals.SetContent("Journal entries to post", Icons.Journal, "Loading…", "", ActionRow.RowTone.Done)
-            rowDepreciation.SetContent("Depreciation", Icons.Camera, "Loading…", "", ActionRow.RowTone.Done)
+            rowBalances.SetContent("Balances due", Icons.Document, placeholder, "", ActionRow.RowTone.Done)
+            rowBills.SetContent("Unpaid supplier bills", Icons.Bell, placeholder, "", ActionRow.RowTone.Done)
+            rowVerify.SetContent("Imports to verify", Icons.CheckList, placeholder, "", ActionRow.RowTone.Done)
+            rowDuplicates.SetContent("Likely duplicates", Icons.Copy, placeholder, "", ActionRow.RowTone.Done)
+            rowJournals.SetContent("Journal entries to post", Icons.Journal, placeholder, "", ActionRow.RowTone.Done)
+            rowDepreciation.SetContent("Depreciation", Icons.Camera, placeholder, "", ActionRow.RowTone.Done)
             Return
         End If
         SetCountRow(rowBalances, "Balances due", Icons.Document, a.InvoicesWithBalance,

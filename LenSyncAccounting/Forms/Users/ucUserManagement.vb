@@ -15,7 +15,6 @@ Public Class ucUserManagement
     Inherits UserControl
     Implements IStudioNameScreen
 
-    Public Event CloseRequested As EventHandler
     Public Event DataLoaded As EventHandler
 
     Public Enum Tab
@@ -51,6 +50,7 @@ Public Class ucUserManagement
     End Function
 
     Private ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
     Private ReadOnly btnExport As New RoundedButton()
     Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
     Private ReadOnly btnAdd As New RoundedButton()
@@ -137,7 +137,7 @@ Public Class ucUserManagement
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
 
         pnlPage.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlPage)
@@ -411,7 +411,7 @@ Public Class ucUserManagement
         Next
         dtAudFrom.AccessibleName = "From"
         dtAudTo.AccessibleName = "To"
-        txtAuditSearch.PlaceholderText = "Search description, table or record ID"
+        txtAuditSearch.PlaceholderText = "Search description or record"
         txtAuditSearch.IconGlyph = Icons.Search
         txtAuditSearch.MaxLength = 100
         AddHandler txtAuditSearch.TextChanged, Sub(s, e) If Not _suppress Then RestartSearchTimer()
@@ -424,13 +424,14 @@ Public Class ucUserManagement
         dgvAudit.AccessibleName = "Activity log"
         dgvAudit.EmptyText = "No activity matches these filters."
         MakeRoomy(dgvAudit, 60)
-        dgvAudit.AddColumn("colWhen", "When", 18, 130, GetType(DateTime), "MMM d, yyyy h:mm:ss tt")
-        dgvAudit.AddColumn("colUser", "User", 18, 140)
-        dgvAudit.AddColumn("colAction", "Activity", 15, 130)
+        ' Minimum widths add up to ~500 so the grid still fits inside Settings > Audit Trail at 1366×768.
+        dgvAudit.AddColumn("colWhen", "When", 18, 116, GetType(DateTime), "MMM d, yyyy h:mm:ss tt")
+        dgvAudit.AddColumn("colUser", "User", 18, 118)
+        dgvAudit.AddColumn("colAction", "Activity", 15, 100)
         ' Record and Computer show in the details panel; hidden here but still exported (Tag "export").
         dgvAudit.AddColumn("colTable", "Record", 1, 10).Visible = False
         dgvAudit.Columns("colTable").Tag = "export"
-        dgvAudit.AddColumn("colWhat", "Description", 49, 220)
+        dgvAudit.AddColumn("colWhat", "Description", 49, 160)
         dgvAudit.AddColumn("colPc", "Computer", 1, 10).Visible = False
         dgvAudit.Columns("colPc").Tag = "export"
         AddHandler dgvAudit.SelectionChanged, Sub(s, e) ShowChanges()
@@ -612,14 +613,10 @@ Public Class ucUserManagement
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
-        If minH > viewH AndAlso Not VerticalScroll.Visible Then
-            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
-            minH = PageMinHeight(Math.Max(viewW, minW))
-        End If
-        Dim pos As Point = AutoScrollPosition
         Dim w As Integer = Math.Max(viewW, minW)
         Dim h As Integer = Math.Max(viewH, minH)
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        pnlPage.Bounds = New Rectangle(0, 0, w, h)
+        _scroller?.ContentArranged(pnlPage.Size)
         ArrangePage(w, h)
     End Sub
 

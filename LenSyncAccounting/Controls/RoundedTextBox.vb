@@ -32,6 +32,7 @@ Public Class RoundedTextBox
     Private _softFill As Boolean
     Private _borderless As Boolean
     Private _toggleHover As Boolean
+    Private _scroller As TextBoxScroller
 
     ''' <summary>The eye button showed or hid the password.</summary>
     Public Event PasswordRevealChanged As EventHandler
@@ -190,7 +191,8 @@ Public Class RoundedTextBox
         Set(value As Boolean)
             _inner.Multiline = value
             _inner.AcceptsReturn = value
-            _inner.ScrollBars = If(value, ScrollBars.Vertical, ScrollBars.None)
+            _inner.ScrollBars = ScrollBars.None
+            If value AndAlso _scroller Is Nothing Then _scroller = TextBoxScroller.Attach(_inner)   ' slim themed bar
             PerformLayout()
         End Set
     End Property

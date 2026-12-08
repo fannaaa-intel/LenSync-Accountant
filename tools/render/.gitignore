@@ -2,3 +2,4 @@
 bin/
 out/
 *.png
+!fresh_logo.png

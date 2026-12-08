@@ -175,25 +175,21 @@ Public Class frmMain
             ' Sidebar click while already on Income: keep the screen (and its filters) as it is.
             If TypeOf _current Is ucRevenue AndAlso String.IsNullOrEmpty(context) Then Return
             Dim income As New ucRevenue(context, _studioName)
-            AddHandler income.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = income
         ElseIf screen = AppScreen.Expenses Then
             If TypeOf _current Is ucExpenses AndAlso String.IsNullOrEmpty(context) Then Return
             Dim expenses As New ucExpenses(context, _studioName)
-            AddHandler expenses.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler expenses.JournalRequested, Sub(s, e) Navigate(AppScreen.JournalEntries)
             AddHandler expenses.FixedAssetsRequested, Sub(s, e) Navigate(AppScreen.FixedAssets)
             view = expenses
         ElseIf screen = AppScreen.JournalEntries Then
             If TypeOf _current Is ucJournalEntries AndAlso String.IsNullOrEmpty(context) Then Return
             Dim journal As New ucJournalEntries(context, _studioName)
-            AddHandler journal.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler journal.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
             view = journal
         ElseIf screen = AppScreen.FixedAssets Then
             If TypeOf _current Is ucFixedAssets AndAlso String.IsNullOrEmpty(context) Then Return
             Dim assets As New ucFixedAssets(context, _studioName)
-            AddHandler assets.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler assets.BackRequested, Sub(s, e) Navigate(AppScreen.Expenses)
             AddHandler assets.JournalRequested, Sub(s, e) Navigate(AppScreen.JournalEntries)
             view = assets
@@ -205,7 +201,6 @@ Public Class frmMain
         ElseIf screen = AppScreen.Users Then
             If TypeOf _current Is ucUserManagement AndAlso String.IsNullOrEmpty(context) Then Return
             Dim users As New ucUserManagement(context, _studioName)
-            AddHandler users.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = users
         ElseIf screen = AppScreen.Settings OrElse (screen = AppScreen.MyAccount AndAlso Session.IsAdmin) Then
             ' The administrator's My Account lives inside Settings.
@@ -218,14 +213,12 @@ Public Class frmMain
                 Return
             End If
             Dim settings As New ucSettings(context, _studioName)
-            AddHandler settings.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             AddHandler settings.SettingsSaved, Sub(s, e) ReloadStudioSettings()
             AddHandler settings.LogoutRequested, Sub(s, e) FinishLogout(LogoutKind.AfterRestore)
             view = settings
         ElseIf screen = AppScreen.MyAccount Then
             If TypeOf _current Is ucMyAccount Then Return
             Dim account As New ucMyAccount(_studioName)
-            AddHandler account.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = account
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)

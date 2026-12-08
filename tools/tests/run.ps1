@@ -4,10 +4,13 @@
 # Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
 # Phase 9 also creates and drops lensync_accounting_restore_test (restore check). The dev database
 # (lensync_accounting_db) is never touched.
+# Phase 10 loads seed.sql with the MySQL session clock pinned (SET timestamp, see $PinnedSeed): the seed's dates
+# are relative to CURDATE(), so pinning makes the sample data the same on every run and lets Phase10Tests check
+# hand-computed totals (docs/TESTS_PHASE10.md).
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'Phase9Tests', 'GoalsTests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'Phase9Tests', 'GoalsTests', 'Phase10Tests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -25,17 +28,21 @@ $mysql = if ($env:MYSQL) { $env:MYSQL } else { 'C:\xampp\mysql\bin\mysql.exe' }
 
 if ($Database -notmatch '_test$') { throw "The tests change data: use a *_test database, not '$Database'." }
 
-function Reset-TestDatabase {
+# Suites whose seed is loaded as if it were run at this moment (session clock pinned).
+$PinnedSeed = @{ 'Phase10Tests' = '2026-12-08 09:00:00' }
+
+function Reset-TestDatabase([string]$Pin) {
     $tmp = Join-Path $bin 'sql'
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $utf8 = New-Object Text.UTF8Encoding $false
     foreach ($f in 'schema.sql', 'seed.sql') {
         $text = [IO.File]::ReadAllText((Join-Path $repo "database\$f"), $utf8) -replace 'lensync_accounting_db', $Database
+        if ($Pin -and $f -eq 'seed.sql') { $text = "SET timestamp = UNIX_TIMESTAMP('$Pin');`n" + $text }
         [IO.File]::WriteAllText((Join-Path $tmp $f), $text, $utf8)
         & $mysql -uroot --default-character-set=utf8mb4 -e ("source " + (Join-Path $tmp $f).Replace('\', '/'))
         if ($LASTEXITCODE -ne 0) { throw "loading $f into $Database failed" }
     }
-    "test database $Database rebuilt from schema.sql + seed.sql"
+    "test database $Database rebuilt from schema.sql + seed.sql" + $(if ($Pin) { " (seed dated $Pin)" } else { '' })
 }
 
 if (-not $NoBuild) {
@@ -64,7 +71,7 @@ foreach ($suite in $Only) {
 foreach ($suite in $Only) {
     ""
     "==== $suite ===="
-    Reset-TestDatabase
+    Reset-TestDatabase $PinnedSeed[$suite]
     & (Join-Path $bin "$suite.exe")
     if ($LASTEXITCODE -ne 0) { "$suite`: $LASTEXITCODE failure(s)" }
     $total += $LASTEXITCODE

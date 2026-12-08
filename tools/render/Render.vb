@@ -1,4 +1,4 @@
-Imports System.Drawing
+﻿Imports System.Drawing
 Imports System.Drawing.Imaging
 Imports System.Linq
 Imports System.Reflection
@@ -36,6 +36,8 @@ Imports LenSyncAccounting
 '   usereditor:<Add|Edit|View>[:<username>]                          Add / Edit / View user dialog
 '   resetpw:<username>                                               Reset password dialog
 '   screen:<AppScreen>                                               any other screen (placeholders)
+'   login                                                            the login window (no one logged in; the user argument is ignored)
+' Flag on any target: offline = the database is down (the connection string points at a closed port).
 ' Flags on income / expenses / journal: panel (Filters panel open), menu (Export menu open).
 Module Render
     Private _main As frmMain
@@ -59,14 +61,26 @@ Module Render
             Environment.Exit(2)
         End If
         Console.WriteLine($"database {Db.DatabaseName}, user {user.Username} ({user.Role})")
-        Dim start As MethodInfo = GetType(Session).GetMethod("Start", BindingFlags.Static Or BindingFlags.NonPublic)
-        start.Invoke(Nothing, New Object() {user, 0})
         Dim w As Integer = Integer.Parse(args(1)), h As Integer = Integer.Parse(args(2))
         _out = args(3)
         _target = args(4).Split(":"c)
-
+        If HasFlag("offline") Then
+            ' The database is "down": the same server address with a port nothing listens on.
+            Dim dead As New MySql.Data.MySqlClient.MySqlConnectionStringBuilder(Db.ConnectionString) With {.Server = "127.0.0.1", .Port = 3399, .ConnectionTimeout = 3}
+            Dim cs As System.Configuration.ConnectionStringSettings = System.Configuration.ConfigurationManager.ConnectionStrings(Db.ConnectionName)
+            GetType(System.Configuration.ConfigurationElement).GetField("_bReadOnly", BindingFlags.Instance Or BindingFlags.NonPublic).SetValue(cs, False)
+            cs.ConnectionString = dead.ConnectionString
+            Console.WriteLine("offline: connection string points at 127.0.0.1:3399")
+        End If
         _host = New Form With {.StartPosition = FormStartPosition.Manual, .Location = New Point(-5000, -5000),
                                .Size = New Size(300, 200), .ShowInTaskbar = False, .FormBorderStyle = FormBorderStyle.None}
+        If _target(0) = "login" Then
+            RenderLogin(w, h)
+            Return
+        End If
+        Dim start As MethodInfo = GetType(Session).GetMethod("Start", BindingFlags.Static Or BindingFlags.NonPublic)
+        start.Invoke(Nothing, New Object() {user, 0})
+
         _main = New frmMain()
         _main.TopLevel = False
         _main.FormBorderStyle = FormBorderStyle.None
@@ -96,6 +110,70 @@ Module Render
         Application.Run(_host)
     End Sub
 
+    ''' <summary>login[:offline]: the login window (nobody logged in) at the exact size, after its studio card has loaded.</summary>
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Function SetWindowPos(hWnd As IntPtr, after As IntPtr, x As Integer, y As Integer, cx As Integer, cy As Integer, flags As UInteger) As Boolean
+    End Function
+
+    Private Sub RenderLogin(w As Integer, h As Integer)
+        Dim login As New frmLogin()
+        AddHandler _host.Shown,
+            Sub()
+                _stage = New Panel With {.Bounds = New Rectangle(0, 0, w, h), .BackColor = Color.White}
+                _host.Controls.Add(_stage)
+                login.TopLevel = False
+                login.FormBorderStyle = FormBorderStyle.None
+                login.WindowState = FormWindowState.Normal
+                login.MinimumSize = Size.Empty
+                login.Bounds = New Rectangle(0, 0, w, h)
+                _stage.Controls.Add(login)
+                login.Show()
+                ' Load sizes the window to this PC's screen (frmBaseWindow); put it back to the stage size.
+                login.WindowState = FormWindowState.Normal
+                login.Bounds = New Rectangle(0, 0, w, h)
+                ' A Form's own size is capped near the screen size (1920 is wider than this PC's screen);
+                ' a child window is not, so size it through Win32 as well.
+                SetWindowPos(login.Handle, IntPtr.Zero, 0, 0, w, h, &H4 Or &H10)   ' SWP_NOZORDER | SWP_NOACTIVATE
+                ' The brand card fades in and LoadStudio reads the settings (or finds the database down).
+                Later(Sub()
+                          Application.DoEvents()
+                          Using bmp As New Bitmap(w, h)
+                              _stage.DrawToBitmap(bmp, New Rectangle(0, 0, w, h))
+                              bmp.Save(_out, ImageFormat.Png)
+                          End Using
+                          Dim brand As Control = DirectCast(GetType(frmLogin).GetField("pnlBrand", BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(login), Control)
+                          Console.WriteLine($"saved {_out} (login {w}x{h}; form client {login.ClientSize.Width}x{login.ClientSize.Height}, brand panel {brand.Bounds})")
+                          _host.Close()
+                      End Sub, 4000)
+            End Sub
+        Dim watchdog As New Timer With {.Interval = 60000}
+        AddHandler watchdog.Tick, Sub() Fail("timed out")
+        watchdog.Start()
+        Application.Run(_host)
+    End Sub
+
+    ''' <summary>
+    ''' The :scroll flag: screens scroll with a ContentScroller (slim themed bars) instead of AutoScroll, so
+    ''' find its private _scroller field (on the type or a base type) and scroll to the end.
+    ''' </summary>
+    Private Sub ScrollToEnd(c As Control)
+        Dim t As Type = c.GetType()
+        While t IsNot Nothing
+            For Each f In t.GetFields(BindingFlags.Instance Or BindingFlags.NonPublic Or BindingFlags.DeclaredOnly)
+                If f.FieldType Is GetType(ContentScroller) Then
+                    Dim sc As ContentScroller = TryCast(f.GetValue(c), ContentScroller)
+                    If sc IsNot Nothing Then
+                        sc.ScrollTo(0, 100000)
+                        Return
+                    End If
+                End If
+            Next
+            t = t.BaseType
+        End While
+        Dim s As ScrollableControl = TryCast(c, ScrollableControl)
+        If s IsNot Nothing Then s.AutoScrollPosition = New Point(0, 10000)
+    End Sub
+
     Private Function Part(i As Integer) As String
         Return If(i < _target.Length, _target(i), "")
     End Function
@@ -118,7 +196,7 @@ Module Render
         Select Case _target(0)
             Case "dashboard"
                 Later(Sub()
-                          If HasFlag("scroll") Then d.AutoScrollPosition = New Point(0, 10000)
+                          If HasFlag("scroll") Then ScrollToEnd(d)
                           Application.DoEvents()
                           Console.WriteLine($"dashboard client {d.ClientSize.Width}x{d.ClientSize.Height}, display {d.DisplayRectangle.Size}, vbar {d.VerticalScroll.Visible} hbar {d.HorizontalScroll.Visible}")
                           Dim dd = d.Data
@@ -163,7 +241,7 @@ Module Render
                     Sub()
                         Console.WriteLine($"journal entries={If(j.Entries Is Nothing, 0, j.Entries.Count)}")
                         Later(Sub()
-                                  If HasFlag("scroll") Then j.AutoScrollPosition = New Point(0, 10000)
+                                  If HasFlag("scroll") Then ScrollToEnd(j)
                                   Application.DoEvents()
                                   CaptureStage()
                               End Sub)
@@ -317,7 +395,7 @@ Module Render
             Sub()
                 Later(Sub()
                           Dim sc As ScrollableControl = TryCast(sv.CurrentPanel, ScrollableControl)
-                          If HasFlag("scroll") AndAlso sc IsNot Nothing Then sc.AutoScrollPosition = New Point(0, 10000)
+                          If HasFlag("scroll") AndAlso sc IsNot Nothing Then ScrollToEnd(sc)
                           Application.DoEvents()
                           CaptureStage()
                       End Sub, 900)
@@ -386,6 +464,14 @@ Module Render
         End If
         RemoveHandler rev.DataLoaded, AddressOf IncomeLoaded
         Dim data As RevenuePageData = rev.Data
+        If data Is Nothing AndAlso HasFlag("offline") Then
+            ' Expected: capture the screen with its "Cannot reach the MySQL server" notice.
+            Later(Sub()
+                      Application.DoEvents()
+                      CaptureStage()
+                  End Sub)
+            Return
+        End If
         If data Is Nothing Then Fail("income load failed")
         Dim f As RevenueFilter = rev.CurrentFilter
         Dim s As RevenueSummary = data.Summary
@@ -395,7 +481,7 @@ Module Render
         Console.WriteLine("  breakdowns: " & String.Join(" | ", data.Breakdowns.Select(Function(b) $"{b.Dimension} {b.Items.Count}")))
         If _target(0) = "income" Then
             Later(Sub()
-                      If HasFlag("scroll") Then rev.AutoScrollPosition = New Point(0, 10000)
+                      If HasFlag("scroll") Then ScrollToEnd(rev)
                       Application.DoEvents()
                       Console.WriteLine($"  view {rev.ClientSize.Width}x{rev.ClientSize.Height}, display {rev.DisplayRectangle.Size}, vbar {rev.VerticalScroll.Visible} hbar {rev.HorizontalScroll.Visible}")
                       CaptureStage()
@@ -448,7 +534,7 @@ Module Render
         Dim f As ExpenseFilter = ex.CurrentFilter
         Console.WriteLine($"expenses {ex.SelectedPreset} {f.FromDate:yyyy-MM-dd}..{f.ToExclusive:yyyy-MM-dd} source={f.Source} rows={ex.Data.Rows.Count}")
         Later(Sub()
-                  If HasFlag("scroll") Then ex.AutoScrollPosition = New Point(0, 10000)
+                  If HasFlag("scroll") Then ScrollToEnd(ex)
                   Application.DoEvents()
                   CaptureStage()
               End Sub)
@@ -502,7 +588,7 @@ Module Render
             Return
         End If
         Later(Sub()
-                  If HasFlag("scroll") Then rp.AutoScrollPosition = New Point(0, 10000)
+                  If HasFlag("scroll") Then ScrollToEnd(rp)
                   Application.DoEvents()
                   Console.WriteLine($"  view {rp.ClientSize.Width}x{rp.ClientSize.Height}, display {rp.DisplayRectangle.Size}, vbar {rp.VerticalScroll.Visible}")
                   CaptureStage()

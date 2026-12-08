@@ -225,6 +225,7 @@ Public Class SettingsPanelBase
     Private Const Gap96 As Integer = 16
 
     Protected ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
     Private ReadOnly _cards As New List(Of SettingsCard)
     Protected ReadOnly tips As New ToolTip()
     Private _busy As Boolean
@@ -240,7 +241,7 @@ Public Class SettingsPanelBase
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
         pnlPage.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlPage)
         Controls.Add(pnlPage)
@@ -371,12 +372,8 @@ Public Class SettingsPanelBase
         Dim pad As Integer = UiHelper.Dpi(4)
         Dim w As Integer = Math.Max(ClientSize.Width, UiHelper.Dpi(MinWidth96))
         Dim needed As Integer = Stack(w, measureOnly:=True)
-        If needed > ClientSize.Height AndAlso Not VerticalScroll.Visible Then
-            w = Math.Max(ClientSize.Width - SystemInformation.VerticalScrollBarWidth, UiHelper.Dpi(MinWidth96))
-            needed = Stack(w, measureOnly:=True)
-        End If
-        Dim pos As Point = AutoScrollPosition
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, Math.Max(ClientSize.Height, needed))
+        pnlPage.Bounds = New Rectangle(0, 0, w, Math.Max(ClientSize.Height, needed))
+        _scroller?.ContentArranged(pnlPage.Size)
         Stack(w, measureOnly:=False)
     End Sub
 

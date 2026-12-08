@@ -56,7 +56,164 @@ Public Class ThemedGrid
             .WrapMode = DataGridViewTriState.False
             .FormatProvider = Formatters.Culture
         End With
+
+        ' Slim themed bars painted over the rows' right / bottom edge instead of the wide Windows bars.
+        ScrollBars = ScrollBars.None
+        _vBar = New ScrollBarModel(Me, True)
+        _hBar = New ScrollBarModel(Me, False)
+        AddHandler _vBar.Scrolled, Sub(s, e) ScrollToVisibleRow(_vBar.Value)
+        AddHandler _hBar.Scrolled, Sub(s, e) SetHorizontalOffset(_hBar.Value)
     End Sub
+
+#Region "Scroll bars"
+
+    Private ReadOnly _vBar As ScrollBarModel
+    Private ReadOnly _hBar As ScrollBarModel
+    Private _barPress As Boolean     ' the last mouse press was on a bar: swallow its click / double-click
+    Private _wheelRest As Integer
+
+    ''' <summary>Index among the visible rows of the first row shown.</summary>
+    Private Function FirstVisibleIndex() As Integer
+        Dim first As Integer = FirstDisplayedScrollingRowIndex
+        If first <= 0 Then Return 0
+        If Rows.GetRowCount(DataGridViewElementStates.Visible) = Rows.Count Then Return first
+        Dim n As Integer = 0
+        Dim r As Integer = Rows.GetFirstRow(DataGridViewElementStates.Visible)
+        While r >= 0 AndAlso r < first
+            n += 1
+            r = Rows.GetNextRow(r, DataGridViewElementStates.Visible)
+        End While
+        Return n
+    End Function
+
+    Private Sub ScrollToVisibleRow(index As Integer)
+        Dim visibleCount As Integer = Rows.GetRowCount(DataGridViewElementStates.Visible)
+        If visibleCount = 0 Then Return
+        index = Math.Max(0, Math.Min(index, visibleCount - 1))
+        Dim row As Integer = index
+        If visibleCount <> Rows.Count Then
+            row = Rows.GetFirstRow(DataGridViewElementStates.Visible)
+            For i As Integer = 1 To index
+                row = Rows.GetNextRow(row, DataGridViewElementStates.Visible)
+            Next
+        End If
+        If row < 0 OrElse row = FirstDisplayedScrollingRowIndex Then Return
+        Try
+            FirstDisplayedScrollingRowIndex = row
+        Catch ex As InvalidOperationException
+        Catch ex As ArgumentOutOfRangeException
+        End Try
+        SyncScrollBars()
+    End Sub
+
+    Private Sub SetHorizontalOffset(value As Integer)
+        Try
+            HorizontalScrollingOffset = Math.Max(0, value)
+        Catch ex As ArgumentOutOfRangeException
+        Catch ex As InvalidOperationException
+        End Try
+        SyncScrollBars()
+    End Sub
+
+    ''' <summary>Puts the bars where they belong and reads the grid's scroll position into them.</summary>
+    Private Sub SyncScrollBars()
+        If _vBar Is Nothing Then Return
+        Dim t As Integer = ScrollBarModel.Thickness
+        Dim top As Integer = If(ColumnHeadersVisible, ColumnHeadersHeight, 0)
+        Dim view As Size = ClientSize
+        Dim colsW As Integer = Columns.GetColumnsWidth(DataGridViewElementStates.Visible)
+        Dim needH As Boolean = colsW > view.Width
+        _vBar.Bounds = New Rectangle(view.Width - t, top, t, Math.Max(0, view.Height - top - If(needH, t, 0)))
+        _vBar.SetRange(Rows.GetRowCount(DataGridViewElementStates.Visible), DisplayedRowCount(False), FirstVisibleIndex())
+        _hBar.Bounds = New Rectangle(0, view.Height - t, Math.Max(0, view.Width - If(_vBar.IsNeeded, t, 0)), t)
+        _hBar.SetRange(colsW, view.Width, HorizontalScrollingOffset)
+    End Sub
+
+    Protected Overrides Sub OnScroll(e As ScrollEventArgs)
+        MyBase.OnScroll(e)
+        SyncScrollBars()
+        ' Scrolling blits the rows, thumb included: repaint the bar strips.
+        _vBar.Invalidate()
+        _hBar.Invalidate()
+    End Sub
+
+    Protected Overrides Sub OnMouseWheel(e As MouseEventArgs)
+        Dim sideways As Boolean = (ModifierKeys And Keys.Shift) = Keys.Shift OrElse Not _vBar.IsNeeded
+        If sideways AndAlso Not _hBar.IsNeeded Then Return   ' nothing to scroll: let the page scroll instead
+        Dim lines As Integer = SystemInformation.MouseWheelScrollLines
+        If lines <= 0 Then lines = Math.Max(1, _vBar.Viewport - 1)
+        _wheelRest += e.Delta
+        Dim n As Integer = CInt(Math.Truncate(_wheelRest * CDbl(lines) / 120.0))
+        If n <> 0 Then
+            _wheelRest -= CInt(Math.Round(n * 120.0 / lines))
+            If sideways Then
+                SetHorizontalOffset(_hBar.Value - n * UiHelper.Dpi(24))
+            Else
+                ScrollToVisibleRow(_vBar.Value - n)
+            End If
+        End If
+        Dim h As HandledMouseEventArgs = TryCast(e, HandledMouseEventArgs)
+        If h IsNot Nothing Then h.Handled = True
+    End Sub
+
+    Protected Overrides Sub OnMouseDown(e As MouseEventArgs)
+        _barPress = _vBar.MouseDown(e) OrElse _hBar.MouseDown(e)
+        If _barPress Then Return
+        MyBase.OnMouseDown(e)
+    End Sub
+
+    Protected Overrides Sub OnMouseMove(e As MouseEventArgs)
+        Dim onV As Boolean = _vBar.MouseMove(e)
+        Dim onH As Boolean = _hBar.MouseMove(e)
+        If onV OrElse onH Then
+            If Cursor IsNot Cursors.Default Then Cursor = Cursors.Default
+            Return
+        End If
+        MyBase.OnMouseMove(e)
+    End Sub
+
+    Protected Overrides Sub OnMouseUp(e As MouseEventArgs)
+        Dim onV As Boolean = _vBar.MouseUp(e)
+        Dim onH As Boolean = _hBar.MouseUp(e)
+        If onV OrElse onH OrElse _barPress Then Return
+        MyBase.OnMouseUp(e)
+    End Sub
+
+    Protected Overrides Sub OnMouseLeave(e As EventArgs)
+        _vBar.MouseLeave()
+        _hBar.MouseLeave()
+        MyBase.OnMouseLeave(e)
+    End Sub
+
+    Protected Overrides Sub OnClick(e As EventArgs)
+        If _barPress Then Return
+        MyBase.OnClick(e)
+    End Sub
+
+    Protected Overrides Sub OnMouseClick(e As MouseEventArgs)
+        If _barPress Then Return
+        MyBase.OnMouseClick(e)
+    End Sub
+
+    Protected Overrides Sub OnDoubleClick(e As EventArgs)
+        If _barPress Then Return
+        MyBase.OnDoubleClick(e)
+    End Sub
+
+    Protected Overrides Sub OnMouseDoubleClick(e As MouseEventArgs)
+        If _barPress Then Return
+        MyBase.OnMouseDoubleClick(e)
+    End Sub
+
+    Protected Overrides Sub Dispose(disposing As Boolean)
+        If disposing AndAlso _vBar IsNot Nothing Then
+            _vBar.Dispose()
+            _hBar.Dispose()
+        End If
+        MyBase.Dispose(disposing)
+    End Sub
+
+#End Region
 
     Private _emptyText As String = ""
 
@@ -76,6 +233,9 @@ Public Class ThemedGrid
 
     Protected Overrides Sub OnPaint(e As PaintEventArgs)
         MyBase.OnPaint(e)
+        SyncScrollBars()
+        _vBar.Paint(e.Graphics)
+        _hBar.Paint(e.Graphics)
         If Rows.Count > 0 OrElse _emptyText.Length = 0 Then Return
         Dim top As Integer = If(ColumnHeadersVisible, ColumnHeadersHeight, 0)
         Dim area As New Rectangle(UiHelper.Dpi(16), top, Math.Max(0, ClientSize.Width - UiHelper.Dpi(32)),

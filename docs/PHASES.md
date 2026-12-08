@@ -475,11 +475,36 @@ read only). Compare it with LenSync and list anything it does that LenSync is mi
       depreciated asset. Plan them as a phase before Phase 10)_
 
 ## Phase 10 — Testing & finishing
-- [ ] Test every screen as Admin and as Staff (staff must not reach admin screens)
-- [ ] Check report totals against hand-computed sample data
-- [ ] Input validation + friendly error messages everywhere; no crashes on DB offline
-- [ ] Fresh-install test: new studio name/logo, empty data, everything still works
-- [ ] Remove every "Skylar" (search whole solution)
-- [ ] Re-run the Accounting goals check above; every item ticked
-- [ ] All main windows maximized and usable at 1366×768
-- [ ] Installer (Setup project or Inno Setup) + user manual
+Evidence: `docs/TESTS_PHASE10.md`; checks in `tools/tests/Phase10Tests.vb` (run by `tools/tests/run.ps1`).
+- [x] Test every screen as Admin and as Staff (staff must not reach admin screens)
+      _(Phase10Tests §1: role matrix over every AppScreen for admin / staff / nobody; the sidebar per role;
+      frmMain.Navigate refuses the 5 admin screens for staff with the themed message; each admin screen re-checks;
+      46 admin-only repository / service calls refuse staff with nothing changed. Staff screens rendered at 1366
+      and 1920, including the refusals)_
+- [x] Check report totals against hand-computed sample data
+      _(seed loaded with the clock pinned to 2026-12-08 for this suite; hand calculation in TESTS_PHASE10.md §2:
+      Income Statement November 2026 line by line, receivables / payables per customer / supplier, dashboard tiles;
+      Phase10Tests §2 asserts the same numbers)_
+- [x] Input validation + friendly error messages everywhere; no crashes on DB offline
+      _(Phase10Tests §4 points the connection at a dead port: login, 17 screens as admin and 4 as staff, the shell's
+      navigation, and 11 saves made after the database went away all show "Cannot reach the MySQL server…" in a
+      themed notice / frmMessage; no unhandled exception, no MessageBox. Fixed: My Account inside Settings showed
+      no load error (no header there); it now shows it in the profile card. Offline screenshots: offline_*)_
+- [x] Fresh-install test: new studio name/logo, everything still works
+      _(user's decision 2026-12-08: a new install keeps the sample data from seed.sql to try the system on; no empty
+      seed. Phase10Tests §3: logins, categories, periods, staging rows and ~3 months of data present; a new name and
+      logo saved in Settings > General reach the login screen, the main window, the screens' headers, the Income
+      Statement, its Excel / PDF exports and the printout. fresh_* screenshots. Seeded logins and sample data are
+      documented in TESTS_PHASE10.md and USER_MANUAL.md)_
+- [x] Remove every "Skylar" (search whole solution)
+      _(whole repo searched case-insensitively (code, SQL, docs, resources, designer files, file names) and every
+      text column of the dev database: none left except CLAUDE.md's rule and SPEC.md's note about the typo)_
+- [x] Re-run the Accounting goals check above; every item ticked
+      _(Phase 10 re-run 2026-12-08, docs/ACCOUNTING_GOALS.md; all 11 goals PASS)_
+- [x] All main windows maximized and usable at 1366×768
+      _(all 142 render jobs run; each 1366 screenshot looked at for clipping, overlaps, horizontal scroll bars and cut
+      text. Fixed: Settings › Audit Trail's Description column cut off (grid minimum widths); the login footer
+      dropping the "&" of a studio name; "Loading…" left on tiles after a failed load; harness fixes for the
+      login size and the :scroll shots. Details in TESTS_PHASE10.md › Screenshots)_
+- [ ] Installer (Setup project or Inno Setup): **on hold (user's decision 2026-12-08)**
+- [x] User manual: `docs/USER_MANUAL.md` (studio owners and staff), screenshots in `docs/manual/images/`

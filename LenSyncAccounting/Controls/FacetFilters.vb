@@ -169,6 +169,7 @@ Public Class FilterFacetsButton
     Private ReadOnly _facets As New List(Of Facet)
     Private ReadOnly _drop As New ToolStripDropDown()
     Private ReadOnly _panel As New Panel()
+    Private ReadOnly _scroller As ContentScroller   ' slim themed bar when the panel is taller than the screen
     Private _hover As Boolean
     Private _dropped As Boolean
     Private _rebuildPending As Boolean
@@ -187,6 +188,7 @@ Public Class FilterFacetsButton
         AccessibleName = "Filters"
         UiHelper.SetDoubleBuffered(_panel)
         _panel.BackColor = UiTheme.White
+        _scroller = New ContentScroller(_panel)
         Dim host As New ToolStripControlHost(_panel) With {.Margin = Padding.Empty, .Padding = Padding.Empty, .AutoSize = False}
         _drop.Items.Add(host)
         _drop.Padding = New Padding(UiHelper.Dpi(2))
@@ -389,20 +391,17 @@ Public Class FilterFacetsButton
 
     ''' <summary>
     ''' Lays out: header (Filters · Reset), then per facet a caption, optional hint and a wrap of chips, then Done.
-    ''' Taller than _maxHeight: the panel scrolls (built again with room for the scroll bar), keeping its scroll position.
+    ''' Taller than _maxHeight: the panel scrolls (the slim bar sits in the right padding), keeping its scroll position.
     ''' </summary>
-    Private Sub BuildPanel(keepFocusOn As String, Optional scrollReserve As Integer = 0)
-        Dim scrollY As Integer = -_panel.AutoScrollPosition.Y
+    Private Sub BuildPanel(keepFocusOn As String)
         _panel.SuspendLayout()
-        _panel.AutoScrollPosition = Point.Empty
         For Each c As Control In _panel.Controls.Cast(Of Control)().ToList()
-            c.Dispose()
+            If Not _scroller.Owns(c) Then c.Dispose()
         Next
-        _panel.Controls.Clear()
 
         Dim pad As Integer = UiHelper.Dpi(18)
         Dim width As Integer = UiHelper.Dpi(440)
-        Dim inner As Integer = width - pad * 2 - scrollReserve
+        Dim inner As Integer = width - pad * 2
         Dim gap As Integer = UiHelper.Dpi(8)
         Dim chipH As Integer = FilterChip.PreferredHeight()
         Dim y As Integer = pad
@@ -474,17 +473,11 @@ Public Class FilterFacetsButton
         _panel.Controls.Add(count)
         y += UiHelper.Dpi(36) + pad
 
-        If y > _maxHeight AndAlso scrollReserve = 0 Then
-            _panel.ResumeLayout(False)
-            BuildPanel(keepFocusOn, SystemInformation.VerticalScrollBarWidth)
-            Return
-        End If
-        _panel.AutoScroll = y > _maxHeight
         _panel.Size = New Size(width, Math.Min(y, _maxHeight))
         Dim host As ToolStripControlHost = DirectCast(_drop.Items(0), ToolStripControlHost)
         host.Size = _panel.Size
         _panel.ResumeLayout(True)
-        If _panel.AutoScroll AndAlso scrollY > 0 Then _panel.AutoScrollPosition = New Point(0, scrollY)
+        _scroller.ContentArranged(New Size(width, y))
         If focusTarget IsNot Nothing Then focusTarget.Focus()
     End Sub
 

@@ -16,8 +16,6 @@ Imports MySql.Data.MySqlClient
 Public Class ucRevenue
     Inherits UserControl
 
-    ''' <summary>Close was pressed: the shell goes back to the dashboard.</summary>
-    Public Event CloseRequested As EventHandler
     ''' <summary>Raised when a load finishes (whether it worked or not).</summary>
     Public Event DataLoaded As EventHandler
 
@@ -68,6 +66,7 @@ Public Class ucRevenue
 
     ' Page: sized in OnLayout so the UserControl scrolls it (same approach as ucDashboard).
     Private ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
 
     ' Header
     Private ReadOnly swView As New SegmentedSwitch()
@@ -146,7 +145,7 @@ Public Class ucRevenue
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
         Padding = Padding.Empty
 
         pnlPage.BackColor = UiTheme.PageBackground
@@ -584,14 +583,10 @@ Public Class ucRevenue
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
-        If minH > viewH AndAlso Not VerticalScroll.Visible Then
-            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
-            minH = PageMinHeight(Math.Max(viewW, minW))
-        End If
-        Dim pos As Point = AutoScrollPosition
         Dim w As Integer = Math.Max(viewW, minW)
         Dim h As Integer = Math.Max(viewH, minH)
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        pnlPage.Bounds = New Rectangle(0, 0, w, h)
+        _scroller?.ContentArranged(pnlPage.Size)
         ArrangePage(w, h)
     End Sub
 
@@ -957,6 +952,8 @@ Public Class ucRevenue
             ShowData()
         Else
             ShowNotice(MessageKind.Error, failure & "  Press F5 to try again.")
+            ' Nothing loaded yet: the tiles must not keep saying "Loading…" under the error.
+            If _data Is Nothing Then bandSummary.SetAll("—", "Not loaded")
         End If
         pnlPage.Invalidate()
         card.Invalidate()

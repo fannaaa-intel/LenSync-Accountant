@@ -1,14 +1,32 @@
 # Accounting goals check: evidence
 
 First pass, after Phase 7 (2026-12-07). The checklist is in docs/PHASES.md › Accounting goals check.
-The second pass runs in Phase 10.
+Second pass: Phase 10 (2026-12-08), see the box below.
+
+> **Phase 10 re-run (2026-12-08): all 11 goals PASS.** Full run of every suite: Phase 4 50, Phase 5 76,
+> Phase 6 44, Phase 7 105, Phase 7.5 96, Phase 8 85, Phase 9 77, Goals 31, **Phase 10 43**: **607 checks,
+> 0 failures**. What Phase 10 adds to the evidence:
+> - **Goal 4 (Income Statement by hand), now with fixed numbers.** Phase10Tests loads the seed with the clock
+>   pinned to 2026-12-08, so the hand calculation in docs/TESTS_PHASE10.md §2 is the same on every run:
+>   November 2026 Revenue 73,500.00 − Cost of Services 5,550.00 = Gross Profit 67,950.00 − Operating Expenses
+>   33,273.66 = **Net Income 34,676.34**, each of the 11 account lines asserted. (The figures in §4 below are from
+>   the first pass's seed day and have since moved; GoalsTests still recomputes them on every run.)
+> - **Goal 3.** Receivables 41,000.00 (6 customers) and payables 5,800.00 (2 suppliers) asserted per customer /
+>   supplier and against the dashboard tiles.
+> - **Goal 9 (staff).** A role matrix over every screen (rule, sidebar, Navigate, each screen's own re-check) and
+>   46 admin-only repository / service calls refused for staff with nothing changed (Phase10Tests §1).
+> - **Goal 10.** The Income Statement's Excel / PDF exports and its printout carry a newly saved studio name and
+>   logo (Phase10Tests §3).
+> - No accounting rule changed in Phase 10; its code fixes are display only (error and "Not loaded" texts, the
+>   login footer's `&`, the Audit Trail grid's column widths).
 
 **Data:** the test database `lensync_accounting_test`, rebuilt from `schema.sql` + `seed.sql` on 2026-12-07.
 Seed dates are relative to the day it is loaded, so on another day the IDs and amounts below shift.
 `tools/tests/GoalsTests.vb` works them out again and prints them on every run.
 
 **How to re-run:** `powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1`
-(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Phase 7.5: 96, Phase 8: 85, Phase 9: 77, Goals: 31 checks).
+(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Phase 7.5: 96, Phase 8: 85, Phase 9: 77, Goals: 31,
+Phase 10: 43 checks).
 `-Only GoalsTests` runs only this check.
 
 > **Phase 7.5 update (2026-12-08).** The two ADD NOW gaps are done (payments against bills, equipment as a
@@ -27,7 +45,7 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 | 1 | Every peso of income is traceable | **PASS** | GoalsTests §1, below |
 | 2 | Every peso of expense is traceable | **PASS** | GoalsTests §2, below |
 | 3 | Receivables / Payables per customer / supplier, match the dashboard | **PASS** | GoalsTests §3, below |
-| 4 | Income Statement correct (checked by hand) | **PASS** | GoalsTests §4 + the working below |
+| 4 | Income Statement correct (checked by hand) | **PASS** | GoalsTests §4 + the working below; Phase10Tests §2 (fixed numbers, TESTS_PHASE10.md §2) |
 | 5 | Corrections never overwrite history | **PASS** | Phase 5 §4–7, §9; Phase 4 §5–6; triggers |
 | 6 | Only verified / posted reach reports; unverified flagged on the dashboard | **PASS** | Phase 7 §2, §7; GoalsTests §6 (new) |
 | 7 | Closed periods can't be changed by anyone | **PASS** (re-opening controlled since Phase 9) | Phase 4 §3; Phase 5 §8; Phase 9 §7; triggers |
@@ -277,3 +295,6 @@ were removed); 28 checks, 0 failures.
 Phase 9 re-run (2026-12-08): GoalsTests §5 now opens the real Settings screen; goals 9 and 10 PASS. Phase 5 and
 Phase 7.5 clean-up statements that re-open a period now set `reopened_by` / `reopened_at` / `reopen_reason`
 (the new trigger refuses a bare `status = 'Open'`). 31 checks, 0 failures.
+
+Phase 10 re-run (2026-12-08): GoalsTests unchanged, 31 checks, 0 failures; Phase10Tests (43 checks) adds the
+fixed-number hand check, the role matrix and the fresh-install branding checks (box at the top).

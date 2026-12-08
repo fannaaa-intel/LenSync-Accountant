@@ -126,7 +126,7 @@ Public Class frmExpenseDetails
         AddHandler dgvHistory.SelectionChanged, Sub(s, e) ShowChange()
         txtChange.Multiline = True
         txtChange.ReadOnly = True
-        txtChange.ScrollBars = ScrollBars.Vertical
+        TextBoxScroller.Attach(txtChange)   ' slim themed bar
         txtChange.BorderStyle = BorderStyle.None
         txtChange.BackColor = UiTheme.PageBackground
         txtChange.ForeColor = UiTheme.TextPrimary

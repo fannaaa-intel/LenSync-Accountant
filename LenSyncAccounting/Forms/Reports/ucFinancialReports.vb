@@ -34,6 +34,7 @@ Public Class ucFinancialReports
     Private Const ReportMinHeight96 As Integer = 380
 
     Private ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
     Private ReadOnly btnHistory As New RoundedButton()
     Private ReadOnly ntcNotice As New NoticeBar()
 
@@ -85,7 +86,7 @@ Public Class ucFinancialReports
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
 
         pnlPage.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlPage)
@@ -363,14 +364,10 @@ Public Class ucFinancialReports
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
-        If minH > viewH AndAlso Not VerticalScroll.Visible Then
-            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
-            minH = PageMinHeight(Math.Max(viewW, minW))
-        End If
-        Dim pos As Point = AutoScrollPosition
         Dim w As Integer = Math.Max(viewW, minW)
         Dim h As Integer = Math.Max(viewH, minH)
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        pnlPage.Bounds = New Rectangle(0, 0, w, h)
+        _scroller?.ContentArranged(pnlPage.Size)
         ArrangePage(w, h)
     End Sub
 

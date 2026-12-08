@@ -35,7 +35,7 @@ if ($testConfig -notmatch "Database=$Database;") { throw 'could not point the ha
 [IO.File]::WriteAllText((Join-Path $bin 'Render.exe.config'), $testConfig, (New-Object Text.UTF8Encoding $false))
 
 & $vbc /nologo /target:exe /optionstrict- /out:"$bin\Render.exe" /r:"$bin\LenSyncAccounting.exe" `
-    /r:"$bin\MySql.Data.dll" /r:System.Data.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll (Join-Path $here 'Render.vb') | Out-Host
+    /r:"$bin\MySql.Data.dll" /r:System.Data.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.Configuration.dll (Join-Path $here 'Render.vb') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'harness compile failed' }
 
 # name, user, width, height, target
@@ -170,11 +170,49 @@ $jobs = @(
     @('admin_dlg_add_period'                    , 'admin' , 1366, 697, 'addperiod'),
     @('admin_dlg_restore'                       , 'admin' , 1366, 697, 'restoredlg'),
     @('staff_1366_settings_refused'             , 'staff1', 1366, 697, 'screen:Settings'),
-    @('staff_1366_settings_direct'              , 'staff1', 1366, 697, 'settings')
+    @('staff_1366_settings_direct'              , 'staff1', 1366, 697, 'settings'),
+    # Phase 10: login, staff refusals at 1920, the database down, and a freshly installed studio with its own name / logo
+    @('login_1366'                              , 'admin' , 1366, 697, 'login'),
+    @('login_1920'                              , 'admin' , 1920, 1001, 'login'),
+    @('staff_1920_reports_refused'              , 'staff1', 1920, 1001, 'screen:Reports'),
+    @('staff_1920_journal_refused'              , 'staff1', 1920, 1001, 'screen:JournalEntries'),
+    @('staff_1920_settings_refused'             , 'staff1', 1920, 1001, 'screen:Settings'),
+    @('offline_1366_login'                      , 'admin' , 1366, 697, 'login:offline'),
+    @('offline_1366_dashboard'                  , 'admin' , 1366, 697, 'dashboard:Month:offline'),
+    @('offline_1366_income'                     , 'staff1', 1366, 697, 'income:offline'),
+    @('offline_1366_account'                    , 'staff1', 1366, 697, 'account:offline'),
+    @('fresh_1366_login'                        , 'admin' , 1366, 697, 'login', 'fresh'),
+    @('fresh_1366_dashboard'                    , 'admin' , 1366, 697, 'dashboard:Month', 'fresh'),
+    @('fresh_1366_reports'                      , 'admin' , 1366, 697, 'reports', 'fresh'),
+    @('fresh_1366_settings_general'             , 'admin' , 1366, 697, 'settings:section=General', 'fresh'),
+    @('fresh_1366_staff_income'                 , 'staff1', 1366, 697, 'income:preset=Year', 'fresh')
 )
+
+# The 'fresh' jobs show a new studio: its name, address and logo (fresh_logo.png) are written to the test database
+# first and the old values put back afterwards.
+$mysql = if ($env:MYSQL) { $env:MYSQL } else { 'C:\xampp\mysql\bin\mysql.exe' }
+$freshSaved = $null
+function Set-FreshStudio {
+    $script:freshSaved = (& $mysql -uroot -N -B $Database -e "SELECT HEX(studio_name), HEX(address), COALESCE(HEX(logo), ''), HEX(COALESCE(logo_file_name, '')) FROM studio_settings WHERE id = 1") -split "`t"
+    $hex = [BitConverter]::ToString([IO.File]::ReadAllBytes((Join-Path $here 'fresh_logo.png'))).Replace('-', '')
+    & $mysql -uroot $Database -e ("UPDATE studio_settings SET studio_name = 'Aparri Lens & Light Studio', address = 'Rizal St., Centro, Aparri, Cagayan', " +
+                                  "logo = 0x$hex, logo_file_name = 'fresh_logo.png' WHERE id = 1")
+    if ($LASTEXITCODE -ne 0) { throw 'could not set the fresh-install studio' }
+}
+function Restore-Studio {
+    if (-not $script:freshSaved) { return }
+    $s = $script:freshSaved
+    $logo = if ($s[2]) { "X'$($s[2])'" } else { 'NULL' }
+    $file = if ($s[3]) { "X'$($s[3])'" } else { 'NULL' }
+    & $mysql -uroot $Database -e "UPDATE studio_settings SET studio_name = X'$($s[0])', address = X'$($s[1])', logo = $logo, logo_file_name = $file WHERE id = 1"
+    $script:freshSaved = $null
+}
+
 $failed = 0
 foreach ($j in $jobs) {
     if ($Only -and ($Only -notcontains $j[0])) { continue }
+    if ($j.Count -gt 5 -and $j[5] -eq 'fresh' -and -not $freshSaved) { Set-FreshStudio }
+    if (-not ($j.Count -gt 5 -and $j[5] -eq 'fresh') -and $freshSaved) { Restore-Studio }
     $png = Join-Path $out "$($j[0]).png"
     $stdout = Join-Path $out "$($j[0]).out.txt"
     $stderr = Join-Path $out "$($j[0]).err.txt"
@@ -185,4 +223,5 @@ foreach ($j in $jobs) {
     Get-Content $stderr | Select-Object -First 12
     if ($p.ExitCode -ne 0) { $failed++ }
 }
+Restore-Studio
 if ($failed -gt 0) { throw "$failed render(s) failed" }

@@ -8,7 +8,6 @@ Public Class ucSettings
     Inherits UserControl
     Implements IStudioNameScreen
 
-    Public Event CloseRequested As EventHandler
     ''' <summary>A section saved studio_settings: frmMain re-reads them (name, formats, auto-logout, dashboard rows).</summary>
     Public Event SettingsSaved As EventHandler
     ''' <summary>A backup was restored: frmMain logs out.</summary>
@@ -21,7 +20,6 @@ Public Class ucSettings
     Private Const NavWidth96 As Integer = 232
     Private Const ItemHeight96 As Integer = 44
 
-    Private ReadOnly btnClose As New RoundedButton With {.Text = "Close", .ButtonStyle = RoundedButtonStyle.Secondary}
     Private ReadOnly nav As New SectionList()
     Private ReadOnly pnlHost As New Panel()
     Private ReadOnly cardRefused As New RoundedPanel()
@@ -38,8 +36,6 @@ Public Class ucSettings
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        tips.SetToolTip(btnClose, "Back to the dashboard")
-        AddHandler btnClose.Click, Sub(s, e) RaiseEvent CloseRequested(Me, EventArgs.Empty)
         pnlHost.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlHost)
         AddHandler nav.SectionClicked, Sub(s, sec) ShowSection(sec)
@@ -49,7 +45,7 @@ Public Class ucSettings
         cardRefused.Visible = False
         AddHandler cardRefused.Paint, AddressOf PaintRefused
 
-        Controls.AddRange(New Control() {btnClose, nav, pnlHost, cardRefused})
+        Controls.AddRange(New Control() {nav, pnlHost, cardRefused})
         ResumeLayout(False)
 
         If IsAllowed Then
@@ -177,8 +173,6 @@ Public Class ucSettings
         If nav Is Nothing Then Return
         Dim pad As Integer = UiHelper.Dpi(PadX96)
         Dim top As Integer = HeaderHeight
-        Dim bw As Integer = Math.Max(btnClose.PreferredWidth(Nothing), UiHelper.Dpi(96))
-        btnClose.Bounds = New Rectangle(ClientSize.Width - pad - bw, UiHelper.Dpi(TopPad96) + UiHelper.Dpi(6), bw, UiHelper.Dpi(40))
         Dim navW As Integer = UiHelper.Dpi(NavWidth96)
         Dim bottom As Integer = ClientSize.Height - UiHelper.Dpi(18)
         nav.Bounds = New Rectangle(pad, top, navW, Math.Min(nav.PreferredHeight, Math.Max(0, bottom - top)))
@@ -195,7 +189,7 @@ Public Class ucSettings
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim caption As String = AppInfo.ProductName.ToUpperInvariant() & If(_studioName.Length > 0, "  ·  " & _studioName.ToUpperInvariant(), "") &
                                 If(Session.IsLoggedIn, "  ·  " & Session.CurrentUser.Role.ToUpperInvariant(), "")
-        Dim textW As Integer = Math.Max(0, btnClose.Left - UiHelper.Dpi(16) - x)
+        Dim textW As Integer = Math.Max(0, ClientSize.Width - UiHelper.Dpi(PadX96) - x)
         UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, x, y, UiHelper.Dpi(1.8F))
         y += UiTheme.FontCaption.Height + UiHelper.Dpi(6)
         Dim title As String = AppScreens.Title(AppScreen.Settings) & If(IsAllowed, "  ·  " & SettingsRules.SectionTitle(_section), "")

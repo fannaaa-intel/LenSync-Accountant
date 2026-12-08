@@ -90,6 +90,14 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly InputSoftFill As Color = UiHelper.Blend(PageBackground, White, 0.25F)
     ''' <summary>Track of a switch that is off.</summary>
     Public Shared ReadOnly ToggleOff As Color = UiHelper.Blend(CardBorder, TextMuted, 0.3F)
+    ''' <summary>Scroll bar thumb at rest (slim, soft grey-blue).</summary>
+    Public Shared ReadOnly ScrollThumb As Color = UiHelper.Blend(TextMuted, White, 0.55F)
+    ''' <summary>Scroll bar thumb under the mouse.</summary>
+    Public Shared ReadOnly ScrollThumbHover As Color = UiHelper.Blend(SecondaryBlue, White, 0.2F)
+    ''' <summary>Scroll bar thumb while dragged.</summary>
+    Public Shared ReadOnly ScrollThumbDrag As Color = Navy
+    ''' <summary>Scroll bar track, shown only while the mouse is over the bar.</summary>
+    Public Shared ReadOnly ScrollTrack As Color = Color.FromArgb(160, CardBorder)
 
 #End Region
 

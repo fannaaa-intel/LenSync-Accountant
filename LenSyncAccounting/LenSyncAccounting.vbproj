@@ -152,6 +152,9 @@
     <Compile Include="Controls\ActionRow.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\ThemedScrollBar.vb" />
+    <Compile Include="Controls\ContentScroller.vb" />
+    <Compile Include="Controls\TextBoxScroller.vb" />
     <Compile Include="Controls\ThemedGrid.vb">
       <SubType>Component</SubType>
     </Compile>

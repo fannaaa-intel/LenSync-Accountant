@@ -12,7 +12,6 @@ Public Class ucJournalEntries
     Inherits UserControl
     Implements IStudioNameScreen
 
-    Public Event CloseRequested As EventHandler
     ''' <summary>Back to Expenses was pressed.</summary>
     Public Event BackRequested As EventHandler
     Public Event DataLoaded As EventHandler
@@ -32,8 +31,8 @@ Public Class ucJournalEntries
     Private Const CardMinHeight96 As Integer = 400
 
     Private ReadOnly pnlPage As New Panel()
+    Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
     Private ReadOnly btnBack As New RoundedButton()
-    Private ReadOnly btnClose As New RoundedButton()
     Private ReadOnly btnExport As New RoundedButton()      ' opens mnuExport (administrator)
     Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
     Private ReadOnly ntcNotice As New NoticeBar()
@@ -82,16 +81,14 @@ Public Class ucJournalEntries
         BackColor = UiTheme.PageBackground
         Font = UiTheme.FontBody
         DoubleBuffered = True
-        AutoScroll = True
+        _scroller = New ContentScroller(Me)
 
         pnlPage.BackColor = UiTheme.PageBackground
         UiHelper.SetDoubleBuffered(pnlPage)
         AddHandler pnlPage.Paint, AddressOf PaintHeader
 
         SetupButton(btnBack, "Back to Expenses", RoundedButtonStyle.Secondary, "The Expenses screen")
-        SetupButton(btnClose, "Close", RoundedButtonStyle.Secondary, "Back to the dashboard")
         AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
-        AddHandler btnClose.Click, Sub(s, e) RaiseEvent CloseRequested(Me, EventArgs.Empty)
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the entries listed (administrator)")
         btnExport.IconGlyph = Icons.Download
         btnExport.ShowChevron = True
@@ -184,7 +181,7 @@ Public Class ucJournalEntries
 
         card.Controls.AddRange(New Control() {swStatus, txtSearch, cboDate, btnClear, btnPost, btnReverse, btnVoid, btnExpense,
                                               dgvEntries, dgvLines})
-        pnlPage.Controls.AddRange(New Control() {btnBack, btnClose, btnExport, ntcNotice, kpiDrafts, kpiPosted, kpiReversed, kpiVoid, card})
+        pnlPage.Controls.AddRange(New Control() {btnBack, btnExport, ntcNotice, kpiDrafts, kpiPosted, kpiReversed, kpiVoid, card})
         Controls.Add(pnlPage)
 
         _suppress = True
@@ -199,7 +196,7 @@ Public Class ucJournalEntries
             card.Enabled = False
             btnExport.Visible = False
         End If
-        Dim order As Control() = {btnExport, btnBack, btnClose, kpiDrafts, card}
+        Dim order As Control() = {btnExport, btnBack, kpiDrafts, card}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -277,14 +274,10 @@ Public Class ucJournalEntries
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
-        If minH > viewH AndAlso Not VerticalScroll.Visible Then
-            viewW = Math.Max(0, viewW - SystemInformation.VerticalScrollBarWidth)
-            minH = PageMinHeight(Math.Max(viewW, minW))
-        End If
-        Dim pos As Point = AutoScrollPosition
         Dim w As Integer = Math.Max(viewW, minW)
         Dim h As Integer = Math.Max(viewH, minH)
-        pnlPage.Bounds = New Rectangle(pos.X, pos.Y, w, h)
+        pnlPage.Bounds = New Rectangle(0, 0, w, h)
+        _scroller?.ContentArranged(pnlPage.Size)
         ArrangePage(w, h)
     End Sub
 
@@ -297,7 +290,7 @@ Public Class ucJournalEntries
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnClose, btnBack, btnExport}
+        For Each b In New RoundedButton() {btnBack, btnExport}
             If b Is btnExport AndAlso Not _allowed Then Continue For   ' administrator only
             Dim bw As Integer = If(b Is btnExport, b.PreferredWidth(Nothing), TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30))
             b.Bounds = New Rectangle(right - bw, by, bw, bh)

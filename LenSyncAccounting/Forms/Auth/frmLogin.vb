@@ -20,6 +20,7 @@ Public Class frmLogin
 
     Private ReadOnly pnlBrand As New BrandPanel()
     Private ReadOnly pnlPane As New Panel()
+    Private _paneScroller As ContentScroller   ' slim themed bars on short screens
     Private ReadOnly ntcDevMode As New NoticeBar()
     Private ReadOnly pnlForm As New Panel()
     Private ReadOnly lblUsername As New Label()
@@ -57,7 +58,7 @@ Public Class frmLogin
 
     Private Sub BuildControls()
         pnlPane.BackColor = UiTheme.White
-        pnlPane.AutoScroll = True
+        _paneScroller = New ContentScroller(pnlPane)
         pnlForm.BackColor = UiTheme.White
         UiHelper.SetDoubleBuffered(pnlForm)
         AddHandler pnlForm.Paint, AddressOf PaintFormHeader
@@ -106,6 +107,7 @@ Public Class frmLogin
         lblFooter.ForeColor = UiTheme.TextMuted
         lblFooter.BackColor = UiTheme.White
         lblFooter.TextAlign = ContentAlignment.MiddleCenter
+        lblFooter.UseMnemonic = False   ' a studio name such as "Lens & Light" must keep its &
         lblFooter.AutoEllipsis = True
 
         pnlForm.Controls.AddRange(New Control() {lblUsername, txtUsername, lblPassword, lblCaps, txtPassword,
@@ -245,6 +247,7 @@ Public Class frmLogin
         End If
         lblFooter.Bounds = New Rectangle(margin, Math.Max(pnlForm.Bottom + margin, paneH - footerH - margin \ 2),
                                          Math.Max(0, paneW - margin * 2), footerH)
+        _paneScroller?.ContentArranged(New Size(Math.Max(paneW, blockLeft + blockW + margin), lblFooter.Bottom + margin \ 2))
         pnlForm.Invalidate()
     End Sub
 
