@@ -191,7 +191,7 @@ Module Phase75Tests
         Dim lateNo As String = ExpenseRepository.RecordPayment(Pay(elecId, today, 50D, cash))
         Check("a payment dated today on a bill from the closed month is fine (the payment's own date counts)", lateNo IsNot Nothing)
         ExpenseRepository.VoidPayment(Scalar(Of Integer)($"SELECT id FROM expense_payments WHERE payment_no = '{lateNo}'"), "closed-period test")
-        Exec($"UPDATE accounting_periods SET status = 'Open' WHERE start_date = '{lastMonth:yyyy-MM-dd}'")
+        Exec($"UPDATE accounting_periods SET reopened_at = GREATEST(NOW(), COALESCE(reopened_at, NOW()) + INTERVAL 1 SECOND), reopened_by = closed_by, reopen_reason = 'test cleanup', status = 'Open' WHERE status = 'Closed' AND start_date = '{lastMonth:yyyy-MM-dd}'")
 
         ' ---------------------------------------------------------------------------------------------
         Section("4. Cash vs accrual expense facts (ReportRules.ExpenseFactsSql)")

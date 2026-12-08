@@ -8,7 +8,7 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 `tools/tests/GoalsTests.vb` works them out again and prints them on every run.
 
 **How to re-run:** `powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1`
-(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Phase 7.5: 96, Goals: 28 checks).
+(Phase 4: 50, Phase 5: 76, Phase 6: 44, Phase 7: 105, Phase 7.5: 96, Phase 8: 85, Phase 9: 77, Goals: 31 checks).
 `-Only GoalsTests` runs only this check.
 
 > **Phase 7.5 update (2026-12-08).** The two ADD NOW gaps are done (payments against bills, equipment as a
@@ -30,10 +30,10 @@ Seed dates are relative to the day it is loaded, so on another day the IDs and a
 | 4 | Income Statement correct (checked by hand) | **PASS** | GoalsTests §4 + the working below |
 | 5 | Corrections never overwrite history | **PASS** | Phase 5 §4–7, §9; Phase 4 §5–6; triggers |
 | 6 | Only verified / posted reach reports; unverified flagged on the dashboard | **PASS** | Phase 7 §2, §7; GoalsTests §6 (new) |
-| 7 | Closed periods can't be changed by anyone | **PASS** (see note) | Phase 4 §3; Phase 5 §8; triggers |
+| 7 | Closed periods can't be changed by anyone | **PASS** (re-opening controlled since Phase 9) | Phase 4 §3; Phase 5 §8; Phase 9 §7; triggers |
 | 8 | No duplicate imports; duplicates flagged | **PASS** | Phase 4 §1–2, §6; Phase 5 §1 |
-| 9 | Staff can record but can't see Reports, Users, Settings | **PARTIAL**: refusal PASS; Users re-checked with the real screen (Phase 8); Settings screen PENDING (Phase 9) | Phase 7 §14; Phase 8 §1; GoalsTests §5; Phase 4 §5, Phase 5 §2 |
-| 10 | Backup, restore and export | **PARTIAL**: export PASS; backup / restore PENDING (Phase 9) | Phase 6 (44 checks); Phase 7 export checks |
+| 9 | Staff can record but can't see Reports, Users, Settings | **PASS** (real Users screen in Phase 8, real Settings screen in Phase 9) | Phase 7 §14; Phase 8 §1; Phase 9 §1; GoalsTests §5; Phase 4 §5, Phase 5 §2 |
+| 10 | Backup, restore and export | **PASS** (backup + tested restore in Phase 9) | Phase 6 (44 checks); Phase 7 export checks; Phase 9 §9 |
 | 11 | POS gap list written | **PASS** (both ADD NOW gaps done in Phase 7.5) | docs/ACCOUNTING_GAPS.md |
 
 **FAIL: none.**
@@ -215,9 +215,14 @@ adjustment's default date is the expense's date when its period is open, otherwi
   posting a draft while its month is closed refused.
 - Database: `fn_period_is_closed` + `trg_revenue_*`, `trg_expense_*`, `trg_journal_*` refuse insert / update
   for everyone, including direct SQL.
-- **Note for Phase 9:** nothing yet controls **re-opening** a period (`accounting_periods.status` can be
-  set back to Open with a plain UPDATE; the tests do this). The Phase 9 "close period" screen must decide
-  who may re-open a period (admin only, with a reason, audited), or refuse it.
+- **Re-opening (Phase 9, 2026-12-08): controlled.** Only the administrator closes and re-opens periods
+  (Settings > Accounting, `PeriodRepository`). Periods close in order and only after their last day;
+  re-opening needs a reason (at least 5 characters), goes latest-closed first, records `reopened_by`,
+  `reopened_at` and `reopen_reason` on the row and writes a "Reopen Period" audit row. The database enforces
+  the same rules for direct SQL: `trg_periods_bu` refuses Closed → Open without who / when / why, or while a
+  later period is closed, and refuses changing a closed period's dates; `trg_periods_bd` refuses deleting a
+  closed period; `trg_periods_bi` refuses overlaps (Phase 9 §7, all error 1644). The older suites' clean-up
+  statements now fill in those columns.
 
 ## 8. Duplicates
 
@@ -241,7 +246,10 @@ adjustment's default date is the expense's date when its period is open, otherwi
   `ucUserManagement.IsAllowed` is false for staff, `UserManagementRepository.LoadPage` refuses them, and staff
   reach My Account (their own row only). Phase 8 §1: all 15 repository calls refuse staff with nothing changed,
   and the screen's exports are admin-only (`RequiresAdmin`, `SourceTable`).
-- **PENDING (Phase 9):** repeat with the real Settings screen and its repository calls.
+- **Settings: PASS (Phase 9, 2026-12-08).** GoalsTests §5 uses the real `ucSettings` (`IsAllowed` false, no
+  section shown) and `SettingsRepository.GetAll` refuses staff. Phase 9 §1: all 23 Settings calls
+  (settings, periods, categories, backup / restore, test email) refuse staff with nothing changed; the Audit
+  Trail and its export are admin-only.
 
 ## 10. Backup, restore, export
 
@@ -249,8 +257,14 @@ adjustment's default date is the expense's date when its period is open, otherwi
   with ClosedXML / PDFsharp (studio header from settings, ₱ formats, totals, header row repeated, friendly
   errors on locked files, audit row per export, Staff refused Journal export). Phase 7: the Income Statement
   to Excel / PDF, audited on its `report_history` id. Sample files: `tools/samples/` (not committed).
-- **Backup / restore: PENDING (Phase 9).** Restore must be tested into a fresh database (row counts,
-  triggers, a login), as PHASES.md Phase 9 says.
+- **Backup / restore: PASS (Phase 9, 2026-12-08).** Phase 9 §9: Back up now writes one zip (database.sql from
+  mysqldump with triggers and routines, the attachments folder, manifest.txt with every table's row count).
+  The dump is loaded with mysql.exe into a **fresh database** (`lensync_accounting_restore_test`): all 30
+  tables' row counts match the manifest and the 33 triggers exist. Then data is changed and the backup is
+  restored over the test database: row counts match again, the later changes are gone, the triggers exist
+  and still fire (UPDATE audit_log refused), `AuthService.Login` works, the attachments folder is the
+  backup's, and the history shows the safety backup and the Restore row. Scheduled backups: IsDue / NextDue
+  cases in Phase 9 §8.
 
 ## Bugs found and fixed in this pass
 
@@ -259,3 +273,7 @@ None. Nothing failed; no code under `LenSyncAccounting/` was changed. Added `too
 
 Phase 7.5 re-run: GoalsTests §2–§4 rewritten to compute from `expense_payments` (the old payment columns
 were removed); 28 checks, 0 failures.
+
+Phase 9 re-run (2026-12-08): GoalsTests §5 now opens the real Settings screen; goals 9 and 10 PASS. Phase 5 and
+Phase 7.5 clean-up statements that re-open a period now set `reopened_by` / `reopened_at` / `reopen_reason`
+(the new trigger refuses a bare `status = 'Open'`). 31 checks, 0 failures.

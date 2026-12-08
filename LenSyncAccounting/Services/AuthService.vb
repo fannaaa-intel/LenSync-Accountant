@@ -16,6 +16,8 @@ Public Enum LogoutKind
     ''' password reset) while it was logged in. The session row was already closed by User Management.
     ''' </summary>
     EndedByAdmin
+    ''' <summary>The administrator restored the database from a backup (Settings): everyone logs in again.</summary>
+    AfterRestore
 End Enum
 
 ''' <summary>
@@ -163,6 +165,8 @@ Public NotInheritable Class AuthService
                 eventType = SecurityRepository.LoginEvents.AutoLogout
             Case LogoutKind.DeclinedPasswordChange
                 details = "Left the first log-in password change"
+            Case LogoutKind.AfterRestore
+                details = "Logged out after restoring the database from a backup"
             Case LogoutKind.EndedByAdmin
                 ' Usually already ended (with a "Session Ended" row) by User Management; a role change leaves it
                 ' open, so close it here.

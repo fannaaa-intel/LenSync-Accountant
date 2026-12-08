@@ -398,35 +398,52 @@ The two ADD NOW gaps from the Accounting goals check (`docs/ACCOUNTING_GAPS.md`)
 - [x] My Account: staff edits own profile and changes own password
       _(`ucMyAccount` via `Services/AccountService.vb`: full name, email, contact (username / role read-only);
       change password needs the current one, the sign-up password rules, confirmation, differs from the current;
-      BCrypt. Staff: sidebar; Admin: Settings › "Open My Account" until Phase 9. Tests: `tools/tests/Phase8Tests.vb`,
+      BCrypt. Staff: sidebar; Admin: Settings › My Account (Phase 9). Tests: `tools/tests/Phase8Tests.vb`,
       evidence in `docs/TESTS_PHASE8.md`)_
 
 ## Phase 9 — Settings (Admin only)
-- [ ] General: studio name, address, contact, logo, date/time format
-- [ ] Accounting: cash/accrual, fiscal year, revenue & expense categories, tax, close period
+Built 2026-12-08: `Forms/Settings/ucSettings` (left section list + one panel per section, created on first use),
+`SettingsRepository` / `PeriodRepository` / `CategoryRepository` / `BackupService`, migration
+`004_settings_periods_backup.sql`. Every repository call re-checks `Session.IsAdmin` and the user's role in the
+database; every save is one transaction with one `audit_log` row holding only the changed fields.
+Tests: `tools/tests/Phase9Tests.vb` (77 checks), evidence in `docs/TESTS_PHASE9.md`.
+- [x] General: studio name, address, contact, logo, date/time format
+      _(also owner, description, TIN; logo PNG/JPG ≤ 1 MB checked by its bytes; the date/time format is applied
+      at once by frmMain (Formatters.ApplyStudioFormats) and used by reports and exports; studio logo badge in
+      the sidebar)_
+- [x] Accounting: cash/accrual, fiscal year, revenue & expense categories, tax, close period
       (plus the capitalisation threshold and which expense categories can be capitalised, Phase 7.5)
       **Decided (2026-12-08): re-opening a closed period** = administrator only, with a required reason
       and an `audit_log` row. The database refuses a reopen without `reopened_by` / `reopened_at` /
       `reopen_reason`, and refuses reopening a period while any later period is still Closed
       (reopen the latest first).
-- [ ] User & Access: password rules, auto-logout minutes
-- [ ] Notifications: toggles for each alert type
+      _(new categories get their own ledger account (next free code in 4xxx/5xxx/6xxx); at least one active
+      revenue category and expense categories covering Operating and Inventory are kept; Accrual is stored as
+      the requested method, reports still compute on Cash (REPORT_RULES))_
+- [x] User & Access: password rules, auto-logout minutes
+- [x] Notifications: toggles for each alert type
       **Decided (2026-12-08): no low-cash toggle.** `notify_low_cash` / `low_cash_threshold` are dropped
       from the screen: LenSync has no cash balance (gap marked LATER in ACCOUNTING_GAPS.md: needs cash
       accounts + opening balances)
-- [ ] Email (SMTP): **move the SMTP settings here** (host, port, TLS, user, from name/email, app
+- [x] Email (SMTP): **move the SMTP settings here** (host, port, TLS, user, from name/email, app
       password stored encrypted in `studio_settings.smtp_password_protected` via DPAPI) with a
       "Send test email" button. `EmailService` then reads `studio_settings` first and keeps
       `smtp.secret.config` only as a fallback; DEV MODE stays when no password is set anywhere.
-- [ ] Backup & Restore: mysqldump/mysql from XAMPP path, schedule, history, last backup
+- [x] Backup & Restore: mysqldump/mysql from XAMPP path, schedule, history, last backup
       **Note:** back up with `mysqldump --routines --triggers` (plus `--single-transaction`) or the
       schema's triggers (closed periods, posted journals, append-only audit log) are lost.
       Restore must be **tested**: restore a backup into a fresh database and check row counts,
       triggers and a login before ticking this.
       Backups must also include the attachments folder (`%ProgramData%\LenSync\Attachments` or the
       `AttachmentsFolder` setting), and restore must put it back.
-- [ ] Audit Trail viewer + export
-- [ ] System Information: LenSync version, DB status, last backup, About, Help
+      _(done: one zip = database.sql + attachments/ + manifest.txt; restore takes a safety backup first, checks
+      row counts and triggers against the manifest, rolls back on failure, then logs everyone out. Tested:
+      Phase 9 §9 loads the dump into a fresh database (`lensync_accounting_restore_test`) and restores over
+      the test database: row counts, 33 triggers (and one firing), a login and the attachments all checked.
+      Scheduled backups run from frmMain every minute when due (Daily / Weekly / Monthly at a time))_
+- [x] Audit Trail viewer + export
+      _(`ucUserManagement` in audit mode inside Settings: Activity log + Login history tabs, admin-only export)_
+- [x] System Information: LenSync version, DB status, last backup, About, Help
 
 ## Accounting goals check (run after Phase 7, again in Phase 10)
 Purpose: prove the system actually does the accounting job, not just shows screens.
@@ -443,14 +460,15 @@ read only). Compare it with LenSync and list anything it does that LenSync is mi
       reversed instead of edited, deletes are soft, everything is in the audit log
 - [x] Only verified / posted records reach reports; unverified imports are flagged on the dashboard
 - [x] Closed accounting periods cannot be changed by anyone
-      _(Phase 9: nothing controls **re-opening** a period yet; decide who may, with a reason and an audit row)_
+      _(Phase 9: re-opening is admin-only, with a reason, latest first, audited; the database refuses anything
+      else (trg_periods_bu / _bd / _bi, Phase 9 §7))_
 - [x] No duplicate imports; duplicates are flagged
-- [ ] Staff can record but cannot see Financial Reports, Users or Settings
+- [x] Staff can record but cannot see Financial Reports, Users or Settings
       _(first pass: recording and the refusal PASS (Reports: Phase 7 §14; Users / Settings / Journal: GoalsTests §5).
       Phase 8: re-checked with the real User Management screen and its repository (GoalsTests §5, Phase 8 §1).
-      PENDING Phase 9: the same for the real Settings screen)_
-- [ ] Data can be backed up, restored and exported (Excel/PDF)
-      _(first pass: export PASS (Phase 6, Phase 7 §13). PENDING Phase 9: backup and a tested restore)_
+      Phase 9: the real Settings screen and all 23 of its calls refuse staff (GoalsTests §5, Phase 9 §1))_
+- [x] Data can be backed up, restored and exported (Excel/PDF)
+      _(first pass: export PASS (Phase 6, Phase 7 §13). Phase 9 §9: backup and a tested restore)_
 - [x] Gap list from the POS Paint Store comparison written to `docs/ACCOUNTING_GAPS.md`,
       each gap marked: add now / later / not needed for a photo studio
       _(ADD NOW: payments against bills (supplier payment with its own date) and equipment as a

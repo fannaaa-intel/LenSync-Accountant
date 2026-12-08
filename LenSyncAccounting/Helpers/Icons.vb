@@ -43,6 +43,14 @@ Public NotInheritable Class Icons
     Public Const Tag As String = ChrW(&HE8EC)           ' Category / service filters
     Public Const Wallet As String = ChrW(&HE8C7)        ' Payment method filter
     Public Const Shield As String = ChrW(&HEA18)        ' Review (verified) filter
+    Public Const Mail As String = ChrW(&HE715)          ' Settings > Email
+    Public Const Save As String = ChrW(&HE74E)          ' Backup
+    Public Const Info As String = ChrW(&HE946)          ' System information
+    Public Const History As String = ChrW(&HE81C)       ' Audit trail
+    Public Const Calculator As String = ChrW(&HE8EF)    ' Settings > Accounting
+    Public Const Folder As String = ChrW(&HE8B7)        ' Browse for a folder
+    Public Const Edit As String = ChrW(&HE70F)
+    Public Const Upload As String = ChrW(&HE898)        ' Upload a logo
 
     ''' <summary>Draws a glyph centered in a rectangle.</summary>
     Public Shared Sub Draw(g As Graphics, glyph As String, font As Font, color As Color, bounds As Rectangle)

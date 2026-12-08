@@ -310,9 +310,15 @@ Module GoalsTests
               adminOnly.All(Function(s) AppScreens.IsAdminOnly(s) AndAlso Not AppScreens.CanOpen(s)))
         Check("staff can open Dashboard, Income, Expenses and My Account",
               {AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.MyAccount}.All(Function(s) AppScreens.CanOpen(s)))
-        Using p As New ucPlaceholder(AppScreen.Settings, Nothing, "Test")
-            Dim allowed As Boolean = CBool(GetType(ucPlaceholder).GetField("_allowed", BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(p))
-            Check("the Settings screen (placeholder until Phase 9) re-checks the role and shows ""Administrators only""", Not allowed)
+        Using p As New ucSettings(Nothing, "Test")
+            Dim refusal As String = Nothing
+            Try
+                SettingsRepository.GetAll()
+            Catch ex As ActionRefusedException
+                refusal = ex.Message
+            End Try
+            Check("the Settings screen re-checks the role (IsAllowed False, no section shown) and SettingsRepository.GetAll refuses staff",
+                  Not p.IsAllowed AndAlso p.CurrentPanel Is Nothing AndAlso refusal IsNot Nothing, refusal)
         End Using
         Using um As New ucUserManagement(Nothing, "Test")
             Check("the real User Management screen (Phase 8) re-checks the role: refused for staff", Not um.IsAllowed)

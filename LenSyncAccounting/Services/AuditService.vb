@@ -51,6 +51,18 @@ Public NotInheritable Class AuditService
         Public Const Unlock As String = "Unlock"
         ''' <summary>The administrator ended someone's session (Login &amp; security).</summary>
         Public Const EndSession As String = "End Session"
+        ''' <summary>Settings (Phase 9): an accounting period was closed (read-only from then on).</summary>
+        Public Const ClosePeriod As String = "Close Period"
+        ''' <summary>Settings: a closed period was reopened by the administrator, with a reason.</summary>
+        Public Const ReopenPeriod As String = "Reopen Period"
+        ''' <summary>Settings: the database (and attachments) were backed up.</summary>
+        Public Const Backup As String = "Backup"
+        ''' <summary>Settings: the database was restored from a backup.</summary>
+        Public Const Restore As String = "Restore"
+        ''' <summary>Settings: a backup file was deleted (the history row stays, marked deleted).</summary>
+        Public Const DeleteBackup As String = "Delete Backup"
+        ''' <summary>Settings > Email: a test email was sent (the password is never logged).</summary>
+        Public Const TestEmail As String = "Test Email"
     End Class
 
     ''' <summary>

@@ -1,4 +1,4 @@
-''' <summary>
+﻿''' <summary>
 ''' Base for the card-style pop-ups built in code (Sign up, Forgot password, Change password):
 ''' gold accent line, small caption, title, subtitle, a vertical stack of rows, an inline notice and
 ''' a two-button footer (secondary left, primary right). The dialog sizes itself to its rows and
@@ -45,6 +45,9 @@ Public Class frmCardDialog
         pnlAccent.Dock = DockStyle.Top
         pnlAccent.Height = UiHelper.Dpi(4)
 
+        lblCaption.UseMnemonic = False   ' "Backup & Restore" must keep its &
+        lblTitle.UseMnemonic = False
+        lblSubtitle.UseMnemonic = False
         lblCaption.Font = UiTheme.FontCaption
         lblCaption.ForeColor = UiTheme.DarkGold
         lblCaption.AutoSize = True

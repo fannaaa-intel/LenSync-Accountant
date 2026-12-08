@@ -1,4 +1,4 @@
-Imports MySql.Data.MySqlClient
+﻿Imports MySql.Data.MySqlClient
 
 ''' <summary>
 ''' My Account (Phase 8): the logged-in user's own profile and password. Staff open it from the sidebar; the
@@ -129,6 +129,17 @@ Public Class ucMyAccount
         card.Controls.Add(box)
     End Sub
 
+    ''' <summary>Shown inside Settings (the administrator's My Account): no Close button, Settings has its own way back.</summary>
+    Public Property Embedded As Boolean
+        Get
+            Return Not btnClose.Visible
+        End Get
+        Set(value As Boolean)
+            btnClose.Visible = Not value
+            PerformLayout()
+        End Set
+    End Property
+
     ''' <summary>The account shown (after DataLoaded).</summary>
     Public ReadOnly Property Account As UserRow
         Get
@@ -142,7 +153,27 @@ Public Class ucMyAccount
         Return UiHelper.Dpi(v)
     End Function
 
-    Private Shared Function HeaderHeight() As Integer
+    ' Inside Settings the Settings header already names the screen: no header of its own and no outer padding.
+    Private ReadOnly Property PadX As Integer
+        Get
+            Return If(Embedded, 0, Dpi(PadX96))
+        End Get
+    End Property
+
+    Private ReadOnly Property TopPad As Integer
+        Get
+            Return If(Embedded, 0, Dpi(TopPad96))
+        End Get
+    End Property
+
+    Private ReadOnly Property MinWidth As Integer
+        Get
+            Return Dpi(If(Embedded, 760, MinContentWidth96))
+        End Get
+    End Property
+
+    Private Function HeaderHeight() As Integer
+        If Embedded Then Return 0
         Return UiTheme.FontCaption.Height + Dpi(6) + UiTheme.FontGreeting.Height + Dpi(4) + UiTheme.FontSmall.Height
     End Function
 
@@ -167,10 +198,10 @@ Public Class ucMyAccount
     End Sub
 
     Private Sub LayoutPage()
-        Dim w As Integer = Math.Max(ClientSize.Width, Dpi(MinContentWidth96))
+        Dim w As Integer = Math.Max(ClientSize.Width, MinWidth)
         Dim needed As Integer = Arrange(w, measureOnly:=True)
         If needed > ClientSize.Height AndAlso Not VerticalScroll.Visible Then
-            w = Math.Max(ClientSize.Width - SystemInformation.VerticalScrollBarWidth, Dpi(MinContentWidth96))
+            w = Math.Max(ClientSize.Width - SystemInformation.VerticalScrollBarWidth, MinWidth)
             needed = Arrange(w, measureOnly:=True)
         End If
         Dim h As Integer = Math.Max(ClientSize.Height, needed)
@@ -182,17 +213,17 @@ Public Class ucMyAccount
 
     ''' <summary>Two columns (profile | password + account info), centred up to MaxCardWidth96 each. Returns the page height needed.</summary>
     Private Function Arrange(w As Integer, measureOnly As Boolean) As Integer
-        Dim x As Integer = Dpi(PadX96)
+        Dim x As Integer = PadX
         Dim gap As Integer = Dpi(Gap96)
-        Dim y As Integer = Dpi(TopPad96)
+        Dim y As Integer = TopPad
         Dim hh As Integer = HeaderHeight()
         Dim bh As Integer = Dpi(FieldHeight96)
         If Not measureOnly Then
             Dim bw As Integer = TextRenderer.MeasureText(btnClose.Text, btnClose.Font).Width + Dpi(30)
             btnClose.Bounds = New Rectangle(w - x - bw, y + (hh - bh) \ 2, bw, bh)
         End If
-        y += hh + gap + Dpi(4)
-        Dim avail As Integer = w - x * 2
+        If hh > 0 Then y += hh + gap + Dpi(4)
+        Dim avail As Integer = w - x - If(Embedded, Dpi(8), x)   ' embedded: the Settings panels' 8 px right gutter
         Dim colW As Integer = Math.Min(Dpi(MaxCardWidth96), (avail - gap) \ 2)
         Dim left As Integer = x
         Dim right As Integer = left + colW + gap
@@ -209,7 +240,7 @@ Public Class ucMyAccount
             Dim pad As Integer = Dpi(CardPad96)
             fldInfo.Bounds = New Rectangle(pad, pad + CardTitleHeight, colW - pad * 2, infoH - pad - pad \ 2 - CardTitleHeight)
         End If
-        Return y + Math.Max(hProfile + gap + infoH, hPassword) + Dpi(BottomPad96)
+        Return y + Math.Max(hProfile + gap + infoH, hPassword) + Dpi(If(Embedded, 8, BottomPad96))
     End Function
 
     ''' <summary>Title, caption + box rows, an optional meter, the notice and the button. Returns the card height.</summary>
@@ -250,9 +281,10 @@ Public Class ucMyAccount
     End Function
 
     Private Sub PaintHeader(sender As Object, e As PaintEventArgs)
+        If Embedded Then Return
         Dim g As Graphics = e.Graphics
-        Dim x As Integer = Dpi(PadX96)
-        Dim y As Integer = Dpi(TopPad96)
+        Dim x As Integer = PadX
+        Dim y As Integer = TopPad
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim caption As String = AppInfo.ProductName.ToUpperInvariant() & If(_studioName.Length > 0, "  ·  " & _studioName.ToUpperInvariant(), "") &
                                 If(Session.IsLoggedIn, "  ·  " & Session.CurrentUser.Role.ToUpperInvariant(), "")

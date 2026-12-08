@@ -63,6 +63,9 @@
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
   <ItemGroup>
@@ -178,6 +181,7 @@
     <Compile Include="Models\FinancialModels.vb" />
     <Compile Include="Models\JournalModels.vb" />
     <Compile Include="Models\RevenueModels.vb" />
+    <Compile Include="Models\SettingsModels.vb" />
     <Compile Include="Models\StudioSettings.vb" />
     <Compile Include="Models\User.vb" />
     <Compile Include="Models\UserModels.vb" />
@@ -194,6 +198,9 @@
     <Compile Include="Data\RevenueRepository.vb" />
     <Compile Include="Data\NotificationRepository.vb" />
     <Compile Include="Data\SecurityRepository.vb" />
+    <Compile Include="Data\CategoryRepository.vb" />
+    <Compile Include="Data\PeriodRepository.vb" />
+    <Compile Include="Data\SettingsGuard.vb" />
     <Compile Include="Data\SettingsRepository.vb" />
     <Compile Include="Data\UserRepository.vb" />
 
@@ -202,7 +209,9 @@
     <Compile Include="Services\AccountService.vb" />
     <Compile Include="Services\AuditService.vb" />
     <Compile Include="Services\AuthService.vb" />
+    <Compile Include="Services\BackupService.vb" />
     <Compile Include="Services\EmailService.vb" />
+    <Compile Include="Services\SecretProtector.vb" />
     <Compile Include="Services\ExportPrintDocument.vb">
       <SubType>Component</SubType>
     </Compile>
@@ -311,6 +320,44 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Users\frmResetUserPassword.vb">
+      <SubType>Form</SubType>
+    </Compile>
+
+    <!-- Settings (Phase 9) -->
+    <Compile Include="Forms\Settings\SettingsLayout.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsGeneral.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsAccounting.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsAccess.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsNotifications.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsEmail.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsBackup.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsSystem.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettings.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\frmCategoryEditor.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\frmAddPeriod.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\frmRestoreBackup.vb">
       <SubType>Form</SubType>
     </Compile>
 

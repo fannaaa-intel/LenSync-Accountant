@@ -1,21 +1,39 @@
 ''' <summary>
-''' The parts of the studio_settings row the app needs so far: the studio's own details (shown on the
-''' login screen, header, reports) and the security rules. Settings (Phase 9) edits the full row.
+''' The studio_settings row (id = 1). SettingsRepository.GetStudioSettings fills the parts every user needs
+''' (studio details, formats, security rules, dashboard toggles); GetAll (administrators, Settings screen)
+''' fills everything. The SMTP password is never loaded into this object: only whether one is stored.
 ''' </summary>
 Public Class StudioSettings
     ' General
     Public Property StudioName As String = ""
+    Public Property BusinessDescription As String = ""
+    Public Property OwnerName As String = ""
     Public Property Address As String = ""
     Public Property ContactNo As String = ""
     Public Property Email As String = ""
+    Public Property Tin As String = ""
     ''' <summary>Studio logo, or Nothing when none has been uploaded. Owned by this object.</summary>
     Public Property Logo As Image
+    ''' <summary>The stored logo file (PNG / JPG bytes); filled by GetAll and used by SaveGeneral.</summary>
+    Public Property LogoBytes As Byte()
+    Public Property LogoFileName As String = ""
+    Public Property CurrencyCode As String = "PHP"
+    Public Property CurrencySymbol As String = "₱"
+    ''' <summary>"MM/dd/yyyy" or "dd/MM/yyyy" (SettingsRules.DateFormats).</summary>
+    Public Property DateFormat As String = SettingsRules.DefaultDateFormat
+    ''' <summary>"12h" or "24h".</summary>
+    Public Property TimeFormat As String = SettingsRules.DefaultTimeFormat
+    Public Property SetupCompleted As Boolean
 
     ' Accounting
     ''' <summary>"Cash" or "Accrual" (see ReportRules).</summary>
     Public Property AccountingMethod As String = "Cash"
     Public Property FiscalYearStartMonth As Integer = 1
     Public Property FiscalYearStartDay As Integer = 1
+    Public Property TaxEnabled As Boolean
+    Public Property TaxType As String = ""
+    Public Property TaxRate As Decimal
+    Public Property CapitalisationThreshold As Decimal = 10000D
 
     ' User and access
     Public Property PasswordMinLength As Integer = 8
@@ -26,6 +44,32 @@ Public Class StudioSettings
     Public Property AutoLogoutMinutes As Integer = 15
     Public Property OtpExpiryMinutes As Integer = 10
 
+    ' Notifications (dashboard "Needs attention" rows)
+    Public Property NotifyCustomerBalances As Boolean = True
+    Public Property NotifySupplierPayables As Boolean = True
+    Public Property NotifyUnverified As Boolean = True
+    Public Property NotifyDuplicates As Boolean = True
+
+    ' Email (SMTP)
+    Public Property SmtpHost As String = "smtp.gmail.com"
+    Public Property SmtpPort As Integer = 587
+    Public Property SmtpUseSsl As Boolean = True
+    Public Property SmtpUsername As String = ""
+    Public Property SmtpFromName As String = ""
+    Public Property SmtpFromEmail As String = ""
+    ''' <summary>True when an (encrypted) SMTP password is stored. The password itself is never read into this object.</summary>
+    Public Property SmtpPasswordSet As Boolean
+
+    ' Backup
+    Public Property BackupFolder As String = ""
+    ''' <summary>Off, Daily, Weekly or Monthly.</summary>
+    Public Property BackupSchedule As String = "Off"
+    Public Property BackupTime As TimeSpan = New TimeSpan(18, 0, 0)
+    Public Property MysqlBinPath As String = "C:\xampp\mysql\bin"
+
+    Public Property UpdatedAt As DateTime?
+    Public Property UpdatedByName As String = ""
+
     ''' <summary>Defaults used when the settings row can't be read (same values as the schema defaults).</summary>
     Public Shared Function Defaults() As StudioSettings
         Return New StudioSettings()
@@ -33,5 +77,12 @@ Public Class StudioSettings
 
     Public Function GetPasswordPolicy() As PasswordPolicy
         Return New PasswordPolicy(PasswordMinLength, PasswordRequireUppercase, PasswordRequireNumber, PasswordRequireSymbol)
+    End Function
+
+    ''' <summary>A copy without the logo image (the copy can be edited and saved; LogoBytes is shared, it is never changed in place).</summary>
+    Public Function CloneWithoutImage() As StudioSettings
+        Dim c As StudioSettings = DirectCast(MemberwiseClone(), StudioSettings)
+        c.Logo = Nothing
+        Return c
     End Function
 End Class

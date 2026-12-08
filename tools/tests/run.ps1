@@ -1,12 +1,13 @@
-# Phase 4, 5, 6, 7, 7.5, 8 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase8Tests.vb, GoalsTests.vb) rebuilds the TEST database from
+# Phase 4, 5, 6, 7, 7.5, 8, 9 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase9Tests.vb, GoalsTests.vb) rebuilds the TEST database from
 # database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
 # it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
 # Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
-# The dev database (lensync_accounting_db) is never touched.
+# Phase 9 also creates and drops lensync_accounting_restore_test (restore check). The dev database
+# (lensync_accounting_db) is never touched.
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'GoalsTests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'Phase9Tests', 'GoalsTests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -54,6 +55,7 @@ foreach ($suite in $Only) {
     [IO.File]::WriteAllText((Join-Path $bin "$suite.exe.config"), $testConfig, (New-Object Text.UTF8Encoding $false))
     & $vbc /nologo /target:exe /optionstrict- /out:"$bin\$suite.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
         /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll /r:System.Runtime.Serialization.dll `
+        /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
         /r:"$bin\ClosedXML.dll" /r:"$bin\DocumentFormat.OpenXml.dll" /r:"$bin\DocumentFormat.OpenXml.Framework.dll" `
         /r:"$bin\PdfSharp.dll" /r:"$bin\PdfSharp.Shared.dll" /r:"$bin\BCrypt-Net-Next.dll" /r:"$netstandard" `
         (Join-Path $here "$suite.vb") | Out-Host

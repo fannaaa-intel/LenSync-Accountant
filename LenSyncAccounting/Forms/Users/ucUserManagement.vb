@@ -1,4 +1,4 @@
-Imports MySql.Data.MySqlClient
+﻿Imports MySql.Data.MySqlClient
 
 ''' <summary>
 ''' User Management (administrator only), Phase 8. Three tabs in one card:
@@ -98,6 +98,8 @@ Public Class ucUserManagement
     Private ReadOnly tmrSearch As New Timer With {.Interval = 450}
 
     Private ReadOnly _allowed As Boolean
+    Private ReadOnly _auditMode As Boolean
+    Private Shared ReadOnly AuditTabNames As String() = {"Activity log", "Login history"}
     Private ReadOnly _context As String
     Private _studioName As String
     Private _data As UserPageData
@@ -118,7 +120,16 @@ Public Class ucUserManagement
     Private _detailChangesTop As Integer    ' y (in pnlAuditDetail) of the "What changed" caption
 
     Public Sub New(Optional context As String = Nothing, Optional studioName As String = "")
-        _allowed = AppScreens.CanOpen(AppScreen.Users)
+        Me.New(context, studioName, False)
+    End Sub
+
+    ''' <summary>
+    ''' auditTrail = True: the Settings > Audit Trail view of the same screen. Only the activity log and the login
+    ''' history (no KPI tiles, no user actions, no Add User); export offers only those two lists.
+    ''' </summary>
+    Public Sub New(context As String, studioName As String, auditTrail As Boolean)
+        _auditMode = auditTrail
+        _allowed = AppScreens.CanOpen(If(auditTrail, AppScreen.Settings, AppScreen.Users))
         _context = If(context, "")
         _studioName = If(studioName, "")
         SuspendLayout()
@@ -139,10 +150,12 @@ Public Class ucUserManagement
         ThemedMenu.AddItem(mnuExport, "Activity log to PDF…", Icons.Document, Sub() RunExport(Tab.Activity, ExportFormat.Pdf))
         ThemedMenu.AddItem(mnuExport, "Print activity log…", Icons.Print, Sub() RunPrint(Tab.Activity))
         ThemedMenu.AddSeparator(mnuExport)
-        ThemedMenu.AddItem(mnuExport, "Users list to Excel…", Icons.Download, Sub() RunExport(Tab.Users, ExportFormat.Excel))
-        ThemedMenu.AddItem(mnuExport, "Users list to PDF…", Icons.Document, Sub() RunExport(Tab.Users, ExportFormat.Pdf))
-        ThemedMenu.AddItem(mnuExport, "Print users list…", Icons.Print, Sub() RunPrint(Tab.Users))
-        ThemedMenu.AddSeparator(mnuExport)
+        If Not _auditMode Then
+            ThemedMenu.AddItem(mnuExport, "Users list to Excel…", Icons.Download, Sub() RunExport(Tab.Users, ExportFormat.Excel))
+            ThemedMenu.AddItem(mnuExport, "Users list to PDF…", Icons.Document, Sub() RunExport(Tab.Users, ExportFormat.Pdf))
+            ThemedMenu.AddItem(mnuExport, "Print users list…", Icons.Print, Sub() RunPrint(Tab.Users))
+            ThemedMenu.AddSeparator(mnuExport)
+        End If
         ThemedMenu.AddItem(mnuExport, "Login history to Excel…", Icons.Download, Sub() RunExport(Tab.Security, ExportFormat.Excel))
         ThemedMenu.AddItem(mnuExport, "Login history to PDF…", Icons.Document, Sub() RunExport(Tab.Security, ExportFormat.Pdf))
         AddHandler btnExport.Click, Sub(s, e) ThemedMenu.ShowBelow(mnuExport, btnExport)
@@ -173,7 +186,7 @@ Public Class ucUserManagement
         card.Radius = UiTheme.RadiusTile
         UiHelper.SetDoubleBuffered(card)
         AddHandler card.Paint, AddressOf PaintCard
-        swTabs.Items = TabNames
+        swTabs.Items = If(_auditMode, AuditTabNames, TabNames)
         swTabs.AccessibleName = "Section"
         AddHandler swTabs.SelectedIndexChanged, Sub(s, e) If Not _suppress Then ShowTab()
 
@@ -192,7 +205,7 @@ Public Class ucUserManagement
         cboRole.SelectedIndex = 0
         cboStatus.SelectedIndex = 0
         cboEvent.SelectedIndex = 0
-        swSecView.SelectedIndex = 0
+        swSecView.SelectedIndex = If(_auditMode, 1, 0)
         cboAuditUser.Items = {"All users"}
         cboAuditUser.SelectedIndex = 0
         cboAuditAction.Items = {"All actions"}
@@ -205,8 +218,15 @@ Public Class ucUserManagement
         Next
         _suppress = False
 
+        If _auditMode Then
+            btnAdd.Visible = False
+            For Each k In KpiTiles()
+                k.Visible = False
+            Next
+            tips.SetToolTip(btnExport, "Export or print the activity log or the login history")
+        End If
         If Not _allowed Then
-            ShowNotice(MessageKind.Error, "User Management is available to the studio's administrator (owner) only.")
+            ShowNotice(MessageKind.Error, If(_auditMode, "The audit trail", "User Management") & " is available to the studio's administrator (owner) only.")
             card.Enabled = False
             btnExport.Visible = False
             btnAdd.Visible = False
@@ -483,16 +503,28 @@ Public Class ucUserManagement
 
     Public Property CurrentTab As Tab
         Get
+            If _auditMode Then Return If(swTabs.SelectedIndex = 1, Tab.Security, Tab.Activity)
             Return CType(Math.Max(0, swTabs.SelectedIndex), Tab)
         End Get
         Set(value As Tab)
-            swTabs.SelectedIndex = CInt(value)
+            If _auditMode Then
+                swTabs.SelectedIndex = If(value = Tab.Security, 1, 0)
+            Else
+                swTabs.SelectedIndex = CInt(value)
+            End If
         End Set
+    End Property
+
+    ''' <summary>True for the Settings > Audit Trail view.</summary>
+    Public ReadOnly Property IsAuditTrail As Boolean
+        Get
+            Return _auditMode
+        End Get
     End Property
 
     ''' <summary>Sets the status filter (index into StatusFilters) and shows the Users tab.</summary>
     Public Sub ShowStatus(index As Integer)
-        If Not _allowed Then Return
+        If Not _allowed OrElse _auditMode Then Return
         CurrentTab = Tab.Users
         cboStatus.SelectedIndex = index
     End Sub
@@ -522,15 +554,43 @@ Public Class ucUserManagement
         Return UiHelper.Dpi(v)
     End Function
 
-    Private Shared Function HeaderHeight() As Integer
+    ''' <summary>Inside Settings (audit mode) the Settings header already names the screen: one line (subtitle + Export), no outer padding.</summary>
+    Private Function HeaderHeight() As Integer
+        If _auditMode Then Return Math.Max(UiTheme.FontSmall.Height, Dpi(FieldHeight96))
         Return UiTheme.FontCaption.Height + Dpi(6) + UiTheme.FontGreeting.Height + Dpi(4) + UiTheme.FontSmall.Height
     End Function
 
+    Private ReadOnly Property PadX As Integer
+        Get
+            Return If(_auditMode, 0, Dpi(PadX96))
+        End Get
+    End Property
+
+    ' Inside Settings: the same 8 px right and bottom gutter as the other Settings panels (clear of the scroll bar).
+    Private ReadOnly Property PadRight As Integer
+        Get
+            Return If(_auditMode, Dpi(8), Dpi(PadX96))
+        End Get
+    End Property
+
+    Private ReadOnly Property BottomPad As Integer
+        Get
+            Return Dpi(If(_auditMode, 8, BottomPad96))
+        End Get
+    End Property
+
+    Private ReadOnly Property TopPad As Integer
+        Get
+            Return If(_auditMode, 0, Dpi(TopPad96))
+        End Get
+    End Property
+
     Private Function PageMinHeight(pageWidth As Integer) As Integer
-        Dim cw As Integer = pageWidth - Dpi(PadX96) * 2
-        Dim y As Integer = Dpi(TopPad96) + HeaderHeight() + Dpi(Gap96) + Dpi(4)
+        Dim cw As Integer = pageWidth - PadX - PadRight
+        Dim y As Integer = TopPad + HeaderHeight() + Dpi(Gap96) + Dpi(4)
         If ntcNotice.Visible Then y += ntcNotice.PreferredHeightFor(cw) + Dpi(Gap96)
-        Return y + Dpi(KpiHeight96) + Dpi(Gap96) + CardMinHeight() + Dpi(BottomPad96)
+        If Not _auditMode Then y += Dpi(KpiHeight96) + Dpi(Gap96)
+        Return y + CardMinHeight() + BottomPad
     End Function
 
     Protected Overrides Sub OnLayout(e As LayoutEventArgs)
@@ -548,7 +608,7 @@ Public Class ucUserManagement
     End Sub
 
     Private Sub LayoutPage()
-        Dim minW As Integer = Dpi(MinContentWidth96)
+        Dim minW As Integer = Dpi(If(_auditMode, 900, MinContentWidth96))
         Dim viewW As Integer = ClientSize.Width
         Dim viewH As Integer = ClientSize.Height
         Dim minH As Integer = PageMinHeight(Math.Max(viewW, minW))
@@ -564,10 +624,10 @@ Public Class ucUserManagement
     End Sub
 
     Private Sub ArrangePage(w As Integer, h As Integer)
-        Dim x As Integer = Dpi(PadX96)
-        Dim cw As Integer = w - x * 2
+        Dim x As Integer = PadX
+        Dim cw As Integer = w - x - PadRight
         Dim gap As Integer = Dpi(Gap96)
-        Dim y As Integer = Dpi(TopPad96)
+        Dim y As Integer = TopPad
         Dim hh As Integer = HeaderHeight()
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
@@ -584,15 +644,17 @@ Public Class ucUserManagement
             ntcNotice.Bounds = New Rectangle(x, y, cw, ntcNotice.PreferredHeightFor(cw))
             y = ntcNotice.Bottom + gap
         End If
-        Dim kpis As KpiTile() = KpiTiles()
-        Dim tg As Integer = Dpi(UiTheme.TileGap)
-        Dim kw As Integer = (cw - tg * (kpis.Length - 1)) \ kpis.Length
-        For i As Integer = 0 To kpis.Length - 1
-            Dim left As Integer = x + i * (kw + tg)
-            kpis(i).Bounds = New Rectangle(left, y, If(i = kpis.Length - 1, x + cw - left, kw), Dpi(KpiHeight96))
-        Next
-        y += Dpi(KpiHeight96) + gap
-        card.Bounds = New Rectangle(x, y, cw, Math.Max(CardMinHeight(), h - Dpi(BottomPad96) - y))
+        If Not _auditMode Then
+            Dim kpis As KpiTile() = KpiTiles()
+            Dim tg As Integer = Dpi(UiTheme.TileGap)
+            Dim kw As Integer = (cw - tg * (kpis.Length - 1)) \ kpis.Length
+            For i As Integer = 0 To kpis.Length - 1
+                Dim left As Integer = x + i * (kw + tg)
+                kpis(i).Bounds = New Rectangle(left, y, If(i = kpis.Length - 1, x + cw - left, kw), Dpi(KpiHeight96))
+            Next
+            y += Dpi(KpiHeight96) + gap
+        End If
+        card.Bounds = New Rectangle(x, y, cw, Math.Max(CardMinHeight(), h - BottomPad - y))
         ArrangeCard()
         pnlPage.Invalidate()
     End Sub
@@ -638,7 +700,7 @@ Public Class ucUserManagement
                     dtLogTo.Bounds = New Rectangle(card.Width - pad - dw, row2, dw, fh)
                     dtLogFrom.Bounds = New Rectangle(dtLogTo.Left - gap - dw, row2, dw, fh)
                     cboEvent.Bounds = New Rectangle(dtLogFrom.Left - gap - Dpi(160), row2, Dpi(160), fh)
-                    Dim sx As Integer = swSecView.Right + Dpi(16)
+                    Dim sx As Integer = If(_auditMode, pad, swSecView.Right + Dpi(16))
                     txtLogSearch.Bounds = New Rectangle(sx, row2, Math.Max(Dpi(160), cboEvent.Left - gap - sx), fh)
                 End If
                 Dim top As Integer = row2 + fh + Dpi(18)
@@ -688,6 +750,7 @@ Public Class ucUserManagement
             For Each c As Control In New Control() {txtLogSearch, cboEvent, dtLogFrom, dtLogTo}
                 c.Visible = view = 1
             Next
+            If _auditMode Then swSecView.Visible = False
             If Not _securityLoaded Then LoadSecurity()
         ElseIf t = Tab.Activity Then
             If Not _auditLoaded Then LoadAudit()
@@ -704,18 +767,23 @@ Public Class ucUserManagement
 
     Private Sub PaintHeader(sender As Object, e As PaintEventArgs)
         Dim g As Graphics = e.Graphics
-        Dim x As Integer = Dpi(PadX96)
-        Dim y As Integer = Dpi(TopPad96)
+        Dim x As Integer = PadX
+        Dim y As Integer = TopPad
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim caption As String = AppInfo.ProductName.ToUpperInvariant() & If(_studioName.Length > 0, "  ·  " & _studioName.ToUpperInvariant(), "") &
                                 "  ·  ADMINISTRATOR"
         Dim textW As Integer = Math.Max(0, _headerTextRight - x)
-        UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, x, y, UiHelper.Dpi(1.8F))
-        y += UiTheme.FontCaption.Height + Dpi(6)
-        TextRenderer.DrawText(g, AppScreens.Title(AppScreen.Users), UiTheme.FontGreeting,
-                              New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, one)
-        y += UiTheme.FontGreeting.Height + Dpi(4)
-        Dim sub_ As String = "Manage registered users, roles, and system access."
+        If _auditMode Then
+            y += (HeaderHeight() - UiTheme.FontSmall.Height) \ 2   ' Settings' own header names the screen
+        Else
+            UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, x, y, UiHelper.Dpi(1.8F))
+            y += UiTheme.FontCaption.Height + Dpi(6)
+            TextRenderer.DrawText(g, AppScreens.Title(AppScreen.Users), UiTheme.FontGreeting,
+                                  New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, one)
+            y += UiTheme.FontGreeting.Height + Dpi(4)
+        End If
+        Dim sub_ As String = If(_auditMode, "Who did what and when (read-only), and every log-in. Export to Excel or PDF.",
+                                "Manage registered users, roles, and system access.")
         If _loading Then
             sub_ &= "  ·  Loading…"
         ElseIf _loadedAt.HasValue Then
@@ -1656,7 +1724,7 @@ Public Class ucUserManagement
         Dim range = Function(a As RoundedDatePicker, b As RoundedDatePicker) Formatters.DateRange(Min(a.Value, b.Value), Max(a.Value, b.Value))
         Select Case which
             Case Tab.Activity
-                t = ExportService.FromGrid(dgvAudit, "Activity Log", AppScreens.Title(AppScreen.Users) & " – Activity log")
+                t = ExportService.FromGrid(dgvAudit, "Activity Log", If(_auditMode, "Audit Trail", AppScreens.Title(AppScreen.Users)) & " – Activity log")
                 t.SourceTable = "audit_log"
                 t.FilterLines.Add("Dates: " & range(dtAudFrom, dtAudTo))
                 t.FilterLines.Add("User: " & cboAuditUser.SelectedItem & "  ·  Activity: " & cboAuditAction.SelectedItem)
@@ -1665,7 +1733,7 @@ Public Class ucUserManagement
                 t.Legend = "From the audit log (append-only). Old → new values of each change are in the Activity log screen."
                 If _audit IsNot Nothing AndAlso _audit.Truncated Then t.Legend &= "  Only the newest rows are included: narrow the filters for the rest."
             Case Tab.Security
-                t = ExportService.FromGrid(dgvLogins, "Login History", AppScreens.Title(AppScreen.Users) & " – Login history")
+                t = ExportService.FromGrid(dgvLogins, "Login History", If(_auditMode, "Audit Trail", AppScreens.Title(AppScreen.Users)) & " – Login history")
                 t.SourceTable = "login_history"
                 t.FilterLines.Add("Dates: " & range(dtLogFrom, dtLogTo))
                 t.FilterLines.Add("Event: " & cboEvent.SelectedItem)

@@ -235,7 +235,9 @@ Module Render
                 AddHandler um.DataLoaded, AddressOf UsersLoaded
             Case "account"
                 _main.Navigate(AppScreen.MyAccount, Nothing)
+                ' The administrator's My Account opens inside Settings.
                 Dim acc As ucMyAccount = TryCast(_main.CurrentView, ucMyAccount)
+                If acc Is Nothing AndAlso TypeOf _main.CurrentView Is ucSettings Then acc = TryCast(DirectCast(_main.CurrentView, ucSettings).CurrentPanel, ucMyAccount)
                 If acc Is Nothing Then Fail("My Account did not open")
                 AddHandler acc.DataLoaded,
                     Sub()
@@ -260,6 +262,25 @@ Module Render
                 If u Is Nothing Then Fail("no user " & Part(1))
                 Dim dlg As New frmResetUserPassword(UserManagementRepository.GetUser(u.Id))
                 ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
+            Case "settings"
+                OpenSettings()
+            Case "category"
+                ' category:Revenue|Expense[:name] (no name = Add)
+                Dim kind As CategoryKind = DirectCast([Enum].Parse(GetType(CategoryKind), Part(1)), CategoryKind)
+                Dim row As CategoryRow = If(Part(2).Length = 0, New CategoryRow With {.Kind = kind},
+                                            CategoryRepository.List(kind).FirstOrDefault(Function(c) c.Name = Part(2)))
+                If row Is Nothing Then Fail("no category " & Part(2))
+                Dim dlg As New frmCategoryEditor(row)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
+            Case "addperiod"
+                Dim dlg As New frmAddPeriod(PeriodRepository.NextMonthStart())
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
+            Case "restoredlg"
+                Dim info As New Collections.Generic.Dictionary(Of String, String) From {
+                    {"created_at", Date.Today.AddDays(-1).AddHours(18).ToString("yyyy-MM-dd HH:mm:ss", Globalization.CultureInfo.InvariantCulture)},
+                    {"created_by", "admin"}, {"database", Db.DatabaseName}, {"app_version", AppInfo.Version}, {"attachments", "3"}}
+                Dim dlg As New frmRestoreBackup($"LenSync_{Db.DatabaseName}_{Date.Today.AddDays(-1):yyyyMMdd}_180000.zip", info)
+                ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
             Case "screen"
                 Later(Sub()
                           StartMessageCloser()
@@ -273,6 +294,46 @@ Module Render
     End Sub
 
     Private _usersStage As Integer
+
+    ''' <summary>settings[:section=Name][:scroll]: open Settings on a section, wait for its data, capture.</summary>
+    Private Sub OpenSettings()
+        Dim sv As ucSettings
+        If Session.IsAdmin Then
+            _main.Navigate(AppScreen.Settings, Flag("section"))
+            sv = TryCast(_main.CurrentView, ucSettings)
+        Else
+            ' Staff never get past Navigate; show the screen's own refusal card (its second check) in the content panel.
+            Dim content As Control = _stage.Controls.Cast(Of Control)().First(Function(c) c.Dock = DockStyle.Fill)
+            sv = New ucSettings(Flag("section"), "Render") With {.Dock = DockStyle.Fill}
+            For Each old As Control In content.Controls
+                old.Visible = False   ' the dashboard is docked Fill too and would leave the new view no room
+            Next
+            content.Controls.Add(sv)
+            sv.BringToFront()
+        End If
+        If sv Is Nothing Then Fail("Settings did not open")
+        Console.WriteLine($"settings: allowed={sv.IsAllowed} section={sv.CurrentSection}")
+        Dim capture As Action =
+            Sub()
+                Later(Sub()
+                          Dim sc As ScrollableControl = TryCast(sv.CurrentPanel, ScrollableControl)
+                          If HasFlag("scroll") AndAlso sc IsNot Nothing Then sc.AutoScrollPosition = New Point(0, 10000)
+                          Application.DoEvents()
+                          CaptureStage()
+                      End Sub, 900)
+            End Sub
+        Dim panel As Control = sv.CurrentPanel
+        If TypeOf panel Is SettingsPanelBase Then
+            Dim sp As SettingsPanelBase = DirectCast(panel, SettingsPanelBase)
+            If sp.Loaded Then capture() Else AddHandler sp.DataLoaded, Sub() capture()
+        ElseIf TypeOf panel Is ucUserManagement Then
+            AddHandler DirectCast(panel, ucUserManagement).DataLoaded, Sub() capture()
+        ElseIf TypeOf panel Is ucMyAccount Then
+            AddHandler DirectCast(panel, ucMyAccount).DataLoaded, Sub() capture()
+        Else
+            capture()   ' refused (staff): the card is painted at once
+        End If
+    End Sub
 
     ''' <summary>users: list loaded → (tab switch → its data loaded) → filters → capture.</summary>
     Private Sub UsersLoaded(sender As Object, e As EventArgs)

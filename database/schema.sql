@@ -17,6 +17,8 @@
 --   * One active depreciation run per month; depreciation never goes past cost - salvage value.
 --   * Users are never hard-deleted (soft delete: is_deleted = 1), and the last active administrator
 --     can't be deactivated, suspended, demoted or deleted (migration 003).
+--   * A closed period is reopened only with reopened_by / reopened_at / reopen_reason, latest closed period
+--     first; closed periods keep their dates and can't be deleted; periods never overlap (migration 004).
 -- =====================================================================================================
 
 SET NAMES utf8mb4;
@@ -285,15 +287,20 @@ CREATE TABLE accounting_periods (
     status       VARCHAR(10)  NOT NULL DEFAULT 'Open',
     closed_by    INT          NULL,
     closed_at    DATETIME     NULL,
+    reopened_by   INT          NULL,                               -- last re-open (migration 004): who,
+    reopened_at   DATETIME     NULL,                               -- when,
+    reopen_reason VARCHAR(255) NULL,                               -- and why (required)
     notes        VARCHAR(255) NULL,
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_periods_start (start_date),
     KEY ix_periods_range (status, start_date, end_date),
     CONSTRAINT fk_periods_closed_by FOREIGN KEY (closed_by) REFERENCES users (id),
+    CONSTRAINT fk_periods_reopened_by FOREIGN KEY (reopened_by) REFERENCES users (id),
     CONSTRAINT ck_periods_range     CHECK (end_date >= start_date),
     CONSTRAINT ck_periods_status    CHECK (status IN ('Open', 'Closed')),
-    CONSTRAINT ck_periods_closed    CHECK (status = 'Open' OR (closed_at IS NOT NULL AND closed_by IS NOT NULL))
+    CONSTRAINT ck_periods_closed    CHECK (status = 'Open' OR (closed_at IS NOT NULL AND closed_by IS NOT NULL)),
+    CONSTRAINT ck_periods_reopen    CHECK (reopened_at IS NULL OR (reopened_by IS NOT NULL AND reopen_reason IS NOT NULL))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 
@@ -872,23 +879,32 @@ CREATE TABLE report_history (
     CONSTRAINT ck_reports_range     CHECK (end_date >= start_date)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Every backup and restore (manual or scheduled), with its result.
+-- Every backup and restore (manual or scheduled), with its result. A backup is one .zip: the mysqldump
+-- (routines + triggers) and the attachments folder. Deleting a backup removes the file but keeps the row.
 CREATE TABLE backup_history (
     id               INT AUTO_INCREMENT PRIMARY KEY,
     operation        VARCHAR(10)   NOT NULL,
     trigger_type     VARCHAR(10)   NOT NULL DEFAULT 'Manual',
     file_path        VARCHAR(500)  NOT NULL,
     file_size_bytes  BIGINT        NULL,
+    database_name    VARCHAR(64)   NULL,                            -- migration 004
+    includes_attachments TINYINT(1) NOT NULL DEFAULT 0,
+    attachment_files INT           NULL,
     status           VARCHAR(10)   NOT NULL,
     message          VARCHAR(1000) NULL,
     performed_by     INT           NULL,                            -- NULL for scheduled runs
+    is_deleted       TINYINT(1)    NOT NULL DEFAULT 0,              -- the file was deleted (admin)
+    deleted_by       INT           NULL,
+    deleted_at       DATETIME      NULL,
     started_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at      DATETIME      NULL,
     KEY ix_backup_started (started_at),
     CONSTRAINT fk_backup_user      FOREIGN KEY (performed_by) REFERENCES users (id),
+    CONSTRAINT fk_backup_deleted_by FOREIGN KEY (deleted_by) REFERENCES users (id),
     CONSTRAINT ck_backup_operation CHECK (operation IN ('Backup', 'Restore')),
     CONSTRAINT ck_backup_trigger   CHECK (trigger_type IN ('Manual', 'Scheduled')),
-    CONSTRAINT ck_backup_status    CHECK (status IN ('Success', 'Failed'))
+    CONSTRAINT ck_backup_status    CHECK (status IN ('Success', 'Failed')),
+    CONSTRAINT ck_backup_deleted   CHECK (is_deleted = 0 OR (deleted_at IS NOT NULL AND deleted_by IS NOT NULL))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Who did what, when: every add / edit / delete / verify / post of financial records and users,
@@ -1325,6 +1341,41 @@ END$$
 CREATE TRIGGER trg_users_bd BEFORE DELETE ON users FOR EACH ROW
 BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Users are never deleted. Deactivate or soft-delete the account instead.';
+END$$
+
+-- ---------- accounting_periods: re-open rules (migration 004) ----------
+CREATE TRIGGER trg_periods_bi BEFORE INSERT ON accounting_periods FOR EACH ROW
+BEGIN
+    IF EXISTS (SELECT 1 FROM accounting_periods WHERE NEW.start_date <= end_date AND NEW.end_date >= start_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This period overlaps an existing accounting period.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_periods_bu BEFORE UPDATE ON accounting_periods FOR EACH ROW
+BEGIN
+    IF OLD.status = 'Closed' AND NEW.status = 'Open' THEN
+        IF NEW.reopened_by IS NULL OR NEW.reopened_at IS NULL OR NEW.reopen_reason IS NULL OR TRIM(NEW.reopen_reason) = ''
+           OR (OLD.reopened_at IS NOT NULL AND NEW.reopened_at <= OLD.reopened_at) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Reopening a closed period needs who reopened it, when, and a reason.';
+        END IF;
+        IF EXISTS (SELECT 1 FROM accounting_periods WHERE status = 'Closed' AND start_date > OLD.start_date) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A later accounting period is still closed. Reopen the latest closed period first.';
+        END IF;
+    END IF;
+    IF OLD.status = 'Closed' AND (NEW.start_date <> OLD.start_date OR NEW.end_date <> OLD.end_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The dates of a closed accounting period cannot change.';
+    END IF;
+    IF (NEW.start_date <> OLD.start_date OR NEW.end_date <> OLD.end_date)
+       AND EXISTS (SELECT 1 FROM accounting_periods WHERE id <> OLD.id AND NEW.start_date <= end_date AND NEW.end_date >= start_date) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This period overlaps an existing accounting period.';
+    END IF;
+END$$
+
+CREATE TRIGGER trg_periods_bd BEFORE DELETE ON accounting_periods FOR EACH ROW
+BEGIN
+    IF OLD.status = 'Closed' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A closed accounting period cannot be deleted.';
+    END IF;
 END$$
 
 -- ---------- audit_log: append-only ----------

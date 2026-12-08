@@ -271,7 +271,7 @@ Public Class frmForgotPassword
                 $"Your code is:  {_devCode}" & vbCrLf & vbCrLf &
                 $"It expires in {result.ExpiresInSeconds \ 60} minutes. It was also written to the log:" & vbCrLf &
                 AppLog.CurrentFile & vbCrLf & vbCrLf &
-                $"Fill in {EmailService.SecretFileName} next to {AppInfo.ProductName} to send real emails.")
+                "The administrator sets up email in Settings > Email to send real emails.")
             txtCode.Focus()
         End If
     End Sub

@@ -77,4 +77,30 @@ Public NotInheritable Class DetailFieldColumns
             Next
         Next
     End Sub
+
+    ''' <summary>The height the columns need at the given width (same rules as OnPaint).</summary>
+    Public Function PreferredHeightFor(width As Integer) As Integer
+        If _columns.Count = 0 Then Return 0
+        Const wrapFlags As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.WordBreak Or TextFormatFlags.EndEllipsis
+        Dim gap As Integer = UiHelper.Dpi(28)
+        Dim colW As Integer = (width - gap * (_columns.Count - 1)) \ _columns.Count
+        Dim valueW As Integer = Math.Max(10, colW - UiHelper.Dpi(104))
+        Dim lineH As Integer = UiTheme.FontBody.Height
+        Dim best As Integer = 0
+        For Each col In _columns
+            Dim y As Integer = 0
+            For Each f In col
+                If f.IsHeading Then
+                    If y > 0 Then y += UiHelper.Dpi(12)
+                    y += UiTheme.FontCaption.Height + UiHelper.Dpi(12)
+                    Continue For
+                End If
+                Dim h As Integer = lineH
+                If f.Wrap Then h = Math.Max(lineH, Math.Min(lineH * 3, TextRenderer.MeasureText(f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height))
+                y += h + UiHelper.Dpi(7)
+            Next
+            best = Math.Max(best, y)
+        Next
+        Return best
+    End Function
 End Class

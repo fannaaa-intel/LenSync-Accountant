@@ -103,8 +103,8 @@ Public NotInheritable Class AppScreens
     Public Shared Function Phase(screen As AppScreen) As Integer
         Select Case screen
             Case AppScreen.Dashboard, AppScreen.Income, AppScreen.Expenses, AppScreen.JournalEntries, AppScreen.FixedAssets, AppScreen.Reports,
-                 AppScreen.Users, AppScreen.MyAccount : Return 0
-            Case Else : Return 9
+                 AppScreen.Users, AppScreen.Settings, AppScreen.MyAccount : Return 0
+            Case Else : Return 0
         End Select
     End Function
 

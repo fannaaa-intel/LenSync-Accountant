@@ -139,12 +139,38 @@ $jobs = @(
     @('staff_1920_account',          'staff1', 1920, 1001, 'account'),
     @('admin_1366_account',          'admin',  1366, 697,  'account'),
     @('admin_1920_account',          'admin',  1920, 1001, 'account'),
-    @('admin_1366_settings_account', 'admin',  1366, 697,  'screen:Settings'),
     @('admin_dlg_user_add',          'admin',  1366, 697,  'usereditor:Add'),
     @('admin_dlg_user_edit',         'admin',  1366, 697,  'usereditor:Edit:staff1'),
     @('admin_dlg_user_view',         'admin',  1366, 697,  'usereditor:View:staff2'),
     @('admin_1920_dlg_user_view',    'admin',  1920, 1001, 'usereditor:View:staff2'),
-    @('admin_dlg_resetpw',           'admin',  1366, 697,  'resetpw:staff2')
+    @('admin_dlg_resetpw',           'admin',  1366, 697,  'resetpw:staff2'),
+    # Phase 9: Settings (every section at both sizes, its dialogs; staff refused)
+    @('admin_1366_settings_general'             , 'admin' , 1366, 697, 'settings:section=General'),
+    @('admin_1920_settings_general'             , 'admin' , 1920, 1001, 'settings:section=General'),
+    @('admin_1366_settings_accounting'          , 'admin' , 1366, 697, 'settings:section=Accounting'),
+    @('admin_1920_settings_accounting'          , 'admin' , 1920, 1001, 'settings:section=Accounting'),
+    @('admin_1366_settings_useraccess'          , 'admin' , 1366, 697, 'settings:section=UserAccess'),
+    @('admin_1920_settings_useraccess'          , 'admin' , 1920, 1001, 'settings:section=UserAccess'),
+    @('admin_1366_settings_notifications'       , 'admin' , 1366, 697, 'settings:section=Notifications'),
+    @('admin_1920_settings_notifications'       , 'admin' , 1920, 1001, 'settings:section=Notifications'),
+    @('admin_1366_settings_email'               , 'admin' , 1366, 697, 'settings:section=Email'),
+    @('admin_1920_settings_email'               , 'admin' , 1920, 1001, 'settings:section=Email'),
+    @('admin_1366_settings_backup'              , 'admin' , 1366, 697, 'settings:section=Backup'),
+    @('admin_1920_settings_backup'              , 'admin' , 1920, 1001, 'settings:section=Backup'),
+    @('admin_1366_settings_audittrail'          , 'admin' , 1366, 697, 'settings:section=AuditTrail'),
+    @('admin_1920_settings_audittrail'          , 'admin' , 1920, 1001, 'settings:section=AuditTrail'),
+    @('admin_1366_settings_systeminfo'          , 'admin' , 1366, 697, 'settings:section=SystemInfo'),
+    @('admin_1920_settings_systeminfo'          , 'admin' , 1920, 1001, 'settings:section=SystemInfo'),
+    @('admin_1366_settings_myaccount'           , 'admin' , 1366, 697, 'settings:section=MyAccount'),
+    @('admin_1920_settings_myaccount'           , 'admin' , 1920, 1001, 'settings:section=MyAccount'),
+    @('admin_1366_settings_accounting_scroll'   , 'admin' , 1366, 697, 'settings:section=Accounting:scroll'),
+    @('admin_1366_settings_backup_scroll'       , 'admin' , 1366, 697, 'settings:section=Backup:scroll'),
+    @('admin_dlg_category_add'                  , 'admin' , 1366, 697, 'category:Expense'),
+    @('admin_dlg_category_edit'                 , 'admin' , 1366, 697, 'category:Revenue:Photo Packages'),
+    @('admin_dlg_add_period'                    , 'admin' , 1366, 697, 'addperiod'),
+    @('admin_dlg_restore'                       , 'admin' , 1366, 697, 'restoredlg'),
+    @('staff_1366_settings_refused'             , 'staff1', 1366, 697, 'screen:Settings'),
+    @('staff_1366_settings_direct'              , 'staff1', 1366, 697, 'settings')
 )
 $failed = 0
 foreach ($j in $jobs) {
@@ -152,7 +178,7 @@ foreach ($j in $jobs) {
     $png = Join-Path $out "$($j[0]).png"
     $stdout = Join-Path $out "$($j[0]).out.txt"
     $stderr = Join-Path $out "$($j[0]).err.txt"
-    $p = Start-Process -FilePath (Join-Path $bin 'Render.exe') -ArgumentList @($j[1], $j[2], $j[3], $png, $j[4]) `
+    $p = Start-Process -FilePath (Join-Path $bin 'Render.exe') -ArgumentList (@($j[1], $j[2], $j[3], $png, $j[4]) | ForEach-Object { if ("$_" -match '\s') { '"' + $_ + '"' } else { $_ } }) `
          -NoNewWindow -Wait -PassThru -WorkingDirectory $bin -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     "== $($j[0]) -> exit $($p.ExitCode)"
     Get-Content $stdout

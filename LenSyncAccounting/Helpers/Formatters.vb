@@ -93,6 +93,42 @@ Public NotInheritable Class Formatters
         Return amount.ToString("#,##0.00", Culture)
     End Function
 
+    Private Shared _studioDate As String = SettingsRules.DefaultDateFormat
+    Private Shared _studioTime As String = "h:mm tt"
+
+    ''' <summary>
+    ''' Sets the studio's date and time formats (Settings > General): "MM/dd/yyyy" or "dd/MM/yyyy", "12h" or "24h".
+    ''' frmMain calls it when the settings load and after they are saved. Unknown values keep the defaults.
+    ''' </summary>
+    Public Shared Sub ApplyStudioFormats(dateFormat As String, timeFormat As String)
+        _studioDate = If(SettingsRules.DateFormats.Contains(dateFormat), dateFormat, SettingsRules.DefaultDateFormat)
+        _studioTime = If(timeFormat = "24h", "HH:mm", "h:mm tt")
+    End Sub
+
+    ''' <summary>The studio's date pattern ("MM/dd/yyyy" or "dd/MM/yyyy").</summary>
+    Public Shared ReadOnly Property StudioDateFormat As String
+        Get
+            Return _studioDate
+        End Get
+    End Property
+
+    ''' <summary>The studio's time pattern ("h:mm tt" or "HH:mm").</summary>
+    Public Shared ReadOnly Property StudioTimeFormat As String
+        Get
+            Return _studioTime
+        End Get
+    End Property
+
+    ''' <summary>A date in the studio's format: 12/31/2026 or 31/12/2026.</summary>
+    Public Shared Function StudioDate(d As Date) As String
+        Return d.ToString(_studioDate, Culture)
+    End Function
+
+    ''' <summary>A date and time in the studio's formats: 12/31/2026 5:30 PM or 31/12/2026 17:30.</summary>
+    Public Shared Function StudioDateTime(d As DateTime) As String
+        Return d.ToString(_studioDate & " " & _studioTime, Culture)
+    End Function
+
     ''' <summary>"1 invoice" / "3 invoices".</summary>
     Public Shared Function Count(n As Integer, singular As String, plural As String) As String
         Return n.ToString("#,##0", Culture) & " " & If(n = 1, singular, plural)

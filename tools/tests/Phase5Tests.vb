@@ -35,7 +35,7 @@ Module Phase5Tests
             Fail("unexpected exception", ex.ToString())
         Finally
             Try
-                Exec("UPDATE accounting_periods SET status = 'Open', closed_by = NULL, closed_at = NULL WHERE CURDATE() BETWEEN start_date AND end_date")
+                Exec("UPDATE accounting_periods SET reopened_at = GREATEST(NOW(), COALESCE(reopened_at, NOW()) + INTERVAL 1 SECOND), reopened_by = closed_by, reopen_reason = 'test cleanup', status = 'Open', closed_by = NULL, closed_at = NULL WHERE status = 'Closed' AND CURDATE() BETWEEN start_date AND end_date")
             Catch
             End Try
             Try
@@ -316,7 +316,7 @@ Module Phase5Tests
                   msg IsNot Nothing AndAlso msg.Contains("closed accounting period") AndAlso msg.Contains(thisMonth) AndAlso msg.Contains("posted"), msg)
             Check($"{je2No} is still a Draft", Scalar(Of String)($"SELECT status FROM journal_entries WHERE id = {je2Id}") = "Draft")
         Finally
-            Exec("UPDATE accounting_periods SET status = 'Open', closed_by = NULL, closed_at = NULL WHERE CURDATE() BETWEEN start_date AND end_date")
+            Exec("UPDATE accounting_periods SET reopened_at = GREATEST(NOW(), COALESCE(reopened_at, NOW()) + INTERVAL 1 SECOND), reopened_by = closed_by, reopen_reason = 'test cleanup', status = 'Open', closed_by = NULL, closed_at = NULL WHERE status = 'Closed' AND CURDATE() BETWEEN start_date AND end_date")
         End Try
         JournalRepository.Void(je2Id, "Not needed (test)")
         Check($"after reopening, {je2No} can be voided", Scalar(Of Integer)(

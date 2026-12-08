@@ -61,6 +61,8 @@ Public Class ucDashboard
     Private ReadOnly rowRefreshBilling As New ActionRow()
     Private ReadOnly rowGenerateReport As New ActionRow() ' admin only
     Private ReadOnly attentionRows As New List(Of ActionRow)
+    ''' <summary>Rows turned off in Settings > Notifications (hidden and skipped by StackRows).</summary>
+    Private ReadOnly _hiddenAttention As New HashSet(Of ActionRow)
     Private ReadOnly actionRows As New List(Of ActionRow)
 
     ' State
@@ -209,7 +211,7 @@ Public Class ucDashboard
         tileAttention.Note = "Open items"
         pnlAttention.Dock = DockStyle.Fill
         pnlAttention.BackColor = UiTheme.White
-        AddHandler pnlAttention.Layout, Sub(s, e) StackRows(pnlAttention, attentionRows)
+        AddHandler pnlAttention.Layout, Sub(s, e) StackRows(pnlAttention, attentionRows.Where(Function(r) Not _hiddenAttention.Contains(r)).ToList())
         tileAttention.Controls.Add(pnlAttention)
 
         tileActions.Title = "Quick actions"
@@ -518,6 +520,7 @@ Public Class ucDashboard
         Dim today As Date = Date.Today
         Dim result As DashboardData = Nothing
         Dim studio As String = Nothing
+        Dim notify As StudioSettings = Nothing
         Dim failure As String = Nothing
         Try
             Dim loaded = Await Task.Run(
@@ -528,9 +531,10 @@ Public Class ucDashboard
                         .Period = period, .Today = today, .Method = FinancialService.Basis(s.AccountingMethod),
                         .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay,
                         .IncludeAdminItems = includeAdmin})
-                    Return Tuple.Create(s.StudioName, d)
+                    Return Tuple.Create(s, d)
                 End Function)
-            studio = loaded.Item1
+            studio = loaded.Item1.StudioName
+            notify = loaded.Item1
             result = loaded.Item2
         Catch ex As MySqlException
             AppLog.Error("Dashboard load failed.", ex)
@@ -543,6 +547,7 @@ Public Class ucDashboard
 
         _loading = False
         If failure Is Nothing Then
+            ApplyNotifications(notify)
             _studioName = If(studio, "")
             _data = result
             _loadedAt = DateTime.Now
@@ -629,6 +634,39 @@ Public Class ucDashboard
         If String.IsNullOrEmpty(text) Then Return text
         Return Char.ToUpper(text(0), Formatters.Culture) & text.Substring(1)
     End Function
+
+    ''' <summary>
+    ''' Settings > Notifications: shows or hides the four alert rows (balances due, unpaid supplier bills, items to
+    ''' verify, likely duplicates). The administrator's journal / depreciation rows always show.
+    ''' </summary>
+    Public Sub ApplyNotifications(s As StudioSettings)
+        If s Is Nothing Then Return
+        Dim wanted As New Dictionary(Of ActionRow, Boolean) From {
+            {rowBalances, s.NotifyCustomerBalances}, {rowBills, s.NotifySupplierPayables},
+            {rowVerify, s.NotifyUnverified}, {rowDuplicates, s.NotifyDuplicates}}
+        Dim changed As Boolean = False
+        For Each kv In wanted
+            Dim hidden As Boolean = Not kv.Value
+            If hidden <> _hiddenAttention.Contains(kv.Key) Then
+                changed = True
+                If hidden Then _hiddenAttention.Add(kv.Key) Else _hiddenAttention.Remove(kv.Key)
+            End If
+            kv.Key.Visible = Not hidden
+        Next
+        Dim shown As Integer = attentionRows.Count - _hiddenAttention.Count
+        tileAttention.Note = If(shown = 0, "Alerts are off (Settings > Notifications)", "Open items")
+        If changed Then
+            pnlAttention.PerformLayout()
+            tileAttention.Invalidate()
+        End If
+    End Sub
+
+    ''' <summary>How many "Needs attention" rows are shown (tests and renders).</summary>
+    Public ReadOnly Property AttentionRowsShown As Integer
+        Get
+            Return attentionRows.Count - _hiddenAttention.Count
+        End Get
+    End Property
 
     ''' <summary>Fills "Needs attention"; Nothing = not loaded yet.</summary>
     Private Sub SetAttentionRows(a As AttentionCounts)

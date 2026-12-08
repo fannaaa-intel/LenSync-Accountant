@@ -18,6 +18,11 @@ Public Class frmMain
     Private ReadOnly navOrder As New List(Of SidebarButton)
     Private ReadOnly btnLogout As New SidebarButton()
     Private ReadOnly avatar As New AvatarBadge()
+    Private ReadOnly badgeStudio As New StudioBadge()
+    ''' <summary>Every 60 s: runs a scheduled backup when one is due (BackupService.RunScheduledIfDue).</summary>
+    Private ReadOnly backupTimer As New Timer With {.Interval = 60000}
+    Private _backupRunning As Boolean
+    Private _backupRetryAfter As DateTime = DateTime.MinValue
     Private ReadOnly tips As New ToolTip()
     Private ReadOnly idle As New IdleWatcher()
     ''' <summary>Checks the session every 30 s: an administrator may have ended it or changed the account.</summary>
@@ -74,6 +79,7 @@ Public Class frmMain
         Controls.Add(pnlSidebar)
         AddHandler idle.TimedOut, AddressOf OnIdleTimeout
         AddHandler sessionWatch.Tick, AddressOf CheckSession
+        AddHandler backupTimer.Tick, AddressOf RunScheduledBackup
         ResumeLayout(False)
         Navigate(AppScreen.Dashboard)
     End Sub
@@ -108,6 +114,8 @@ Public Class frmMain
             tips.SetToolTip(avatar, $"{Session.CurrentUser.FullName}  ·  {Session.CurrentUser.Role}")
         End If
         pnlSidebar.Controls.Add(avatar)
+        tips.SetToolTip(badgeStudio, "Studio")
+        pnlSidebar.Controls.Add(badgeStudio)
     End Sub
 
     Private Sub AddNav(screen As AppScreen, label As String, glyph As String)
@@ -133,6 +141,8 @@ Public Class frmMain
         btnLogout.Bounds = New Rectangle(pad, Math.Max(y + UiHelper.Dpi(56), h - pad - bh), bw, bh)
         Dim a As Integer = UiHelper.Dpi(36)
         avatar.Bounds = New Rectangle((w - a) \ 2, btnLogout.Top - UiHelper.Dpi(10) - a, a, a)
+        Dim sb As Integer = UiHelper.Dpi(40)
+        badgeStudio.Bounds = New Rectangle((w - sb) \ 2, avatar.Top - UiHelper.Dpi(10) - sb, sb, sb)
     End Sub
 
 #End Region
@@ -197,6 +207,21 @@ Public Class frmMain
             Dim users As New ucUserManagement(context, _studioName)
             AddHandler users.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
             view = users
+        ElseIf screen = AppScreen.Settings OrElse (screen = AppScreen.MyAccount AndAlso Session.IsAdmin) Then
+            ' The administrator's My Account lives inside Settings.
+            If screen = AppScreen.MyAccount Then context = SettingsRules.SectionTitle(SettingsSection.MyAccount)
+            screen = AppScreen.Settings
+            Dim open As ucSettings = TryCast(_current, ucSettings)
+            Dim section As SettingsSection? = SettingsRules.ParseSection(context)
+            If open IsNot Nothing Then
+                If section.HasValue Then open.ShowSection(section.Value)
+                Return
+            End If
+            Dim settings As New ucSettings(context, _studioName)
+            AddHandler settings.CloseRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
+            AddHandler settings.SettingsSaved, Sub(s, e) ReloadStudioSettings()
+            AddHandler settings.LogoutRequested, Sub(s, e) FinishLogout(LogoutKind.AfterRestore)
+            view = settings
         ElseIf screen = AppScreen.MyAccount Then
             If TypeOf _current Is ucMyAccount Then Return
             Dim account As New ucMyAccount(_studioName)
@@ -205,7 +230,6 @@ Public Class frmMain
         Else
             Dim placeholder As New ucPlaceholder(screen, context, _studioName)
             AddHandler placeholder.BackRequested, Sub(s, e) Navigate(AppScreen.Dashboard)
-            AddHandler placeholder.MyAccountRequested, Sub(s, e) Navigate(AppScreen.MyAccount)
             view = placeholder
         End If
 
@@ -247,16 +271,66 @@ Public Class frmMain
         MyBase.OnShown(e)
         idle.Start()
         If Session.SessionId <> 0 Then sessionWatch.Start()
-        Dim s As StudioSettings = Await Task.Run(Function() AuthService.GetSettingsOrDefaults())
-        s.Logo?.Dispose()
-        If IsDisposed Then Return
-        _studioName = s.StudioName
-        If _studioName.Length > 0 Then Text = AppInfo.ProductTitle & "  ·  " & _studioName
+        backupTimer.Start()
+        Await ReloadStudioSettingsAsync()
+    End Sub
+
+    ''' <summary>Settings were saved: apply the studio's name, logo, formats, auto-logout and dashboard rows at once.</summary>
+    Private Async Sub ReloadStudioSettings()
+        Await ReloadStudioSettingsAsync()
+    End Sub
+
+    Private Async Function ReloadStudioSettingsAsync() As Task
+        Dim s As StudioSettings
+        Try
+            s = Await Task.Run(Function() AuthService.GetSettingsOrDefaults())
+        Catch ex As Exception
+            AppLog.Warn("Could not read the studio settings: " & ex.Message)
+            Return
+        End Try
+        If IsDisposed Then
+            s.Logo?.Dispose()
+            Return
+        End If
+        _studioName = If(s.StudioName, "")
+        Text = AppInfo.ProductTitle & If(_studioName.Length > 0, "  ·  " & _studioName, "")
+        Formatters.ApplyStudioFormats(s.DateFormat, s.TimeFormat)
+        badgeStudio.SetStudio(_studioName, s.Logo)   ' takes the image
+        s.Logo = Nothing
+        tips.SetToolTip(badgeStudio, If(_studioName.Length > 0, _studioName, "Studio name not set (Settings > General)"))
         ' A screen opened before the settings arrived (e.g. straight to Reports) got "" for the studio name.
         Dim named As IStudioNameScreen = TryCast(_current, IStudioNameScreen)
         If named IsNot Nothing Then named.SetStudioName(_studioName)
-        idle.Minutes = s.AutoLogoutMinutes
-        AppLog.Info($"Auto-logout after {If(s.AutoLogoutMinutes > 0, s.AutoLogoutMinutes & " minutes", "never (off)")} of inactivity.")
+        _dashboard?.ApplyNotifications(s)
+        If idle.Minutes <> s.AutoLogoutMinutes Then
+            idle.Minutes = s.AutoLogoutMinutes
+            AppLog.Info($"Auto-logout after {If(s.AutoLogoutMinutes > 0, s.AutoLogoutMinutes & " minutes", "never (off)")} of inactivity.")
+        End If
+    End Function
+
+    ''' <summary>
+    ''' Scheduled backups: every minute, off the UI thread, BackupService decides whether one is due (and skips when
+    ''' another PC holds the lock or mysqldump is missing). After a failure it waits an hour before trying again.
+    ''' </summary>
+    Private Async Sub RunScheduledBackup(sender As Object, e As EventArgs)
+        If _backupRunning OrElse _loggingOut OrElse LoggedOut OrElse DateTime.Now < _backupRetryAfter Then Return
+        _backupRunning = True
+        Try
+            Dim result As BackupResult = Await Task.Run(Function() BackupService.RunScheduledIfDue(DateTime.Now))
+            If result IsNot Nothing Then
+                If result.Ok Then
+                    AppLog.Info("Scheduled backup: " & result.FilePath)
+                Else
+                    AppLog.Warn("Scheduled backup failed: " & result.Message)
+                    _backupRetryAfter = DateTime.Now.AddHours(1)
+                End If
+            End If
+        Catch ex As Exception
+            AppLog.Warn("Scheduled backup failed: " & ex.Message)
+            _backupRetryAfter = DateTime.Now.AddHours(1)
+        Finally
+            _backupRunning = False
+        End Try
     End Sub
 
     Private Sub LogOut()
@@ -306,6 +380,7 @@ Public Class frmMain
         _loggingOut = True
         idle.Stop()
         sessionWatch.Stop()
+        backupTimer.Stop()
         UseWaitCursor = True
         Await Task.Run(Sub() AuthService.Logout(kind))
         LogoutReason = kind
@@ -316,6 +391,7 @@ Public Class frmMain
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         idle.Stop()
         sessionWatch.Stop()
+        backupTimer.Stop()
         ' Closed with the X (or Windows shutting down) while still logged in: record the session end.
         If Not LoggedOut Then AuthService.Logout(LogoutKind.AppClosed)
         MyBase.OnFormClosed(e)
@@ -325,6 +401,7 @@ Public Class frmMain
         If disposing Then
             idle.Dispose()
             sessionWatch.Dispose()
+            backupTimer.Dispose()
             tips.Dispose()
         End If
         MyBase.Dispose(disposing)
@@ -400,6 +477,65 @@ Public Class frmMain
             End Using
             TextRenderer.DrawText(g, _initials, UiTheme.FontLabel, ClientRectangle, UiTheme.White,
                                   TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
+        End Sub
+    End Class
+
+    ''' <summary>The studio's logo in a white rounded square (camera glyph when there is no logo); tooltip = studio name.</summary>
+    Private NotInheritable Class StudioBadge
+        Inherits Control
+
+        Private _logo As Image
+
+        Public Sub New()
+            SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
+                     ControlStyles.OptimizedDoubleBuffer Or ControlStyles.ResizeRedraw, True)
+            SetStyle(ControlStyles.Selectable, False)
+            BackColor = UiTheme.Navy
+            AccessibleName = "Studio"
+        End Sub
+
+        ''' <summary>Shows the studio's logo; the badge owns (and disposes) the image.</summary>
+        Public Sub SetStudio(name As String, logo As Image)
+            _logo?.Dispose()
+            _logo = logo
+            AccessibleName = If(String.IsNullOrEmpty(name), "Studio", name)
+            Invalidate()
+        End Sub
+
+        Public ReadOnly Property HasLogo As Boolean
+            Get
+                Return _logo IsNot Nothing
+            End Get
+        End Property
+
+        Protected Overrides Sub OnPaint(e As PaintEventArgs)
+            Dim g As Graphics = e.Graphics
+            g.Clear(UiTheme.Navy)
+            g.SmoothingMode = SmoothingMode.AntiAlias
+            Dim r As New Rectangle(0, 0, Width - 1, Height - 1)
+            Using path = UiHelper.RoundedRect(r, UiHelper.Dpi(10.0F))
+                Using b As New SolidBrush(If(_logo Is Nothing, UiTheme.NavyHover, UiTheme.White))
+                    g.FillPath(b, path)
+                End Using
+                If _logo IsNot Nothing Then
+                    Dim inner As Rectangle = Rectangle.Inflate(r, -UiHelper.Dpi(4), -UiHelper.Dpi(4))
+                    Dim scale As Single = Math.Min(inner.Width / CSng(_logo.Width), inner.Height / CSng(_logo.Height))
+                    Dim w As Single = _logo.Width * scale, h As Single = _logo.Height * scale
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic
+                    g.DrawImage(_logo, inner.X + (inner.Width - w) / 2.0F, inner.Y + (inner.Height - h) / 2.0F, w, h)
+                Else
+                    TextRenderer.DrawText(g, Icons.Camera, UiTheme.FontIcon, ClientRectangle, UiTheme.Gold,
+                                          TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
+                End If
+                Using p As New Pen(UiTheme.NavyBorder, 1.0F)
+                    g.DrawPath(p, path)
+                End Using
+            End Using
+        End Sub
+
+        Protected Overrides Sub Dispose(disposing As Boolean)
+            If disposing Then _logo?.Dispose()
+            MyBase.Dispose(disposing)
         End Sub
     End Class
 
