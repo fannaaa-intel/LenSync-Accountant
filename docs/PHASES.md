@@ -507,4 +507,6 @@ Evidence: `docs/TESTS_PHASE10.md`; checks in `tools/tests/Phase10Tests.vb` (run 
       dropping the "&" of a studio name; "Loading…" left on tiles after a failed load; harness fixes for the
       login size and the :scroll shots. Details in TESTS_PHASE10.md › Screenshots)_
 - [ ] Installer (Setup project or Inno Setup): **on hold (user's decision 2026-12-08)**
-- [x] User manual: `docs/USER_MANUAL.md` (studio owners and staff), screenshots in `docs/manual/images/`
+- [x] User manual: `docs/USER_MANUAL.md` (studio owners and staff), screenshots in `docs/manual/images/`;
+      Word edition `docs/LenSync_User_Manual.docx` (24 pages, cover, contents, figures), built from the Markdown by
+      `node tools\manual\build_docx.js` then `tools\manual\finish.ps1` (Word fills in the contents)
