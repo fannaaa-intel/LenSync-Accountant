@@ -51,6 +51,9 @@ Public NotInheritable Class Icons
     Public Const Folder As String = ChrW(&HE8B7)        ' Browse for a folder
     Public Const Edit As String = ChrW(&HE70F)
     Public Const Upload As String = ChrW(&HE898)        ' Upload a logo
+    Public Const ChromeMinimize As String = ChrW(&HE921) ' Window buttons (CaptionBar)
+    Public Const ChromeMaximize As String = ChrW(&HE922)
+    Public Const ChromeRestore As String = ChrW(&HE923)
 
     ''' <summary>Draws a glyph centered in a rectangle.</summary>
     Public Shared Sub Draw(g As Graphics, glyph As String, font As Font, color As Color, bounds As Rectangle)

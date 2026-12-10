@@ -8,7 +8,7 @@
 ''' re-checked against Session when they open. Logs out on Logout or after the studio's inactivity limit.
 ''' </summary>
 Public Class frmMain
-    Inherits frmBaseWindow
+    Inherits frmBorderlessWindow
 
     Private Const SidebarWidth96 As Integer = 88
 
@@ -380,6 +380,16 @@ Public Class frmMain
         LoggedOut = True
         Close()
     End Sub
+
+    ''' <summary>Logging out (button, auto-logout, ended by admin, restore): no "exit?" question.</summary>
+    Protected Overrides Function IsLogoutClose() As Boolean
+        Return _loggingOut OrElse LoggedOut OrElse MyBase.IsLogoutClose()
+    End Function
+
+    ''' <summary>The sidebar's logo row drags the window, like the caption strip.</summary>
+    Protected Overrides Function IsDragArea(target As Control, clientPoint As Point) As Boolean
+        Return target Is pnlSidebar AndAlso clientPoint.Y < SidebarPanel.BrandHeight
+    End Function
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         idle.Stop()

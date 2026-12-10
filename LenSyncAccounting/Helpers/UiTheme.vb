@@ -99,6 +99,21 @@ Public NotInheritable Class UiTheme
     ''' <summary>Scroll bar track, shown only while the mouse is over the bar.</summary>
     Public Shared ReadOnly ScrollTrack As Color = Color.FromArgb(160, CardBorder)
 
+    ' Window caption strip (frmBorderlessWindow): the window buttons at the top right of the main window.
+    ''' <summary>Fill of the caption strip: the page background, so it blends into every screen.</summary>
+    Public Shared ReadOnly CaptionBackground As Color = PageBackground
+    ''' <summary>Minimize / maximize glyphs, and the close glyph at rest.</summary>
+    Public Shared ReadOnly CaptionGlyph As Color = TextPrimary
+    ''' <summary>Thin divider before the window buttons.</summary>
+    Public Shared ReadOnly CaptionDivider As Color = CardBorder
+    ''' <summary>Minimize / maximize under the mouse (light grey) and pressed.</summary>
+    Public Shared ReadOnly CaptionButtonHover As Color = UiHelper.Blend(CardBorder, TextMuted, 0.12F)
+    Public Shared ReadOnly CaptionButtonPressed As Color = UiHelper.Blend(CardBorder, TextMuted, 0.28F)
+    ''' <summary>Close under the mouse (the Windows close red, white glyph) and pressed (darker red).</summary>
+    Public Shared ReadOnly CaptionCloseHover As Color = ColorTranslator.FromHtml("#E81123")
+    Public Shared ReadOnly CaptionClosePressed As Color = UiHelper.Blend(CaptionCloseHover, Color.Black, 0.2F)
+    Public Shared ReadOnly CaptionCloseGlyph As Color = White
+
 #End Region
 
 #Region "Fonts"
@@ -151,6 +166,8 @@ Public NotInheritable Class UiTheme
     Public Shared ReadOnly FontIconLarge As New Font(IconFontFamily, 15.0F, FontStyle.Regular)
     Public Shared ReadOnly FontIcon As New Font(IconFontFamily, 11.0F, FontStyle.Regular)
     Public Shared ReadOnly FontIconSmall As New Font(IconFontFamily, 9.0F, FontStyle.Regular)
+    ''' <summary>Window button glyphs (minimize / maximize / restore / close): 10 px like the Windows caption.</summary>
+    Public Shared ReadOnly FontIconCaption As New Font(IconFontFamily, 7.5F, FontStyle.Regular)
 
     Private Shared Function PickIconFont() As String
         Using fonts As New Drawing.Text.InstalledFontCollection()

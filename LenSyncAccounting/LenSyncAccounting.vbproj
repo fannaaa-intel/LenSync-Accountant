@@ -103,6 +103,9 @@
     <Compile Include="Controls\RoundedButton.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\CaptionBar.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\RoundedPanel.vb">
       <SubType>Component</SubType>
     </Compile>
@@ -228,6 +231,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Shared\frmBaseWindow.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\Shared\frmBorderlessWindow.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Shared\frmCardDialog.vb">
@@ -381,6 +387,7 @@
     <Compile Include="Helpers\Formatters.vb" />
     <Compile Include="Helpers\ReportPeriods.vb" />
     <Compile Include="Helpers\Icons.vb" />
+    <Compile Include="Helpers\NativeMethods.vb" />
     <Compile Include="Helpers\IdleWatcher.vb" />
     <Compile Include="Helpers\Session.vb" />
     <Compile Include="Helpers\UiHelper.vb" />
