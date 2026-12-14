@@ -51,6 +51,12 @@ Public NotInheritable Class CreditTerms
         Return balance > 0D AndAlso due.HasValue AndAlso due.Value.Date < Date.Today
     End Function
 
+    ''' <summary>Days past the due date while something is still owed; Nothing when it isn't overdue.</summary>
+    Public Shared Function DaysOverdue(due As Date?, balance As Decimal) As Integer?
+        If Not IsOverdue(due, balance) Then Return Nothing
+        Return CInt((Date.Today - due.Value.Date).TotalDays)
+    End Function
+
     ''' <summary>Reads typed terms: "30" or "n/30". Empty text = no terms (days = Nothing). False when it isn't 0 to 365 whole days.</summary>
     Public Shared Function TryParse(text As String, ByRef days As Integer?) As Boolean
         days = Nothing

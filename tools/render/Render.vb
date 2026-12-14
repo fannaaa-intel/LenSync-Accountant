@@ -12,10 +12,10 @@ Imports LenSyncAccounting
 '
 ' Usage: Render.exe <username> <width> <height> <out.png> <target>
 '   dashboard[:Today|Week|Month|Year][:scroll]
-'   income[:breakdowns][:scroll][:ctx=<NavContexts name>][:preset=<ucRevenue.DatePreset>]
+'   income[:breakdowns][:all][:scroll][:ctx=<NavContexts name>][:preset=<ucRevenue.DatePreset>]
 '                                                                    e.g. income:ctx=ImportsToVerify, income:preset=Year
 '   details:<Details|Invoice|History>[:<transaction no.>]            the income record dialog
-'   expenses[:scroll][:preset=<ucRevenue.DatePreset>][:tab=<ExpenseSource>]   Expense Monitoring
+'   expenses[:all][:scroll][:preset=<ucRevenue.DatePreset>][:tab=<ExpenseSource>]   Payables (opens on Outstanding)
 '   journal[:scroll]                                                 Journal Entries (admin)
 '   addexpense[:<transaction no. to edit>]                           Add / Edit Operating Expense dialog
 '   expdetails:<Details|Source|Adjustments|History>[:<no.>]          expense details dialog (default: an adjusted row)
@@ -218,6 +218,7 @@ Module Render
                 Dim rev As ucRevenue = TryCast(_main.CurrentView, ucRevenue)
                 If rev Is Nothing Then Fail("Income did not open")
                 If HasFlag("breakdowns") Then rev.ShowBreakdowns = True
+                If HasFlag("all") Then rev.View = ucRevenue.ListView.AllTransactions
                 AddHandler rev.DataLoaded, AddressOf IncomeLoaded
             Case "expenses"
                 Dim ectx As String = Nothing
@@ -232,6 +233,7 @@ Module Render
                 If ex Is Nothing Then Fail("Expenses did not open")
                 Dim tabPart As String = _target.FirstOrDefault(Function(t) t.StartsWith("tab=", StringComparison.OrdinalIgnoreCase))
                 If tabPart IsNot Nothing Then ex.SourceTab = DirectCast([Enum].Parse(GetType(ExpenseSource), tabPart.Substring(4)), ExpenseSource)
+                If HasFlag("all") Then ex.View = ucExpenses.ListView.AllTransactions
                 AddHandler ex.DataLoaded, AddressOf ExpensesLoaded
             Case "journal"
                 _main.Navigate(AppScreen.JournalEntries, Nothing)

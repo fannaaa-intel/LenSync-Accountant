@@ -36,6 +36,7 @@ Public NotInheritable Class ExpenseRepository
             Dim truncated As Boolean
             data.Rows = LoadRows(conn, filter, truncated)
             data.Truncated = truncated
+            data.Outstanding = LoadRows(conn, New ExpenseFilter With {.Outstanding = True, .Search = filter.Search}, Nothing)
             data.Summary = LoadSummary(conn, o.Method, filter.FromDate, filter.ToExclusive)
             data.PeriodTotals = LoadPeriodTotals(conn, o)
             Using cmd As New MySqlCommand("SELECT MAX(created_at) FROM expense_transactions WHERE source = @s", conn)
@@ -154,7 +155,13 @@ Public NotInheritable Class ExpenseRepository
     End Function
 
     Private Shared Function LoadRows(conn As MySqlConnection, filter As ExpenseFilter, ByRef truncated As Boolean) As List(Of ExpenseRow)
-        Dim where As New List(Of String) From {"e.expense_date >= @from AND e.expense_date < @to"}
+        Dim where As New List(Of String)
+        If filter.Outstanding Then
+            ' Approved bills with a balance (= v_supplier_payables), and Pending ones that aren't fully paid by what was recorded.
+            where.Add("e.is_duplicate = 0 AND e.is_rejected = 0 AND IF(e.is_verified = 1, b.balance, b.open_amount) > 0")
+        Else
+            where.Add("e.expense_date >= @from AND e.expense_date < @to")
+        End If
         Select Case filter.Review
             Case ExpenseReview.Pending : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 0 AND e.is_rejected = 0")
             Case ExpenseReview.Rejected : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_rejected = 1")
@@ -186,7 +193,9 @@ Public NotInheritable Class ExpenseRepository
         If Not String.IsNullOrWhiteSpace(filter.Search) Then
             where.Add("(e.transaction_no LIKE @q OR e.reference_no LIKE @q OR e.supplier_name LIKE @q OR e.expense_name LIKE @q OR e.source_ref LIKE @q)")
         End If
-        Dim sql As String = RowsSelect & "WHERE " & String.Join(" AND ", where) & " ORDER BY e.expense_date DESC, e.id DESC LIMIT @limit"
+        Dim sql As String = RowsSelect & "WHERE " & String.Join(" AND ", where) &
+                            If(filter.Outstanding, " ORDER BY e.due_date IS NULL, e.due_date, e.id", " ORDER BY e.expense_date DESC, e.id DESC") & " LIMIT @limit"
+        Dim limit As Integer = If(filter.Outstanding, Integer.MaxValue - 1, RowLimit)
 
         Dim list As New List(Of ExpenseRow)
         Using cmd As New MySqlCommand(sql, conn)
@@ -195,7 +204,7 @@ Public NotInheritable Class ExpenseRepository
             cmd.Parameters.AddWithValue("@cat", If(filter.CategoryName, ""))
             cmd.Parameters.AddWithValue("@pm", If(filter.MethodName, ""))
             cmd.Parameters.AddWithValue("@q", "%" & EscapeLike(If(filter.Search, "").Trim()) & "%")
-            cmd.Parameters.AddWithValue("@limit", RowLimit + 1)
+            cmd.Parameters.AddWithValue("@limit", limit + 1)
             Using r = cmd.ExecuteReader()
                 While r.Read()
                     list.Add(New ExpenseRow With {
@@ -234,7 +243,7 @@ Public NotInheritable Class ExpenseRepository
                 End While
             End Using
         End Using
-        truncated = list.Count > RowLimit
+        truncated = list.Count > limit
         If truncated Then list.RemoveAt(list.Count - 1)
         Return list
     End Function

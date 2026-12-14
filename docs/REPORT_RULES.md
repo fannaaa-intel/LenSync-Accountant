@@ -66,6 +66,9 @@ on receipt). **Overdue** = the balance still owed once the due date has passed: 
 (receivables) and `v_supplier_payables` (payables). Due today isn't overdue, and neither is a record without a due date.
 An invoice follows its newest record that has terms. Terms never change a report total.
 
+The **Outstanding** tabs use the same rules: Receivables lists one row per open invoice of `v_invoice_balances`, and Payables
+lists the approved bills of `v_supplier_payables`. Payables also lists unpaid Pending bills, outside its total.
+
 Where payments come from:
 
 - **Inventory purchases:** the import turns Inventory's `amount_paid` into the bill's first payment

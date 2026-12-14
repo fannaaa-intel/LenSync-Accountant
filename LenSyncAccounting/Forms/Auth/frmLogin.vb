@@ -574,8 +574,8 @@ Public Class frmLogin
         Private Const HeadlineBottom As String = "in sharp focus."
         Private Const Tagline As String = "Income, expenses and financial reports for your studio, kept accurate and in one place."
         Private Shared ReadOnly Features As String()() = {
-            New String() {Icons.Income, "Income monitoring", "Payments from billing, approved before they count."},
-            New String() {Icons.Expenses, "Expense tracking", "Inventory purchases and operating costs together."},
+            New String() {Icons.Income, "Receivables", "Who still owes the studio, and when it is due."},
+            New String() {Icons.Expenses, "Payables", "Bills to pay, purchases and operating costs together."},
             New String() {Icons.Reports, "Financial reports", "Statements built from posted records, ready to export."}
         }
 

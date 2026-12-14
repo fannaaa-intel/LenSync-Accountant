@@ -289,7 +289,7 @@ Public Class frmExpenseDetails
             _adjustments = loaded.Item3
             _history = loaded.Item4
             _payments = loaded.Item5
-            If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Expenses screen."
+            If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Payables screen."
         Catch ex As MySqlException
             AppLog.Error("Expense record load failed.", ex)
             _error = Db.FriendlyMessage(ex)
@@ -614,7 +614,7 @@ Public Class frmExpenseDetails
     Private Sub RejectPayment()
         Dim p As ExpensePayment = SelectedPayment()
         If p Is Nothing OrElse Not p.IsPending OrElse Not Session.IsAdmin Then Return
-        Dim reason As String = frmTextPrompt.Ask(Me, "Expenses · " & p.PaymentNo, "Reject payment",
+        Dim reason As String = frmTextPrompt.Ask(Me, "Payables · " & p.PaymentNo, "Reject payment",
                                                  $"{p.PaymentNo} ({Formatters.Peso(p.Amount)}) will not count as paid. It is kept (Status: Rejected) with your reason, " &
                                                  "and this can't be undone: record the right payment instead.",
                                                  "Reason", "e.g. Amount doesn't match the receipt", "Reject", required:=True, destructive:=True)
@@ -631,7 +631,7 @@ Public Class frmExpenseDetails
     Private Sub VoidPayment()
         Dim p As ExpensePayment = SelectedPayment()
         If p Is Nothing OrElse Not p.CanVoid OrElse Not Session.IsAdmin Then Return
-        Dim reason As String = frmTextPrompt.Ask(Me, "Expenses · " & p.PaymentNo, "Void payment",
+        Dim reason As String = frmTextPrompt.Ask(Me, "Payables · " & p.PaymentNo, "Void payment",
                                                  $"{p.PaymentNo} ({Formatters.Peso(p.Amount)}) stops counting as paid. It is kept (Status: Void) with your name and reason; " &
                                                  "payments are never deleted or edited. Record the right payment afterwards if needed.",
                                                  "Reason", "e.g. Recorded twice", "Void", required:=True, destructive:=True)

@@ -556,7 +556,8 @@ closed-period triggers refuse updates to those rows).
 - [x] Migration 007: terms on expenses; terms and due date on revenue; terms on the Billing staging table; default terms (30)
       in `studio_settings`; due date and overdue in `v_invoice_balances` (1)
       _(`database/migrations/2026-12-14/007_credit_terms.sql`. User's change for 11.3: older records get the default terms and
-      an empty due date is filled in; closed months are left alone. **Not run on the live database yet**)_
+      an empty due date is filled in; closed months are left alone. The live `lensync_accounting_db` was reinstalled
+      from `full_install/2026-12-14` on 2026-12-14, which includes 007)_
 - [x] Default credit terms can be edited in Settings (1) _(Settings > General > Credit terms)_
 - [x] Import from Billing: use its terms, otherwise the default; due date = invoice date + terms (1)
       _(expected field: `credit_terms_days`, see `IntegrationService.BillingTermsField`)_
@@ -567,13 +568,16 @@ closed-period triggers refuse updates to those rows).
       _(evidence and manual steps: `docs/TESTS_PHASE11_3.md`)_
 
 ### 11.4 Receivables and Payables screens
-- [ ] Income renamed Receivables and Expenses renamed Payables: sidebar, titles, captions, Back buttons, export names (2)
-- [ ] Receivables opens on **Outstanding**: one row per unpaid invoice, with due date and overdue (2)
-- [ ] Payables opens on **Outstanding**: unpaid bills, with due date and overdue (2)
-- [ ] **All transactions** tab beside it on both, with everything the screens do today (2)
-- [ ] Test: each Outstanding total equals the dashboard tile of the same name (2)
-- [ ] Financial reports still say Revenue and Expenses (2)
-- [ ] Update the screen names in the CLAUDE.md roles table (2)
+- [x] Income renamed Receivables and Expenses renamed Payables: sidebar, titles, captions, Back buttons, export names (2)
+      _(class and file names stay: `ucRevenue`, `ucExpenses`)_
+- [x] Receivables opens on **Outstanding**: one row per unpaid invoice, with due date and overdue (2)
+- [x] Payables opens on **Outstanding**: unpaid bills, with due date and overdue (2)
+      _(unpaid Pending bills are listed in gold and left out of the total until they are approved)_
+- [x] **All transactions** tab beside it on both, with everything the screens do today (2)
+- [x] Test: each Outstanding total equals the dashboard tile of the same name (2)
+      _(evidence and manual steps: `docs/TESTS_PHASE11_4.md`)_
+- [x] Financial reports still say Revenue and Expenses (2)
+- [x] Update the screen names in the CLAUDE.md roles table (2)
 
 ### 11.5 Cancel confirmation
 - [ ] Clear / Reset removed from Add Operating Expense; search and filter Clear buttons stay (4)

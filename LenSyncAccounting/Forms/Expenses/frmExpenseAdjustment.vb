@@ -55,7 +55,7 @@ Public Class frmExpenseAdjustment
         lblCaption.Font = UiTheme.FontCaption
         lblCaption.ForeColor = UiTheme.DarkGold
         lblCaption.AutoSize = True
-        lblCaption.Text = "EXPENSES  ·  ADJUSTMENT (JOURNAL ENTRY)"
+        lblCaption.Text = "PAYABLES  ·  ADJUSTMENT (JOURNAL ENTRY)"
         lblTitle.Font = UiTheme.FontTitle
         lblTitle.ForeColor = UiTheme.TextPrimary
         lblTitle.AutoSize = True

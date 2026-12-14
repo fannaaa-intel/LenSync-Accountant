@@ -5,8 +5,8 @@
 Public Class ucSettingsNotifications
     Inherits SettingsPanelBase
 
-    Private ReadOnly tglBalances As New ToggleSwitch With {.Text = "Customer balances due"}
-    Private ReadOnly tglPayables As New ToggleSwitch With {.Text = "Unpaid supplier bills"}
+    Private ReadOnly tglBalances As New ToggleSwitch With {.Text = "Receivables due"}
+    Private ReadOnly tglPayables As New ToggleSwitch With {.Text = "Payables due"}
     Private ReadOnly tglUnverified As New ToggleSwitch With {.Text = "Imports and payments to approve"}
     Private ReadOnly tglDuplicates As New ToggleSwitch With {.Text = "Likely duplicates"}
     Private ReadOnly btnSave As RoundedButton = NewButton("Save changes", RoundedButtonStyle.Primary)

@@ -75,7 +75,7 @@ Public Class frmAddOperatingExpense
         lblHeaderCaption.Font = UiTheme.FontCaption
         lblHeaderCaption.ForeColor = UiTheme.DarkGold
         lblHeaderCaption.AutoSize = True
-        lblHeaderCaption.Text = If(IsEdit, "EXPENSES  ·  EDIT RECORD", "EXPENSES  ·  OPERATING EXPENSE")
+        lblHeaderCaption.Text = If(IsEdit, "PAYABLES  ·  EDIT RECORD", "PAYABLES  ·  OPERATING EXPENSE")
         lblHeaderTitle.Font = UiTheme.FontTitle
         lblHeaderTitle.ForeColor = UiTheme.TextPrimary
         lblHeaderTitle.AutoSize = True

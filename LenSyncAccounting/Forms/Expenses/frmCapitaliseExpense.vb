@@ -48,7 +48,7 @@ Public Class frmCapitaliseExpense
         lblCaption.Font = UiTheme.FontCaption
         lblCaption.ForeColor = UiTheme.DarkGold
         lblCaption.AutoSize = True
-        lblCaption.Text = "EXPENSES  ·  FIXED ASSET"
+        lblCaption.Text = "PAYABLES  ·  FIXED ASSET"
         lblTitle.Font = UiTheme.FontTitle
         lblTitle.ForeColor = UiTheme.TextPrimary
         lblTitle.AutoSize = True

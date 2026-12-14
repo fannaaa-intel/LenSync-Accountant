@@ -46,7 +46,7 @@ Public Class frmRecordPayment
         lblCaption.Font = UiTheme.FontCaption
         lblCaption.ForeColor = UiTheme.DarkGold
         lblCaption.AutoSize = True
-        lblCaption.Text = "EXPENSES  ·  PAYMENT AGAINST A BILL"
+        lblCaption.Text = "PAYABLES  ·  PAYMENT AGAINST A BILL"
         lblTitle.Font = UiTheme.FontTitle
         lblTitle.ForeColor = UiTheme.TextPrimary
         lblTitle.AutoSize = True

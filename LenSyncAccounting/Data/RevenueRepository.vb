@@ -40,6 +40,7 @@ Public NotInheritable Class RevenueRepository
             Dim truncated As Boolean
             data.Rows = LoadRows(conn, filter, truncated)
             data.Truncated = truncated
+            data.Outstanding = LoadOutstanding(conn).Where(Function(i) i.Matches(filter.Search)).ToList()
             data.Summary = LoadSummary(conn, o.Method, filter.FromDate, filter.ToExclusive)
             data.PeriodTotals = LoadPeriodTotals(conn, o)
             For Each d As RevenueDimension In [Enum].GetValues(GetType(RevenueDimension))
@@ -86,7 +87,7 @@ Public NotInheritable Class RevenueRepository
     ' flagged or deleted is not in the view; its row then shows its own figures.
     Private Const RowsSelect As String =
         "SELECT r.id, r.transaction_no, r.invoice_no, r.customer_name, r.service_name, COALESCE(r.package_name, '') AS package_name, " &
-        "       COALESCE(r.payment_date, r.invoice_date) AS tx_date, r.payment_date, COALESCE(pm.name, '') AS method, " &
+        "       COALESCE(r.payment_date, r.invoice_date) AS tx_date, r.payment_date, r.invoice_date, COALESCE(pm.name, '') AS method, " &
         "       COALESCE(b.invoice_total, r.invoice_total) AS inv_total, COALESCE(b.total_paid, r.amount_paid) AS inv_paid, " &
         "       COALESCE(b.balance, r.balance_after) AS inv_balance, r.amount_paid, r.is_verified, r.is_duplicate, r.is_deleted, " &
         "       r.is_rejected, COALESCE(r.rejection_reason, '') AS rejection_reason, COALESCE(r.source_ref, '') AS source_ref, " &
@@ -106,10 +107,18 @@ Public NotInheritable Class RevenueRepository
         End Using
     End Function
 
+    ''' <summary>Every open invoice (= v_invoice_balances with a balance), soonest due first; no due date last.</summary>
+    Private Shared Function LoadOutstanding(conn As MySqlConnection) As List(Of OutstandingInvoice)
+        Return LoadRows(conn, New RevenueFilter With {.Outstanding = True}, Nothing).
+            GroupBy(Function(r) r.InvoiceNo, StringComparer.OrdinalIgnoreCase).Select(Function(g) New OutstandingInvoice(g)).ToList()
+    End Function
+
     Private Shared Function LoadRows(conn As MySqlConnection, filter As RevenueFilter, ByRef truncated As Boolean) As List(Of RevenueRow)
         Dim where As New List(Of String)
         Dim byInvoice As Boolean = Not String.IsNullOrEmpty(filter.InvoiceNo)
-        If byInvoice Then
+        If filter.Outstanding Then
+            where.Add("b.balance > 0 AND r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_rejected = 0")   ' the rows v_invoice_balances counts
+        ElseIf byInvoice Then
             where.Add("r.invoice_no = @inv")                       ' every row of the invoice, any review state
         Else
             where.Add(TxDateSql & " >= @from AND " & TxDateSql & " < @to")
@@ -134,7 +143,9 @@ Public NotInheritable Class RevenueRepository
             End If
         End If
         Dim sql As String = RowsSelect & "WHERE " & String.Join(" AND ", where) &
-                            If(byInvoice, " ORDER BY tx_date, r.id", " ORDER BY tx_date DESC, r.id DESC") & " LIMIT @limit"
+                            If(filter.Outstanding, " ORDER BY inv_due IS NULL, inv_due, r.invoice_no, r.id",
+                               If(byInvoice, " ORDER BY tx_date, r.id", " ORDER BY tx_date DESC, r.id DESC")) & " LIMIT @limit"
+        Dim limit As Integer = If(filter.Outstanding, Integer.MaxValue - 1, RowLimit)
 
         Dim list As New List(Of RevenueRow)
         Using cmd As New MySqlCommand(sql, conn)
@@ -144,7 +155,7 @@ Public NotInheritable Class RevenueRepository
             cmd.Parameters.AddWithValue("@svc", If(filter.ServiceName, ""))
             cmd.Parameters.AddWithValue("@pm", If(filter.MethodName, ""))
             cmd.Parameters.AddWithValue("@q", "%" & EscapeLike(If(filter.Search, "").Trim()) & "%")
-            cmd.Parameters.AddWithValue("@limit", RowLimit + 1)
+            cmd.Parameters.AddWithValue("@limit", limit + 1)
             Using r = cmd.ExecuteReader()
                 While r.Read()
                     Dim balance As Decimal = Convert.ToDecimal(r("inv_balance"))
@@ -158,6 +169,7 @@ Public NotInheritable Class RevenueRepository
                         .PackageName = Convert.ToString(r("package_name")),
                         .TransactionDate = Convert.ToDateTime(r("tx_date")).Date,
                         .PaymentDate = If(IsDBNull(r("payment_date")), CType(Nothing, Date?), Convert.ToDateTime(r("payment_date")).Date),
+                        .InvoiceDate = Convert.ToDateTime(r("invoice_date")).Date,
                         .MethodName = Convert.ToString(r("method")),
                         .TermsDays = NullableInt(r("inv_terms")),
                         .DueDate = NullableDate(r("inv_due")),
@@ -175,7 +187,7 @@ Public NotInheritable Class RevenueRepository
                 End While
             End Using
         End Using
-        truncated = list.Count > RowLimit
+        truncated = list.Count > limit
         If truncated Then list.RemoveAt(list.Count - 1)
         Return list
     End Function

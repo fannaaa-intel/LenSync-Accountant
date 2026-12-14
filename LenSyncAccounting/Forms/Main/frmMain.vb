@@ -84,8 +84,8 @@ Public Class frmMain
         AddHandler pnlSidebar.Layout, Sub(s, e) LayoutSidebar()
 
         AddNav(AppScreen.Dashboard, "Dashboard", Icons.Home)
-        AddNav(AppScreen.Income, "Income", Icons.Income)
-        AddNav(AppScreen.Expenses, "Expenses", Icons.Expenses)
+        AddNav(AppScreen.Income, "Receivables", Icons.Income)
+        AddNav(AppScreen.Expenses, "Payables", Icons.Expenses)
         If Session.IsAdmin Then
             AddNav(AppScreen.Reports, "Reports", Icons.Reports)
             AddNav(AppScreen.Users, "Users", Icons.Users)

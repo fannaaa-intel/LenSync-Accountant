@@ -678,8 +678,8 @@ Public Class ucDashboard
     ''' <summary>Fills "Needs attention"; Nothing = not loaded (placeholder "Loading…", or "Not loaded" after a failure).</summary>
     Private Sub SetAttentionRows(a As AttentionCounts, Optional placeholder As String = "Loading…")
         If a Is Nothing Then
-            rowBalances.SetContent("Balances due", Icons.Document, placeholder, "", ActionRow.RowTone.Done)
-            rowBills.SetContent("Unpaid supplier bills", Icons.Bell, placeholder, "", ActionRow.RowTone.Done)
+            rowBalances.SetContent("Receivables due", Icons.Document, placeholder, "", ActionRow.RowTone.Done)
+            rowBills.SetContent("Payables due", Icons.Bell, placeholder, "", ActionRow.RowTone.Done)
             rowVerify.SetContent("Waiting for approval", Icons.CheckList, placeholder, "", ActionRow.RowTone.Done)
             rowRejected.SetContent("Rejected: please correct", Icons.Warning, placeholder, "", ActionRow.RowTone.Done)
             rowDuplicates.SetContent("Likely duplicates", Icons.Copy, placeholder, "", ActionRow.RowTone.Done)
@@ -687,10 +687,10 @@ Public Class ucDashboard
             rowDepreciation.SetContent("Depreciation", Icons.Equipment, placeholder, "", ActionRow.RowTone.Done)
             Return
         End If
-        SetCountRow(rowBalances, "Balances due", Icons.Document, a.InvoicesWithBalance,
+        SetCountRow(rowBalances, "Receivables due", Icons.Document, a.InvoicesWithBalance,
                     If(a.InvoicesWithBalance > 0, OwedText(a.ReceivableBalance, a.OverdueReceivables, "to collect"), "Every invoice is paid"),
                     If(a.OverdueReceivables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
-        SetCountRow(rowBills, "Unpaid supplier bills", Icons.Bell, a.UnpaidSupplierBills,
+        SetCountRow(rowBills, "Payables due", Icons.Bell, a.UnpaidSupplierBills,
                     If(a.UnpaidSupplierBills > 0,
                                              OwedText(a.PayableBalance, a.OverduePayables, "owed"),
                                             "Nothing owed"),

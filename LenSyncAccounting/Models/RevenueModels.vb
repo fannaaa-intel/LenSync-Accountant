@@ -31,7 +31,7 @@ Public Enum RevenueDimension
     Customer
 End Enum
 
-''' <summary>Filters of the Income screen. Dates: [FromDate, ToExclusive) on the transaction date
+''' <summary>Filters of the Receivables screen. Dates: [FromDate, ToExclusive) on the transaction date
 ''' (payment date, or invoice date for an invoice with nothing paid yet).</summary>
 Public Class RevenueFilter
     Public Property FromDate As Date
@@ -43,6 +43,60 @@ Public Class RevenueFilter
     Public Property Review As RevenueReview = RevenueReview.All
     ''' <summary>Only the rows of this invoice (View invoice); every review state included.</summary>
     Public Property InvoiceNo As String = ""
+    ''' <summary>Only the records behind open invoices (every date, the other filters are ignored), soonest due first.</summary>
+    Public Property Outstanding As Boolean
+End Class
+
+''' <summary>
+''' One unpaid or partly paid invoice (Receivables > Outstanding): the figures of v_invoice_balances, so the list adds
+''' up to the dashboard's Receivables. Records are the payments / billing rows that make up the balance (Pending and
+''' Approved; rejected, flagged and resolved ones don't count), oldest first.
+''' </summary>
+Public Class OutstandingInvoice
+    Public ReadOnly Property Records As List(Of RevenueRow)
+
+    Public Sub New(records As IEnumerable(Of RevenueRow))
+        Me.Records = records.OrderBy(Function(r) r.Id).ToList()
+    End Sub
+
+    ''' <summary>The newest record: what Details opens, and the invoice's figures (the same on every record).</summary>
+    Public ReadOnly Property Newest As RevenueRow
+        Get
+            Return Records(Records.Count - 1)
+        End Get
+    End Property
+
+    Public ReadOnly Property InvoiceNo As String
+        Get
+            Return Newest.InvoiceNo
+        End Get
+    End Property
+
+    Public ReadOnly Property DaysOverdue As Integer?
+        Get
+            Return CreditTerms.DaysOverdue(Newest.DueDate, Newest.InvoiceBalance)
+        End Get
+    End Property
+
+    Public ReadOnly Property PendingRecords As Integer
+        Get
+            Return Records.Where(Function(r) r.IsPending).Count()
+        End Get
+    End Property
+
+    ''' <summary>Pending while any of its records waits for the administrator.</summary>
+    Public ReadOnly Property ReviewText As String
+        Get
+            Return If(PendingRecords > 0, RevenueRules.TextPending, RevenueRules.TextApproved)
+        End Get
+    End Property
+
+    Public Function Matches(search As String) As Boolean
+        Dim q As String = If(search, "").Trim()
+        If q.Length = 0 Then Return True
+        Return Records.Any(Function(r) {r.InvoiceNo, r.CustomerName, r.ServiceName, r.PackageName, r.TransactionNo, r.SourceRef}.
+                               Any(Function(t) If(t, "").IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0))
+    End Function
 End Class
 
 ''' <summary>One row of the revenue grid. Total / Paid / Balance are the invoice's figures from v_invoice_balances.</summary>
@@ -56,6 +110,7 @@ Public Class RevenueRow
     ''' <summary>Payment date, or the invoice date when nothing was paid in this transaction.</summary>
     Public Property TransactionDate As Date
     Public Property PaymentDate As Date?
+    Public Property InvoiceDate As Date
     Public Property MethodName As String = ""
     ''' <summary>The invoice's credit terms and due date (Nothing = none recorded).</summary>
     Public Property TermsDays As Integer?
@@ -184,9 +239,11 @@ Public Class RevenueBreakdown
     Public Property Items As New List(Of ServiceRevenue)
 End Class
 
-''' <summary>Everything the Income screen shows, loaded in one go.</summary>
+''' <summary>Everything the Receivables screen shows, loaded in one go.</summary>
 Public Class RevenuePageData
     Public Property Rows As New List(Of RevenueRow)
+    ''' <summary>Open invoices matching the search, soonest due first (Summary.OpenInvoices counts all of them).</summary>
+    Public Property Outstanding As New List(Of OutstandingInvoice)
     ''' <summary>True when more rows matched than the grid loads (RowLimit).</summary>
     Public Property Truncated As Boolean
     Public Property Summary As New RevenueSummary()

@@ -103,7 +103,7 @@ Module Phase6Tests
               table.FilterLines.Any(Function(l) l.StartsWith("Period: ")) AndAlso table.FilterLines.Any(Function(l) l.Contains("Review = Approved")) AndAlso
               table.FilterLines.Any(Function(l) l.StartsWith("Sorted by Total, largest first")), String.Join(" | ", table.FilterLines))
         Dim fileName As String = rev.ExportFileName()
-        Check("default file name Income_<from>_to_<to>", Regex.IsMatch(fileName, "^Income_\d{4}-\d{2}-\d{2}_to_\d{4}-\d{2}-\d{2}$"), fileName)
+        Check("default file name Receivables_<from>_to_<to>", Regex.IsMatch(fileName, "^Receivables_\d{4}-\d{2}-\d{2}_to_\d{4}-\d{2}-\d{2}$"), fileName)
         Dim header As ExportHeader = ExportHeader.Load()
         Check("studio header comes from studio_settings", header.StudioName = studioName AndAlso header.GeneratedBy.Contains("admin"), header.StudioName)
 
@@ -113,11 +113,11 @@ Module Phase6Tests
         Dim invoices As List(Of RevenueRow) = ucRevenue.InvoicesForTotals(data.Rows)
         Using wb As New XLWorkbook(xlsx)
             Dim ws As IXLWorksheet = wb.Worksheet(1)
-            Check("sheet name = screen name", ws.Name = "Income", ws.Name)
+            Check("sheet name = screen name", ws.Name = "Receivables", ws.Name)
             Dim hr As Integer = FindRow(ws, 1, "Transaction ID")
             Check("header row found, bold and frozen", hr > 0 AndAlso ws.Cell(hr, 1).Style.Font.Bold AndAlso ws.SheetView.SplitRow = hr, $"row {hr}, split {ws.SheetView.SplitRow}")
             Check("studio name and title above the table", CStr(ws.Cell(1, 1).GetString()) = studioName AndAlso
-                  ws.Range(1, 1, hr, 1).Cells().Any(Function(c) c.GetString() = AppScreens.Title(AppScreen.Income)))
+                  ws.Range(1, 1, hr, 1).Cells().Any(Function(c) c.GetString() = AppScreens.Title(AppScreen.Income) & " — All transactions"))
             Dim totalsRow As Integer = FindRowStarting(ws, 1, "Total:", hr + 1)
             Dim dataRows As Integer = totalsRow - hr - 1
             Check($"row count matches the screen ({grid.Rows.Count})", dataRows = grid.Rows.Count, $"xlsx {dataRows}")
@@ -204,7 +204,7 @@ Module Phase6Tests
               String.Join(", ", eTable.Columns.Select(Function(c) c.Header)))
         Check("Tab line says Operating expenses", eTable.FilterLines.Contains("Tab: Operating expenses"))
         Dim eName As String = exp.ExportFileName()
-        Check("default file name Expenses_Operating_…", eName.StartsWith("Expenses_Operating_"), eName)
+        Check("default file name Payables_Operating_…", eName.StartsWith("Payables_Operating_"), eName)
         Dim expXlsx As String = Path.Combine(_out, eName & ".xlsx")
         ExportService.Export(eTable, header, ExportFormat.Excel, expXlsx)
         Using wb As New XLWorkbook(expXlsx)

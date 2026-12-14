@@ -160,7 +160,7 @@ Public Class frmRevenueDetails
         Dim y As Integer = Dpi(4) + Dpi(22)
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim d As RevenueDetail = _detail
-        Dim caption As String = "INCOME RECORD" & If(d Is Nothing, "", "  ·  FROM " & d.SourceSystem.ToUpperInvariant() & " " & d.SourceRef)
+        Dim caption As String = "RECEIVABLES  ·  INCOME RECORD" & If(d Is Nothing, "", "  ·  FROM " & d.SourceSystem.ToUpperInvariant() & " " & d.SourceRef)
         UiHelper.DrawSpaced(g, caption, UiTheme.FontCaption, UiTheme.DarkGold, pad, y, UiHelper.Dpi(1.6F))
         y += UiTheme.FontCaption.Height + Dpi(4)
         Dim title As String = If(d Is Nothing, If(_loading, "Loading…", "Record not available"), d.TransactionNo)
@@ -254,7 +254,7 @@ Public Class frmRevenueDetails
             _detail = loaded.Item1
             _invoiceRows = loaded.Item2
             _history = loaded.Item3
-            If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Income screen."
+            If _detail Is Nothing Then _error = "This record no longer exists. Close this window and press F5 on the Receivables screen."
         Catch ex As MySqlException
             AppLog.Error("Income record load failed.", ex)
             _error = Db.FriendlyMessage(ex)

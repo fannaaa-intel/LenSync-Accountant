@@ -23,11 +23,19 @@ Public Class ucExpenses
     Public Event FixedAssetsRequested As EventHandler
     Public Event DataLoaded As EventHandler
 
+    ''' <summary>The views, in the order of the switch on the card. Payables opens on Outstanding (Phase 11.4).</summary>
+    Public Enum ListView
+        Outstanding
+        AllTransactions
+    End Enum
+
+    Private Shared ReadOnly ViewNames As String() = {"Outstanding", "All transactions"}
     Private Shared ReadOnly PresetNames As String() =
         {"Today", "This week", "This month", "This year (fiscal)", "Last 30 days", "All dates", "Custom"}
     Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance", "Payment to approve", "Payment rejected"}
     Private Shared ReadOnly ReviewNames As String() = {"All reviews", "Pending", "Approved", "Rejected", "Duplicates", "Deleted"}
     Private Shared ReadOnly SourceNames As String() = {"All expenses", "Inventory purchases", "Operating expenses"}
+    Private Shared ReadOnly SourceLabels As String() = {"All", "Inventory", "Operating"}   ' on the switch; SourceNames in exports
     Private Const AllCategories As String = "All categories"
     Private Const AllMethods As String = "All methods"
 
@@ -71,7 +79,8 @@ Public Class ucExpenses
 
     ' Records card: source tabs + actions, one filter bar, the grid.
     Private ReadOnly card As New RoundedPanel()
-    Private ReadOnly swSource As New SegmentedSwitch()
+    Private ReadOnly swView As New SegmentedSwitch()
+    Private ReadOnly swSource As New SegmentedSwitch()     ' All transactions only
     Private ReadOnly barFilters As New FilterBar()
     Private ReadOnly txtSearch As New RoundedTextBox()
     Private ReadOnly cboDate As New RoundedDropDown()
@@ -90,6 +99,7 @@ Public Class ucExpenses
     Private ReadOnly btnReject As New RoundedButton()      ' administrators only
     Private ReadOnly btnMore As New RoundedButton()      ' opens mnuActions without Details / Approve
     Private ReadOnly dgvExpenses As New ThemedGrid()
+    Private ReadOnly dgvOutstanding As New ThemedGrid()    ' Outstanding view: unpaid and partly paid bills
 
     ' Row actions: the More button and right-click on the grid.
     Private ReadOnly mnuActions As ContextMenuStrip = ThemedMenu.Create()
@@ -158,8 +168,10 @@ Public Class ucExpenses
         cboReview.SelectedIndex = 0
         swSource.SelectedIndex = 0
         _suppressFilterEvents = False
+        swView.SelectedIndex = 0
         ApplyContext()
         ApplySourceColumns()
+        OnViewChanged()
         ArrangeTabOrder()
         AddHandler refreshTimer.Tick, AddressOf RefreshTick
         _autoRefreshPending = True   ' sync with Inventory as soon as the screen opens
@@ -192,28 +204,54 @@ Public Class ucExpenses
         End Get
     End Property
 
+    ''' <summary>Switches the date filter to a preset and reloads. Outstanding has no dates, so it goes to All transactions.</summary>
     Public Sub SetPreset(preset As ucRevenue.DatePreset)
+        View = ListView.AllTransactions
         SelectPreset(preset)
     End Sub
 
-    ''' <summary>All / Inventory / Operating tab.</summary>
+    ''' <summary>The view shown. Both lists are loaded together, so switching doesn't reload.</summary>
+    <Browsable(False), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)>
+    Public Property View As ListView
+        Get
+            Return CType(Math.Max(0, swView.SelectedIndex), ListView)
+        End Get
+        Set(value As ListView)
+            swView.SelectedIndex = CInt(value)
+        End Set
+    End Property
+
+    Private ReadOnly Property ShowOutstanding As Boolean
+        Get
+            Return View = ListView.Outstanding
+        End Get
+    End Property
+
+    Private ReadOnly Property ActiveGrid As ThemedGrid
+        Get
+            Return If(ShowOutstanding, dgvOutstanding, dgvExpenses)
+        End Get
+    End Property
+
+    ''' <summary>All / Inventory / Operating tab of All transactions (setting it shows that view).</summary>
     <Browsable(False), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)>
     Public Property SourceTab As ExpenseSource
         Get
             Return CType(Math.Max(0, swSource.SelectedIndex), ExpenseSource)
         End Get
         Set(value As ExpenseSource)
+            View = ListView.AllTransactions
             swSource.SelectedIndex = CInt(value)
         End Set
     End Property
 
     ''' <summary>Selects the grid row of an expense (render tool), True when found.</summary>
     Public Function SelectRecord(transactionNo As String) As Boolean
-        For Each row As DataGridViewRow In dgvExpenses.Rows
+        For Each row As DataGridViewRow In ActiveGrid.Rows
             Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
             If r IsNot Nothing AndAlso r.TransactionNo = transactionNo Then
-                dgvExpenses.ClearSelection()
-                dgvExpenses.CurrentCell = row.Cells(0)
+                ActiveGrid.ClearSelection()
+                ActiveGrid.CurrentCell = row.Cells(0)
                 row.Selected = True
                 Return True
             End If
@@ -276,20 +314,20 @@ Public Class ucExpenses
         bandSummary.AddSegment("Paid", Icons.CheckList, "Approved, fully paid bills dated in the range (their full amount)")
         bandSummary.AddSegment("Partially Paid", Icons.Document, "Approved, partly paid bills dated in the range (full amount; still owed in the detail)")
         bandSummary.AddSegment("Payables", Icons.Bell,
-                               "Everything still owed, any date, approved or not (same as the dashboard's Payables). Click to list the bills.",
+                               "Everything still owed on approved bills, any date (same as the dashboard's Payables). Click to list the bills.",
                                clickable:=True, highlight:=True)
         bandSummary.AddSegment("Transactions", Icons.ArrowOut, "Approved expense transactions that add to the total, and the average expense per transaction")
         bandSummary.AddSegment("Top Category", Icons.Reports, "Category with the most expenses in the range (journal adjustments included)")
         bandSummary.SetAll("—", "Loading…")
         AddHandler bandSummary.SegmentClicked,
             Sub(i)
-                If i = SegUnpaid Then ShowPayables()
+                If i = SegUnpaid Then View = ListView.Outstanding
             End Sub
         pnlPage.Controls.Add(bandSummary)
 
         stripTotals.Title = "Expense totals"
         tips.SetToolTip(stripTotals, "Click a period to filter the list to it")
-        AddHandler stripTotals.SegmentClicked, Sub(i) SelectPreset(CType(i, ucRevenue.DatePreset))
+        AddHandler stripTotals.SegmentClicked, Sub(i) SetPreset(CType(i, ucRevenue.DatePreset))
         pnlPage.Controls.Add(stripTotals)
     End Sub
 
@@ -299,7 +337,11 @@ Public Class ucExpenses
         UiHelper.SetDoubleBuffered(card)
         AddHandler card.Paint, AddressOf PaintCard
 
-        swSource.Items = SourceNames
+        swView.Items = ViewNames
+        swView.AccessibleName = "View"
+        tips.SetToolTip(swView, "Outstanding: unpaid and partly paid bills. All transactions: every expense, with all filters")
+        AddHandler swView.SelectedIndexChanged, Sub(s, e) OnViewChanged()
+        swSource.Items = SourceLabels
         swSource.AccessibleName = "Source"
         tips.SetToolTip(swSource, "Inventory purchases come from the Inventory System (corrected with Adjust); " &
                                   "operating expenses are entered here (Edit until approved, Adjust after)")
@@ -402,7 +444,8 @@ Public Class ucExpenses
         BuildActionMenu()
 
         BuildGrid()
-        card.Controls.AddRange(New Control() {swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses,
+        BuildOutstandingGrid()
+        card.Controls.AddRange(New Control() {swView, swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses, dgvOutstanding,
                                               cboCategory, cboMethod, cboStatus, cboReview})
         pnlPage.Controls.Add(card)
     End Sub
@@ -450,7 +493,6 @@ Public Class ucExpenses
 
     Private Sub BuildGrid()
         Dim g As ThemedGrid = dgvExpenses
-        g.MultiSelect = True
         g.AccessibleName = "Expense records"
         ' Minimum widths fit the header (plus its sort arrow) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate"). Per tab they add up to at most 1164, the grid's width at
@@ -477,6 +519,12 @@ Public Class ucExpenses
         g.Columns("colStatus").ToolTipText = "Payment status (the cell tooltip shows what is still owed)"
         AddHandler g.CellFormatting, AddressOf GridCellFormatting
         AddHandler g.CellPainting, AddressOf GridCellPainting
+        HookGrid(g)
+    End Sub
+
+    ''' <summary>Both grids: selection, double-click / right-click / menu key.</summary>
+    Private Sub HookGrid(g As ThemedGrid)
+        g.MultiSelect = True
         AddHandler g.SelectionChanged, Sub(s, e) UpdateActions()
         AddHandler g.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then OpenDetails(ExpenseDetailsTab.Details)
         AddHandler g.Sorted, Sub(s, e) card.Invalidate()
@@ -494,13 +542,61 @@ Public Class ucExpenses
             End Sub
     End Sub
 
+    ''' <summary>Outstanding: one row per unpaid or partly paid bill. Category, Date and Paid give way on a narrow window.</summary>
+    Private Sub BuildOutstandingGrid()
+        Dim g As ThemedGrid = dgvOutstanding
+        g.AccessibleName = "Outstanding bills"
+        g.AddColumn("colNo", "Transaction ID", 100, 122)
+        g.AddColumn("colSupplier", "Paid To", 200, 110)
+        g.AddColumn("colItem", "Description", 240, 112)
+        g.AddColumn("colCategory", "Category", 150, 100)
+        g.AddColumn("colDate", "Date", 100, 112, GetType(Date), "MMM d, yyyy")
+        g.AddColumn("colTerms", "Terms", 80, 80)
+        g.AddColumn("colDue", "Due Date", 104, 112, GetType(Date), "MMM d, yyyy")
+        g.AddColumn("colDays", "Days Overdue", 100, 120, GetType(Integer), "#,##0", rightAlign:=True)
+        g.AddColumn("colTotal", "Total", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        g.AddColumn("colPaid", "Paid", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        g.AddColumn("colBalance", "Balance", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        g.AddColumn("colStatus", "Status", 104, 110)
+        g.AddColumn("colReview", "Review", 96, 96)
+        g.Columns("colTerms").ToolTipText = "Credit terms: n/30 = 30 days to pay from the date of the bill"
+        g.Columns("colDue").ToolTipText = "When it must be paid (red = overdue)"
+        g.Columns("colDays").ToolTipText = "Days since the due date"
+        g.Columns("colBalance").ToolTipText = "Still to pay. A Pending bill isn't in the Payables amount until it is approved"
+        AddHandler g.CellFormatting, AddressOf OutstandingCellFormatting
+        AddHandler g.CellPainting, AddressOf GridCellPainting
+        HookGrid(g)
+    End Sub
+
+    Private Sub OutstandingCellFormatting(sender As Object, e As DataGridViewCellFormattingEventArgs)
+        If e.RowIndex < 0 Then Return
+        Dim r As ExpenseRow = TryCast(dgvOutstanding.Rows(e.RowIndex).Tag, ExpenseRow)
+        If r Is Nothing Then Return
+        If Not r.IsVerified Then e.CellStyle.BackColor = UiTheme.RowUnverified
+        Select Case dgvOutstanding.Columns(e.ColumnIndex).Name
+            Case "colSupplier"
+                If String.IsNullOrEmpty(TryCast(e.Value, String)) Then
+                    e.Value = "—"
+                    e.FormattingApplied = True
+                End If
+            Case "colDue", "colDays"
+                If e.Value Is Nothing OrElse IsDBNull(e.Value) Then
+                    e.Value = "—"
+                    e.FormattingApplied = True
+                ElseIf r.DaysOverdue.HasValue Then
+                    e.CellStyle.ForeColor = UiTheme.Danger
+                    e.CellStyle.SelectionForeColor = UiTheme.Danger
+                End If
+        End Select
+    End Sub
+
     ''' <summary>Right-click on a row that isn't selected selects only that row (like Explorer).</summary>
     Private Sub GridRightMouseDown(sender As Object, e As DataGridViewCellMouseEventArgs)
         If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
-        Dim row As DataGridViewRow = dgvExpenses.Rows(e.RowIndex)
+        Dim row As DataGridViewRow = ActiveGrid.Rows(e.RowIndex)
         If row.Selected Then Return
-        dgvExpenses.ClearSelection()
-        dgvExpenses.CurrentCell = row.Cells(Math.Max(0, e.ColumnIndex))
+        ActiveGrid.ClearSelection()
+        ActiveGrid.CurrentCell = row.Cells(Math.Max(0, e.ColumnIndex))
         row.Selected = True
     End Sub
 
@@ -511,10 +607,10 @@ Public Class ucExpenses
     End Sub
 
     Private Sub ShowRowMenuAtCurrentRow()
-        Dim row As DataGridViewRow = dgvExpenses.CurrentRow
+        Dim row As DataGridViewRow = ActiveGrid.CurrentRow
         If row Is Nothing Then Return
-        Dim r As Rectangle = dgvExpenses.GetRowDisplayRectangle(row.Index, cutOverflow:=True)
-        ShowRowMenu(dgvExpenses.PointToScreen(New Point(r.X + UiHelper.Dpi(24), r.Bottom)))
+        Dim r As Rectangle = ActiveGrid.GetRowDisplayRectangle(row.Index, cutOverflow:=True)
+        ShowRowMenu(ActiveGrid.PointToScreen(New Point(r.X + UiHelper.Dpi(24), r.Bottom)))
     End Sub
 
     ''' <summary>Columns and headers for the tab: All shows Source; Inventory shows Qty × Price. Every tab shows Terms and Due Date.</summary>
@@ -555,7 +651,7 @@ Public Class ucExpenses
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inCard As Control() = {swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses}
+        Dim inCard As Control() = {swView, swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses, dgvOutstanding}
         For i As Integer = 0 To inCard.Length - 1
             inCard(i).TabIndex = i
         Next
@@ -569,6 +665,9 @@ Public Class ucExpenses
     Private Sub ApplyContext()
         Dim c As String = _context
         _suppressFilterEvents = True
+        ' Outstanding is the default; links about records (a period's expenses, approvals, rejections) need All transactions.
+        If {NavContexts.ImportsToVerify, NavContexts.LikelyDuplicates, NavContexts.PaymentsToVerify, NavContexts.MyRejectedExpenses,
+            NavContexts.MyRejectedPayments, NavContexts.ExpensesTile}.Any(Function(x) NavContexts.Is(c, x)) Then View = ListView.AllTransactions
         If NavContexts.Is(c, NavContexts.ImportsToVerify) Then
             cboReview.SelectedIndex = CInt(ExpenseReview.Pending)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
@@ -579,10 +678,6 @@ Public Class ucExpenses
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
             ShowNotice(MessageKind.Info, "Showing likely duplicates from all dates. Unflag a real purchase so it can be approved" &
                                          If(_isAdmin, ", or Delete a confirmed duplicate.", "; the administrator deletes confirmed duplicates."))
-        ElseIf NavContexts.Is(c, NavContexts.PayablesTile) OrElse NavContexts.Is(c, NavContexts.UnpaidSupplierBills) Then
-            cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
-            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing every approved bill with something still owed, from all dates (the Payables amount).")
         ElseIf NavContexts.Is(c, NavContexts.PaymentsToVerify) Then
             cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.PaymentToVerify)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
@@ -719,7 +814,12 @@ Public Class ucExpenses
         ' Row 1: source tabs | n selected · Details · Approve · More
         Dim rh As Integer = Dpi(ToolbarHeight96)
         Dim y As Integer = pad
-        swSource.Bounds = New Rectangle(pad, y, Math.Max(swSource.PreferredWidth(), Dpi(440)), rh)
+        Dim all As Boolean = Not ShowOutstanding
+        swView.Bounds = New Rectangle(pad, y, Math.Max(swView.PreferredWidth(), Dpi(240)), rh)
+        swSource.Bounds = New Rectangle(swView.Right + Dpi(12), y, Math.Max(swSource.PreferredWidth(), Dpi(240)), rh)
+        swSource.Visible = all
+        dgvExpenses.Visible = all
+        dgvOutstanding.Visible = ShowOutstanding
         Dim right As Integer = card.Width - pad
         For Each b In New RoundedButton() {btnMore, btnReject, btnApprove, btnDetails}
             If (b Is btnApprove OrElse b Is btnReject) AndAlso Not _isAdmin Then Continue For
@@ -737,7 +837,7 @@ Public Class ucExpenses
         btnClear.Bounds = New Rectangle(barFilters.Right + Dpi(8), y + (fh - rh) \ 2, clearW, rh)
 
         ' Row 3 (only while filters are in use): removable chips.
-        chipsActive.Visible = chipsActive.HasChips
+        chipsActive.Visible = all AndAlso chipsActive.HasChips
         Dim below As Integer = barFilters.Bottom
         If chipsActive.Visible Then
             chipsActive.Bounds = New Rectangle(pad, barFilters.Bottom + Dpi(10), inner, FilterChip.PreferredHeight())
@@ -747,12 +847,14 @@ Public Class ucExpenses
         Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
         dgvExpenses.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
         FitGridColumns()
+        dgvOutstanding.Bounds = dgvExpenses.Bounds
+        dgvOutstanding.FitColumns(New String() {}, "colCategory", "colDate", "colPaid")
         card.Invalidate()
     End Sub
 
     ''' <summary>Pickers only while Custom; the preset shows its range ("This month  Dec 1 – 4") otherwise.</summary>
     Private Sub UpdateDateSegment()
-        Dim custom As Boolean = SelectedPreset = ucRevenue.DatePreset.Custom
+        Dim custom As Boolean = SelectedPreset = ucRevenue.DatePreset.Custom AndAlso Not ShowOutstanding
         barFilters.SetSegmentVisible(dtpFrom, custom)
         barFilters.SetSegmentVisible(dtpTo, custom)
         cboDate.Note = If(custom OrElse SelectedPreset = ucRevenue.DatePreset.AllDates OrElse _filter Is Nothing, "", RangeText())
@@ -803,10 +905,10 @@ Public Class ucExpenses
         Dim g As Graphics = e.Graphics
         Dim pad As Integer = Dpi(CardPad96)
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
-        Dim selected As Integer = dgvExpenses.SelectedRows.Count
+        Dim selected As Integer = ActiveGrid.SelectedRows.Count
         If selected > 1 Then
             Dim text As String = Formatters.Count(selected, "row", "rows") & " selected"
-            Dim left As Integer = swSource.Right + Dpi(12)
+            Dim left As Integer = If(ShowOutstanding, swView.Right, swSource.Right) + Dpi(12)
             TextRenderer.DrawText(g, text, UiTheme.FontLabel, New Rectangle(left, swSource.Top, Math.Max(0, _selectionRight - left), swSource.Height),
                                   UiTheme.Navy, one Or TextFormatFlags.VerticalCenter Or TextFormatFlags.Right)
         End If
@@ -816,6 +918,7 @@ Public Class ucExpenses
 
     Private Function FooterText() As String
         If _data Is Nothing Then Return If(_loading, "Loading…", "")
+        If ShowOutstanding Then Return OutstandingFooter()
         Dim rows As List(Of ExpenseRow) = _data.Rows
         If rows.Count = 0 Then Return "Showing 0 records, " & RangeText()
         Dim parts As New List(Of String) From {"Showing " & Formatters.Count(rows.Count, "record", "records") & ", " & RangeText()}
@@ -828,6 +931,20 @@ Public Class ucExpenses
         If dups > 0 Then parts.Add(Formatters.Count(dups, "likely duplicate", "likely duplicates"))
         If owed > 0D Then parts.Add(Formatters.Peso(owed) & " still owed on these")
         If _data.Truncated Then parts.Add($"only the newest {ExpenseRepository.RowLimit:#,##0} are listed: narrow the filters")
+        Return String.Join("  ·  ", parts)
+    End Function
+
+    ''' <summary>"2 bills · ₱5,800.00 to pay · ₱2,350.00 overdue · 3 Pending (₱7,600.00, not in Payables yet)".</summary>
+    Private Function OutstandingFooter() As String
+        Dim approved As List(Of ExpenseRow) = _data.Outstanding.Where(Function(r) r.IsVerified).ToList()
+        Dim pending As List(Of ExpenseRow) = _data.Outstanding.Where(Function(r) Not r.IsVerified).ToList()
+        Dim parts As New List(Of String) From {
+            If(approved.Count < _data.Summary.OpenBills, $"Showing {approved.Count:#,##0} of {Formatters.Count(_data.Summary.OpenBills, "bill", "bills")}",
+               Formatters.Count(approved.Count, "bill", "bills")),
+            Formatters.Peso(approved.Sum(Function(r) r.Balance)) & " to pay"}
+        Dim overdue As Decimal = approved.Where(Function(r) r.DaysOverdue.HasValue).Sum(Function(r) r.Balance)
+        If overdue > 0D Then parts.Add(Formatters.Peso(overdue) & " overdue")
+        If pending.Count > 0 Then parts.Add($"{pending.Count:#,##0} Pending ({Formatters.Peso(pending.Sum(Function(r) r.OutstandingBalance))}, not in Payables yet)")
         Return String.Join("  ·  ", parts)
     End Function
 
@@ -891,7 +1008,7 @@ Public Class ucExpenses
 
     Private Sub GridCellPainting(sender As Object, e As DataGridViewCellPaintingEventArgs)
         If e.RowIndex < 0 OrElse e.ColumnIndex < 0 Then Return
-        Dim name As String = dgvExpenses.Columns(e.ColumnIndex).Name
+        Dim name As String = DirectCast(sender, DataGridView).Columns(e.ColumnIndex).Name
         If name <> "colStatus" AndAlso name <> "colReview" Then Return
         Dim text As String = Convert.ToString(e.Value)
         Dim colors As Tuple(Of Color, Color) = ThemedGrid.PillColors(text)
@@ -954,10 +1071,10 @@ Public Class ucExpenses
                     Return res
                 End Function)
         Catch ex As MySqlException
-            AppLog.Error("Expenses screen load failed.", ex)
+            AppLog.Error("Payables screen load failed.", ex)
             failure = Db.FriendlyMessage(ex)
         Catch ex As Exception
-            AppLog.Error("Expenses screen load failed.", ex)
+            AppLog.Error("Payables screen load failed.", ex)
             failure = "The expense records could not be loaded: " & ex.Message
         End Try
         If IsDisposed OrElse version <> _loadVersion Then Return
@@ -1053,11 +1170,46 @@ Public Class ucExpenses
         UpdateDateSegment()
 
         FillGrid(d.Rows)
+        FillOutstanding(d.Outstanding)
         UpdateActions()
     End Sub
 
+    ''' <summary>Outstanding keeps the query's order (soonest due first) until a column header is clicked.</summary>
+    Private Sub FillOutstanding(rows As List(Of ExpenseRow))
+        Dim g As ThemedGrid = dgvOutstanding
+        Dim keep As New HashSet(Of Integer)(SelectedIn(g).Select(Function(r) r.Id))
+        Dim sortColumn As DataGridViewColumn = g.SortedColumn
+        Dim sortOrder As SortOrder = g.SortOrder
+        g.EmptyText = If(_filter.Search.Length = 0, "Nothing outstanding: every bill is paid.", "No unpaid bill matches the search.")
+        g.SuspendLayout()
+        g.Rows.Clear()
+        For Each r In rows
+            Dim row As DataGridViewRow = DirectCast(g.RowTemplate.Clone(), DataGridViewRow)
+            row.CreateCells(g, r.TransactionNo, r.SupplierName, r.ExpenseName, r.CategoryName, r.ExpenseDate, CreditTerms.Text(r.TermsDays),
+                            If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), If(r.DaysOverdue.HasValue, CObj(r.DaysOverdue.Value), Nothing),
+                            r.TotalAmount, r.TotalAmount - r.OutstandingBalance, r.OutstandingBalance, r.StatusText, r.ReviewText)
+            row.Tag = r
+            row.Cells(10).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid {Formatters.Peso(r.TotalAmount - r.OutstandingBalance)}" &
+                                        If(r.IsVerified, If(r.PendingAmount > 0D, $" · {Formatters.Peso(r.PendingAmount)} more waits for approval", ""),
+                                           " · not in the Payables amount until it is approved")
+            g.Rows.Add(row)
+        Next
+        If sortColumn IsNot Nothing AndAlso sortOrder <> SortOrder.None Then
+            g.Sort(sortColumn, If(sortOrder = SortOrder.Descending, ListSortDirection.Descending, ListSortDirection.Ascending))
+        End If
+        g.ClearSelection()
+        For Each row As DataGridViewRow In g.Rows
+            row.Selected = keep.Contains(DirectCast(row.Tag, ExpenseRow).Id)
+        Next
+        If g.Rows.Count > 0 AndAlso g.SelectedRows.Count = 0 Then
+            g.CurrentCell = g.Rows(0).Cells(0)
+            g.Rows(0).Selected = True
+        End If
+        g.ResumeLayout()
+    End Sub
+
     Private Sub FillGrid(rows As List(Of ExpenseRow))
-        Dim keep As HashSet(Of Integer) = SelectedIds()
+        Dim keep As New HashSet(Of Integer)(SelectedIn(dgvExpenses).Select(Function(r) r.Id))
         Dim currentId As Integer? = RowAt(If(dgvExpenses.CurrentRow?.Index, -1))?.Id
         Dim sortColumn As DataGridViewColumn = dgvExpenses.SortedColumn
         Dim sortOrder As SortOrder = dgvExpenses.SortOrder
@@ -1175,16 +1327,13 @@ Public Class ucExpenses
         Reload()
     End Sub
 
-    ''' <summary>Unpaid (Payables) card: every bill with a balance, all dates, all sources.</summary>
-    Private Sub ShowPayables()
-        _suppressFilterEvents = True
-        cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
-        cboReview.SelectedIndex = CInt(ExpenseReview.All)
-        cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-        swSource.SelectedIndex = CInt(ExpenseSource.All)
-        ApplySourceColumns()
-        _suppressFilterEvents = False
-        Reload()
+    ''' <summary>Outstanding lists every unpaid bill, so only the search applies to it.</summary>
+    Private Sub OnViewChanged()
+        barFilters.SetSegmentVisible(cboDate, Not ShowOutstanding)
+        barFilters.SetSegmentVisible(btnFilters, Not ShowOutstanding)
+        UpdateDateSegment()
+        UpdateActions()
+        ArrangeCard()
     End Sub
 
     Private Sub SearchKeyDown(sender As Object, e As KeyEventArgs)
@@ -1248,9 +1397,10 @@ Public Class ucExpenses
         ExportUi.Print(Me, BuildExportTable())
     End Sub
 
-    ''' <summary>"Expenses_2026-12-01_to_2026-12-07", "Expenses_Operating_…", "Expenses_Inventory_…".</summary>
+    ''' <summary>"Payables_2026-12-01_to_2026-12-07", "Payables_Operating_…", "Payables_Outstanding_2026-12-14" (as of today).</summary>
     Public Function ExportFileName() As String
-        Dim prefix As String = "Expenses" & If(_filter Is Nothing OrElse _filter.Source = ExpenseSource.All, "", "_" & _filter.Source.ToString())
+        If ShowOutstanding Then Return ExportService.SafeFileName($"Payables_Outstanding_{Date.Today:yyyy-MM-dd}")
+        Dim prefix As String = "Payables" & If(_filter Is Nothing OrElse _filter.Source = ExpenseSource.All, "", "_" & _filter.Source.ToString())
         If _filter Is Nothing Then Return prefix
         Return ExportService.DefaultFileName(prefix, _filter.FromDate, _filter.ToExclusive)
     End Function
@@ -1261,7 +1411,8 @@ Public Class ucExpenses
     ''' summary band's figures.
     ''' </summary>
     Public Function BuildExportTable() As ExportTable
-        Dim t As ExportTable = ExportService.FromGrid(dgvExpenses, AppScreens.Title(AppScreen.Expenses), "Expenses", AddressOf RowMark)
+        If ShowOutstanding Then Return BuildOutstandingExport()
+        Dim t As ExportTable = ExportService.FromGrid(dgvExpenses, AppScreens.Title(AppScreen.Expenses) & " — All transactions", "Payables", AddressOf RowMark)
         t.SourceTable = "expense_transactions"
         Dim counted As List(Of ExpenseRow) = _data.Rows.Where(Function(r) Not r.IsDeleted).ToList()
         t.SetTotal("Total", counted.Sum(Function(r) r.TotalAmount))
@@ -1295,6 +1446,26 @@ Public Class ucExpenses
         t.AddSummary("Top category", If(s.HighestCategory.Length > 0, s.HighestCategory & ", " & Formatters.Peso(s.HighestCategoryAmount), "—"))
         t.AddSummary("Pending (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))
         t.AddSummary("Basis", If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual", "Cash"))
+        Return t
+    End Function
+
+    ''' <summary>Outstanding: the unpaid bills as listed. The totals row adds up approved bills only, like the Payables amount.</summary>
+    Private Function BuildOutstandingExport() As ExportTable
+        Dim t As ExportTable = ExportService.FromGrid(dgvOutstanding, AppScreens.Title(AppScreen.Expenses) & " — Outstanding", "Payables Outstanding", AddressOf RowMark)
+        Dim approved As List(Of ExpenseRow) = _data.Outstanding.Where(Function(r) r.IsVerified).ToList()
+        t.SourceTable = "expense_transactions"
+        t.SetTotal("Total", approved.Sum(Function(r) r.TotalAmount))
+        t.SetTotal("Paid", approved.Sum(Function(r) r.AmountPaid))
+        t.SetTotal("Balance", approved.Sum(Function(r) r.Balance))
+        t.TotalsLabel = "Total: " & Formatters.Count(approved.Count, "approved bill", "approved bills")
+        t.Legend = "Unpaid and partly paid bills.  Gold rows: Pending, not in the totals row or the Payables amount yet.  Days Overdue counts from the due date."
+        t.FilterLines.Add("As of " & Date.Today.ToString("MMM d, yyyy", Formatters.Culture) & ", every bill date")
+        If _filter.Search.Length > 0 Then t.FilterLines.Add($"Search: ""{_filter.Search}""")
+        Dim sort As String = ExportService.SortText(dgvOutstanding)
+        t.FilterLines.Add(If(sort.Length > 0, sort, "Sorted by Due Date, soonest first"))
+        Dim s As ExpenseSummary = _data.Summary
+        t.AddSummary("Payables (all approved open bills)", Formatters.Peso(s.Payables) & ", " & Formatters.Count(s.OpenBills, "bill", "bills"))
+        t.AddSummary("Overdue", Formatters.Peso(s.OverduePayables))
         Return t
     End Function
 
@@ -1378,13 +1549,13 @@ Public Class ucExpenses
 #Region "Actions"
 
     Private Function SelectedRows() As List(Of ExpenseRow)
-        Return dgvExpenses.SelectedRows.Cast(Of DataGridViewRow)().
-               Select(Function(row) TryCast(row.Tag, ExpenseRow)).Where(Function(r) r IsNot Nothing).
-               OrderBy(Function(r) r.Id).ToList()
+        Return SelectedIn(ActiveGrid)
     End Function
 
-    Private Function SelectedIds() As HashSet(Of Integer)
-        Return New HashSet(Of Integer)(SelectedRows().Select(Function(r) r.Id))
+    Private Shared Function SelectedIn(grid As ThemedGrid) As List(Of ExpenseRow)
+        Return grid.SelectedRows.Cast(Of DataGridViewRow)().
+               Select(Function(row) TryCast(row.Tag, ExpenseRow)).Where(Function(r) r IsNot Nothing).
+               OrderBy(Function(r) r.Id).ToList()
     End Function
 
     Private Function SingleSelected() As ExpenseRow
@@ -1448,7 +1619,8 @@ Public Class ucExpenses
         If _busy OrElse IsDisposed Then Return
         Dim no As String = frmAddOperatingExpense.ShowAdd(FindForm())
         If no Is Nothing Then Return
-        ShowNotice(MessageKind.Success, $"Saved {no}. It is Pending: it counts in the totals once the administrator approves it.")
+        ShowNotice(MessageKind.Success, $"Saved {no}. It is Pending: it counts in the totals once the administrator approves it." &
+                                        If(ShowOutstanding, " A fully paid expense is listed under All transactions.", ""))
         Reload()
     End Sub
 
@@ -1480,7 +1652,7 @@ Public Class ucExpenses
         If rows.Count = 0 Then Return
         Dim what As String = If(rows.Count = 1, rows(0).TransactionNo, Formatters.Count(rows.Count, "record", "records")) &
                              " (" & Formatters.Peso(rows.Sum(Function(r) r.TotalAmount)) & ")"
-        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & If(rows.Count = 1, rows(0).TransactionNo, "Reject"), "Reject",
+        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Payables · " & If(rows.Count = 1, rows(0).TransactionNo, "Reject"), "Reject",
                                                  $"{what} will not count in any total. Whoever added an operating expense sees your reason, corrects it, and it comes back as Pending.",
                                                  "Reason", "e.g. No receipt attached", "Reject", required:=True, destructive:=True)
         If reason Is Nothing Then Return
@@ -1510,7 +1682,7 @@ Public Class ucExpenses
                     Return Tuple.Create(MessageKind.Success, $"Unflagged {r.TransactionNo}. The administrator can approve it if it is a real expense.")
                 End Function)
         Else
-            Dim note As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & r.TransactionNo, "Flag as likely duplicate",
+            Dim note As String = frmTextPrompt.Ask(FindForm(), "Payables · " & r.TransactionNo, "Flag as likely duplicate",
                                                    $"{r.TransactionNo} ({r.ExpenseName}, {Formatters.Peso(r.TotalAmount)}) leaves the totals until " &
                                                    "it is unflagged and approved, or the administrator deletes it.",
                                                    "Note", "e.g. Same purchase recorded twice in Inventory", "Flag")
@@ -1589,7 +1761,7 @@ Public Class ucExpenses
         If Not AdminOnly("delete") Then Return
         Dim r As ExpenseRow = SingleSelected()
         If r Is Nothing OrElse Not r.CanDelete Then Return
-        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & r.TransactionNo, "Delete expense record",
+        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Payables · " & r.TransactionNo, "Delete expense record",
                                                  $"{r.TransactionNo} ({r.ExpenseName}, {Formatters.Peso(r.TotalAmount)}) will be removed from the list " &
                                                  "(soft delete: kept in the database and the audit trail with your name and reason).",
                                                  "Reason", "e.g. Entered twice; same receipt as EXP-000041", "Delete", required:=True, destructive:=True)
@@ -1668,7 +1840,7 @@ Public Class ucExpenses
                 AddExpense()
                 Return True
             Case Keys.Enter
-                If dgvExpenses.Focused AndAlso SingleSelected() IsNot Nothing Then
+                If ActiveGrid.Focused AndAlso SingleSelected() IsNot Nothing Then
                     OpenDetails(ExpenseDetailsTab.Details)
                     Return True
                 End If

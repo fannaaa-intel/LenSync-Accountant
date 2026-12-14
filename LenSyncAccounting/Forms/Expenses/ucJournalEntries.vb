@@ -87,7 +87,7 @@ Public Class ucJournalEntries
         UiHelper.SetDoubleBuffered(pnlPage)
         AddHandler pnlPage.Paint, AddressOf PaintHeader
 
-        SetupButton(btnBack, "Back to Expenses", RoundedButtonStyle.Secondary, "The Expenses screen")
+        SetupButton(btnBack, "Back to Payables", RoundedButtonStyle.Secondary, "The Payables screen")
         AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the entries listed (administrator)")
         btnExport.IconGlyph = Icons.Download

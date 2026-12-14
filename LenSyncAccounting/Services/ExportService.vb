@@ -185,7 +185,7 @@ Public NotInheritable Class ExportService
         Dim how As String
         If c.ValueType Is GetType(Date) Then
             how = If(asc, "oldest first", "newest first")
-        ElseIf c.ValueType Is GetType(Decimal) Then
+        ElseIf c.ValueType Is GetType(Decimal) OrElse c.ValueType Is GetType(Integer) Then
             how = If(asc, "smallest first", "largest first")
         Else
             how = If(asc, "A to Z", "Z to A")

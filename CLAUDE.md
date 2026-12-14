@@ -93,8 +93,8 @@ Slim 88 px navy icon sidebar + a 4-column grid of rounded tiles with a big navy 
 | Screen | Administrator (Owner) | Staff |
 |---|---|---|
 | Dashboard | ✓ | ✓ |
-| Income (Revenue) Monitoring | ✓ | ✓ |
-| Expense Monitoring | ✓ | ✓ (add; edit only their own Pending/Rejected expense; delete/adjust need admin) |
+| Receivables (called Income before Phase 11.4; `AppScreen.Income`, `ucRevenue`) | ✓ | ✓ |
+| Payables (called Expenses before Phase 11.4; `AppScreen.Expenses`, `ucExpenses`) | ✓ | ✓ (add; edit only their own Pending/Rejected expense; delete/adjust need admin) |
 | Approve / Reject (income, expenses, bill payments) | ✓ | ✗ |
 | Financial Reports | ✓ | ✗ |
 | User Management | ✓ | ✗ |

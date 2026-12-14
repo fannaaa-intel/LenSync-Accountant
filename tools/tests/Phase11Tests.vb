@@ -10,6 +10,7 @@ Imports MySql.Data.MySqlClient
 ' 11.1 Approval workflow and permissions (docs/REVISION_4_DECISIONS.md, S2 and S3). Approved = is_verified = 1.
 ' 11.2 Settings and small removals (items 3, 6, 7, 8, 9, 13, 14, 15, 17).
 ' 11.3 Credit terms (item 1).
+' 11.4 Receivables and Payables screens (item 2).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -35,12 +36,147 @@ Module Phase11Tests
             Approval(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
             SmallRemovals(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             Terms(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
+            Outstanding(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
         Console.WriteLine()
         Console.WriteLine($"{_passed} passed, {_failed} failed")
         Environment.Exit(_failed)
+    End Sub
+
+    ''' <summary>Phase 11.4.</summary>
+    Private Sub Outstanding(admin As User, staff1 As User)
+        Section("11.4 Names (2)")
+        LogIn(admin)
+        Check("the screens are called Receivables and Payables", AppScreens.Title(AppScreen.Income) = "Receivables" AndAlso AppScreens.Title(AppScreen.Expenses) = "Payables")
+        Using main As New frmMain() With {.StartPosition = FormStartPosition.Manual, .WindowState = FormWindowState.Normal, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
+            Dim texts As List(Of String) = AllControls(main).Select(Function(c) c.Text).ToList()
+            Check("sidebar: Receivables and Payables, no Income or Expenses", texts.Contains("Receivables") AndAlso texts.Contains("Payables") AndAlso
+                  Not texts.Contains("Income") AndAlso Not texts.Contains("Expenses"))
+        End Using
+        Dim st As IncomeStatement = FinancialService.BuildIncomeStatement(FinancialService.OptionsFor(ReportPeriodType.Monthly, New Date(Date.Today.Year, Date.Today.Month, 1),
+                                        New Date(Date.Today.Year, Date.Today.Month, 1).AddMonths(1).AddDays(-1)))
+        Dim labels As String = String.Join("|", st.Lines.Select(Function(l) l.Label))
+        Check("the Income Statement keeps its words", st.ReportType = "Income Statement" AndAlso labels.Contains("Revenue") AndAlso labels.Contains("Operating Expenses") AndAlso
+              Not labels.Contains("Receivables") AndAlso Not labels.Contains("Payables"), labels)
+
+        For Each u In {admin, staff1}
+            LogIn(u)
+            Section($"11.4 Receivables > Outstanding, as {u.Username}")
+            Dim rev As New ucRevenue(Nothing, "Test")
+            WithScreen(rev, Function() rev.Data Is Nothing OrElse rev.IsLoading,
+                Sub()
+                    Dim a As AttentionCounts = Dash().Attention
+                    Dim g As ThemedGrid = CType(Member(rev, "dgvOutstanding"), ThemedGrid)
+                    Dim list As List(Of OutstandingInvoice) = rev.Data.Outstanding
+                    Check("it opens on Outstanding", rev.View = ucRevenue.ListView.Outstanding AndAlso g.Visible AndAlso Not CType(Member(rev, "dgvRevenue"), Control).Visible)
+                    Check($"one row per open invoice ({list.Count}); balances add up to the dashboard's Receivables ({a.ReceivableBalance:#,##0.00})",
+                          list.Count = a.InvoicesWithBalance AndAlso g.Rows.Count = list.Count AndAlso list.Select(Function(i) i.InvoiceNo).Distinct().Count() = list.Count AndAlso
+                          list.Sum(Function(i) i.Newest.InvoiceBalance) = a.ReceivableBalance)
+                    Check($"the overdue ones add up to the dashboard's overdue ({a.OverdueReceivables:#,##0.00})",
+                          a.OverdueReceivables > 0D AndAlso list.Where(Function(i) i.DaysOverdue.HasValue).Sum(Function(i) i.Newest.InvoiceBalance) = a.OverdueReceivables)
+                    Dim dues As List(Of Date) = list.Where(Function(i) i.Newest.DueDate.HasValue).Select(Function(i) i.Newest.DueDate.Value).ToList()
+                    Check("sorted by due date", dues.SequenceEqual(dues.OrderBy(Function(x) x)) AndAlso list.Take(dues.Count).All(Function(i) i.Newest.DueDate.HasValue))
+                    Check("days overdue = today − due date; empty when not overdue", list.All(Function(i) If(i.DaysOverdue, 0) = Math.Max(0, CInt((Date.Today - If(i.Newest.DueDate, Date.Today)).TotalDays))))
+                    Check("Terms, Due Date, Days Overdue and Balance are shown, and fit", {"colTerms", "colDue", "colDays", "colBalance"}.All(Function(c) g.Columns(c).Visible) AndAlso
+                          g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) <= g.ClientSize.Width)
+                    Check($"Approve and Reject: {If(u.IsAdmin, "shown", "hidden")}", CType(Member(rev, "btnApprove"), Control).Visible = u.IsAdmin AndAlso CType(Member(rev, "btnReject"), Control).Visible = u.IsAdmin)
+                    Dim t As ExportTable = rev.BuildExportTable()
+                    Check("export: its own title, columns and file name", t.Title = "Receivables — Outstanding" AndAlso t.Rows.Count = list.Count AndAlso rev.ExportFileName().StartsWith("Receivables_Outstanding_") AndAlso
+                          {"Terms", "Due Date", "Days Overdue", "Balance", "Paid", "Invoice Date"}.All(Function(h) t.ColumnIndex(h) >= 0), String.Join(", ", t.Columns.Select(Function(c) c.Header)))
+                    rev.View = ucRevenue.ListView.AllTransactions
+                    Check("All transactions: the full list with its status tabs and filters", CType(Member(rev, "dgvRevenue"), Control).Visible AndAlso Not g.Visible AndAlso
+                          CType(Member(rev, "swStatus"), Control).Visible AndAlso rev.BuildExportTable().Title = "Receivables — All transactions")
+                End Sub)
+
+            Section($"11.4 Payables > Outstanding, as {u.Username}")
+            Dim exp As New ucExpenses(Nothing, "Test")
+            WithScreen(exp, Function() exp.Data Is Nothing OrElse exp.IsLoading,
+                Sub()
+                    Dim a As AttentionCounts = Dash().Attention
+                    Dim g As ThemedGrid = CType(Member(exp, "dgvOutstanding"), ThemedGrid)
+                    Dim list As List(Of ExpenseRow) = exp.Data.Outstanding
+                    Dim approved As List(Of ExpenseRow) = list.Where(Function(r) r.IsVerified).ToList()
+                    Check("it opens on Outstanding", exp.View = ucExpenses.ListView.Outstanding AndAlso g.Visible AndAlso Not CType(Member(exp, "dgvExpenses"), Control).Visible)
+                    Check($"approved bills ({approved.Count}) add up to the dashboard's Payables ({a.PayableBalance:#,##0.00}), overdue {a.OverduePayables:#,##0.00}",
+                          approved.Count = a.UnpaidSupplierBills AndAlso approved.Sum(Function(r) r.OutstandingBalance) = a.PayableBalance AndAlso
+                          approved.Where(Function(r) r.DaysOverdue.HasValue).Sum(Function(r) r.Balance) = a.OverduePayables)
+                    Dim pending As List(Of ExpenseRow) = list.Where(Function(r) Not r.IsVerified).ToList()
+                    Check($"unpaid Pending bills are listed too ({pending.Count}); no rejected, duplicate or fully paid ones", pending.Count > 0 AndAlso pending.All(Function(r) r.IsPending) AndAlso
+                          list.All(Function(r) r.OutstandingBalance > 0D AndAlso Not r.IsRejected AndAlso Not r.IsDuplicate AndAlso Not r.IsDeleted))
+                    Dim dues As List(Of Date) = list.Where(Function(r) r.DueDate.HasValue).Select(Function(r) r.DueDate.Value).ToList()
+                    Check("sorted by due date; bills without one come last", dues.SequenceEqual(dues.OrderBy(Function(x) x)) AndAlso list.Take(dues.Count).All(Function(r) r.DueDate.HasValue))
+                    Check("Terms, Due Date, Days Overdue and Balance are shown, and fit", {"colTerms", "colDue", "colDays", "colBalance"}.All(Function(c) g.Columns(c).Visible) AndAlso
+                          g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) <= g.ClientSize.Width)
+                    Dim t As ExportTable = exp.BuildExportTable()
+                    Check("export: its own title and file name; the totals row is the Payables amount", t.Title = "Payables — Outstanding" AndAlso t.Rows.Count = list.Count AndAlso
+                          exp.ExportFileName().StartsWith("Payables_Outstanding_") AndAlso t.TotalsLabel.Contains(approved.Count & " approved"))
+                    exp.View = ucExpenses.ListView.AllTransactions
+                    Check("All transactions: the full list with its source tabs and filters", CType(Member(exp, "dgvExpenses"), Control).Visible AndAlso Not g.Visible AndAlso
+                          CType(Member(exp, "swSource"), Control).Visible AndAlso exp.BuildExportTable().Title = "Payables — All transactions")
+                End Sub)
+        Next
+
+        Section("11.4 Dashboard links open the right view")
+        LogIn(admin)
+        For Each link In {Tuple.Create(NavContexts.ReceivablesTile, ucRevenue.ListView.Outstanding), Tuple.Create(NavContexts.BalancesDue, ucRevenue.ListView.Outstanding),
+                          Tuple.Create(NavContexts.WithPeriod(NavContexts.RevenueTile, DashboardPeriod.Year), ucRevenue.ListView.AllTransactions),
+                          Tuple.Create(NavContexts.ImportsToVerify, ucRevenue.ListView.AllTransactions), Tuple.Create(NavContexts.LikelyDuplicates, ucRevenue.ListView.AllTransactions)}
+            Using r As New ucRevenue(link.Item1, "T")
+                Check($"Receivables from ""{link.Item1}"": {link.Item2}", r.View = link.Item2)
+            End Using
+        Next
+        For Each link In {Tuple.Create(NavContexts.PayablesTile, ucExpenses.ListView.Outstanding), Tuple.Create(NavContexts.UnpaidSupplierBills, ucExpenses.ListView.Outstanding),
+                          Tuple.Create(NavContexts.WithPeriod(NavContexts.ExpensesTile, DashboardPeriod.Year), ucExpenses.ListView.AllTransactions),
+                          Tuple.Create(NavContexts.PaymentsToVerify, ucExpenses.ListView.AllTransactions), Tuple.Create(NavContexts.MyRejectedExpenses, ucExpenses.ListView.AllTransactions)}
+            Using x As New ucExpenses(link.Item1, "T")
+                Check($"Payables from ""{link.Item1}"": {link.Item2}", x.View = link.Item2)
+            End Using
+        Next
+
+        Section("11.4 Approving from Outstanding")
+        Bill("O1", "INV-O1", 3, "NULL", 200D)
+        Bill("O2", "INV-O1", 3, "NULL", 300D)
+        Bill("O3", "INV-O1", 3, "NULL", 100D)
+        IntegrationService.RefreshFromBilling()
+        Dim rejectId As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE source_ref = 'O3'")
+        RevenueRepository.Reject({rejectId}, "no such payment")
+        Dim inv As New ucRevenue(Nothing, "Test")
+        WithScreen(inv, Function() inv.Data Is Nothing OrElse inv.IsLoading,
+            Sub()
+                Dim g As ThemedGrid = CType(Member(inv, "dgvOutstanding"), ThemedGrid)
+                Dim row As DataGridViewRow = g.Rows.Cast(Of DataGridViewRow)().First(Function(x) CStr(x.Cells(0).Value) = "INV-O1")
+                Dim o As OutstandingInvoice = CType(row.Tag, OutstandingInvoice)
+                Check("an invoice with two Pending payments and a rejected one is one row: paid 500, balance 500, Pending",
+                      o.Records.Count = 2 AndAlso o.Newest.InvoicePaid = 500D AndAlso o.Newest.InvoiceBalance = 500D AndAlso o.ReviewText = "Pending")
+                g.ClearSelection()
+                row.Selected = True
+                Dim picked = CType(GetType(ucRevenue).GetMethod("SelectedRows", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(inv, Nothing), List(Of RevenueRow))
+                Check("Approve takes both Pending payments and never the rejected one", picked.Count = 2 AndAlso Not picked.Any(Function(x) x.Id = rejectId) AndAlso
+                      CType(Member(inv, "btnApprove"), Control).Enabled AndAlso CType(Member(inv, "btnApprove"), Control).Text = "Approve (2)")
+                Check("flagging is left to All transactions when an invoice has several records", Not CType(Member(inv, "mnuFlag"), ToolStripItem).Enabled)
+                RevenueRepository.Approve(picked.Select(Function(x) x.Id))
+            End Sub)
+        Check("after approving, the balance stays 500 and the invoice isn't Pending any more", Balance("INV-O1") = 500D AndAlso
+              Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions WHERE invoice_no = 'INV-O1' AND is_verified = 1") = 2)
+        LogIn(staff1)
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim input As OperatingExpenseInput = Expense("P11 outstanding", 900D, cat, Nothing)
+        input.TermsDays = 0
+        input.ExpenseDate = Date.Today.AddDays(-2)
+        Dim billId As Integer = ExpenseRepository.AddOperating(input).Item1
+        Dim owedBefore As Decimal = Dash().Attention.PayableBalance
+        Dim find = Function() ExpenseRepository.LoadRows(New ExpenseFilter With {.Outstanding = True, .Search = "P11 outstanding"}).SingleOrDefault()
+        Check("a bill staff add (unpaid, due on receipt, 2 days ago) is listed as Pending, 2 days overdue", find() IsNot Nothing AndAlso find().IsPending AndAlso If(find().DaysOverdue, 0) = 2)
+        LogIn(admin)
+        ExpenseRepository.Approve({billId})
+        Check("approved: the dashboard's Payables go up by 900.00", Dash().Attention.PayableBalance = owedBefore + 900D AndAlso find().IsVerified)
+        Dim cash As Integer = ExpenseRepository.LoadFormOptions().Methods.First(Function(m) m.Name = "Cash").Id
+        ExpenseRepository.RecordPayment(New ExpensePaymentInput With {.ExpenseId = billId, .PaymentDate = Date.Today, .Amount = 900D, .MethodId = cash})
+        Check("a recorded payment waits for approval: the bill stays until then", find() IsNot Nothing AndAlso find().Balance = 900D)
+        ExpenseRepository.ApprovePayments({Scalar(Of Integer)($"SELECT MAX(id) FROM expense_payments WHERE expense_transaction_id = {billId}")})
+        Check("payment approved: it leaves Outstanding and Payables", find() Is Nothing AndAlso Dash().Attention.PayableBalance = owedBefore)
     End Sub
 
     ''' <summary>Phase 11.3.</summary>
@@ -180,6 +316,7 @@ Module Phase11Tests
         Dim rev As New ucRevenue(Nothing, "Test")
         WithScreen(rev, Function() rev.Data Is Nothing,
             Sub()
+                rev.View = ucRevenue.ListView.AllTransactions
                 Dim g As ThemedGrid = CType(Member(rev, "dgvRevenue"), ThemedGrid)
                 Dim t As ExportTable = rev.BuildExportTable()
                 Check("Income at 1366: Terms and Due Date fit without a sideways scroll bar", g.Columns("colTerms").Visible AndAlso g.Columns("colDue").Visible AndAlso
@@ -190,6 +327,7 @@ Module Phase11Tests
         Dim exp As New ucExpenses(Nothing, "Test")
         WithScreen(exp, Function() exp.Data Is Nothing,
             Sub()
+                exp.View = ucExpenses.ListView.AllTransactions
                 Dim g As ThemedGrid = CType(Member(exp, "dgvExpenses"), ThemedGrid)
                 For tab As Integer = 0 To 2
                     CType(Member(exp, "swSource"), Object).SelectedIndex = tab

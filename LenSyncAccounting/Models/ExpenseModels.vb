@@ -34,7 +34,7 @@ Public Enum ExpenseStatusFilter
     PaymentRejected
 End Enum
 
-''' <summary>Filters of the Expenses screen. Dates: [FromDate, ToExclusive) on the expense (purchase) date.</summary>
+''' <summary>Filters of the Payables screen. Dates: [FromDate, ToExclusive) on the expense (purchase) date.</summary>
 Public Class ExpenseFilter
     Public Property FromDate As Date
     Public Property ToExclusive As Date
@@ -44,6 +44,8 @@ Public Class ExpenseFilter
     Public Property Source As ExpenseSource = ExpenseSource.All
     Public Property Status As ExpenseStatusFilter = ExpenseStatusFilter.All
     Public Property Review As ExpenseReview = ExpenseReview.All
+    ''' <summary>Only unpaid and partly paid bills, soonest due first. Every date; only Search applies. See ExpenseRow.OutstandingBalance.</summary>
+    Public Property Outstanding As Boolean
 End Class
 
 ''' <summary>One row of the expense grid.</summary>
@@ -107,6 +109,22 @@ Public Class ExpenseRow
     Public ReadOnly Property ReviewText As String
         Get
             Return ExpenseRules.ReviewText(IsVerified, IsRejected, IsDuplicate, IsDeleted)
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' Payables > Outstanding: what is still owed. Approved bill: total − approved payments (the dashboard's Payables).
+    ''' Pending bill: total − recorded payments (they are approved with it); it isn't in the Payables amount yet.
+    ''' </summary>
+    Public ReadOnly Property OutstandingBalance As Decimal
+        Get
+            Return If(IsVerified, Balance, Balance - PendingAmount)
+        End Get
+    End Property
+
+    Public ReadOnly Property DaysOverdue As Integer?
+        Get
+            Return CreditTerms.DaysOverdue(DueDate, OutstandingBalance)
         End Get
     End Property
 
@@ -281,9 +299,11 @@ Public Class ExpenseSummary
     End Property
 End Class
 
-''' <summary>Everything the Expenses screen shows, loaded in one go.</summary>
+''' <summary>Everything the Payables screen shows, loaded in one go.</summary>
 Public Class ExpensePageData
     Public Property Rows As New List(Of ExpenseRow)
+    ''' <summary>Unpaid and partly paid bills matching the search, soonest due first. Pending ones are listed but not in Summary.Payables.</summary>
+    Public Property Outstanding As New List(Of ExpenseRow)
     Public Property Truncated As Boolean
     Public Property Summary As New ExpenseSummary()
     ''' <summary>Daily / Weekly / Monthly / Annual expenses (same ranges as the dashboard switch).</summary>

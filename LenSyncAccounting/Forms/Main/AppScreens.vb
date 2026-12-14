@@ -23,13 +23,13 @@ Public NotInheritable Class NavContexts
 
     Public Const RevenueTile As String = "Total Revenue tile"
     Public Const ReceivablesTile As String = "Receivables tile"
-    Public Const BalancesDue As String = "Needs attention: balances due"
+    Public Const BalancesDue As String = "Needs attention: receivables due"
     Public Const ImportsToVerify As String = "Needs attention: waiting for approval"
     Public Const LikelyDuplicates As String = "Needs attention: likely duplicates"
     Public Const RefreshFromBilling As String = "Quick action: Refresh from Billing"
     Public Const ExpensesTile As String = "Total Expenses tile"
     Public Const PayablesTile As String = "Payables tile"
-    Public Const UnpaidSupplierBills As String = "Needs attention: unpaid supplier bills"
+    Public Const UnpaidSupplierBills As String = "Needs attention: payables due"
     Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
     Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
     Public Const JournalsToPost As String = "Needs attention: journal entries to post"
@@ -90,8 +90,8 @@ Public NotInheritable Class AppScreens
     Public Shared Function Title(screen As AppScreen) As String
         Select Case screen
             Case AppScreen.Dashboard : Return "Dashboard"
-            Case AppScreen.Income : Return "Income Monitoring"
-            Case AppScreen.Expenses : Return "Expense Monitoring"
+            Case AppScreen.Income : Return "Receivables"
+            Case AppScreen.Expenses : Return "Payables"
             Case AppScreen.JournalEntries : Return "Journal Entries"
             Case AppScreen.FixedAssets : Return "Fixed Assets"
             Case AppScreen.Reports : Return "Financial Reports"
@@ -113,9 +113,9 @@ Public NotInheritable Class AppScreens
     Public Shared Function Description(screen As AppScreen) As String
         Select Case screen
             Case AppScreen.Income
-                Return "Payments imported from the Billing System: refresh, approve, flag duplicates, and totals by service, package and payment method."
+                Return "What customers still owe, by due date, and every payment imported from the Billing System: approve, flag duplicates, and totals by service, package and payment method."
             Case AppScreen.Expenses
-                Return "Purchases from the Inventory System and operating expenses: add, approve, adjust (through journal entries) and search."
+                Return "What the studio still owes, by due date, and every purchase and operating expense: add, approve, record payments, adjust (through journal entries) and search."
             Case AppScreen.JournalEntries
                 Return "Adjustments and corrections: review Draft entries, post them, and reverse posted ones."
             Case AppScreen.FixedAssets

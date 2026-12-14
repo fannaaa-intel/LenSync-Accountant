@@ -82,7 +82,7 @@ Public Class ucFixedAssets
         UiHelper.SetDoubleBuffered(pnlPage)
         AddHandler pnlPage.Paint, AddressOf PaintHeader
 
-        SetupButton(btnBack, "Back to Expenses", RoundedButtonStyle.Secondary, "The Expenses screen")
+        SetupButton(btnBack, "Back to Payables", RoundedButtonStyle.Secondary, "The Payables screen")
         AddHandler btnBack.Click, Sub(s, e) RaiseEvent BackRequested(Me, EventArgs.Empty)
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the register (administrator)")
         btnExport.IconGlyph = Icons.Download
@@ -475,7 +475,7 @@ Public Class ucFixedAssets
                 Return {a.AssetNo, a.AssetName, a.Category, a.ExpenseNo, a.SupplierName}.Any(Function(t) t.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
             End Function).ToList()
         dgvAssets.EmptyText = If(_data.Assets.Count = 0,
-                                 "No fixed assets yet. Capitalise an equipment expense from Expenses (right-click > Capitalise).",
+                                 "No fixed assets yet. Capitalise an equipment expense from Payables > All transactions (right-click > Capitalise).",
                                  "No assets match these filters.")
         dgvAssets.Rows.Clear()
         For Each a In _rows
