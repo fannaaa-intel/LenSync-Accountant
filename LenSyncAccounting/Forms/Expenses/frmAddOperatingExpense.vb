@@ -194,12 +194,11 @@ Public Class frmAddOperatingExpense
         End Using
     End Function
 
-    ''' <summary>Opens Edit (administrators only); True when saved.</summary>
+    ''' <summary>
+    ''' Opens Edit; True when saved. Who may edit what is checked when the record loads (EditBlockedReason) and again
+    ''' by ExpenseRepository.UpdateOperating: staff only their own Pending or Rejected expense.
+    ''' </summary>
     Public Shared Function ShowEdit(owner As IWin32Window, id As Integer) As Boolean
-        If Not Session.IsAdmin Then
-            frmMessage.ShowWarning(owner, "Administrators only", "Only the administrator (owner) can edit expense records.")
-            Return False
-        End If
         Using dlg As New frmAddOperatingExpense(id)
             Return dlg.ShowDialog(owner) = DialogResult.OK
         End Using

@@ -39,6 +39,7 @@ Module Phase11Tests
             Terms(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             Outstanding(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             CancelQuestion(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
+            StaffEdit(UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -178,6 +179,56 @@ Module Phase11Tests
             screen.Dispose()
         Next
     End Sub
+
+    ''' <summary>S3: Edit, opened as Payables opens it, for staff.</summary>
+    Private Sub StaffEdit(staff1 As User, staff2 As User)
+        Section("S3 Staff open Edit on their own expense only")
+        LogIn(staff1)
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim id As Integer = ExpenseRepository.AddOperating(Expense("P11 staff edit", 120D, cat, Nothing)).Item1
+        Dim opened As Tuple(Of Boolean, Boolean, String) = OpenEdit(id, "P11 staff edited")
+        Check("their own Pending expense: the form opens, with no refusal, and saves", opened.Item1 AndAlso opened.Item2 AndAlso
+              ExpenseRepository.GetDetail(id).ExpenseName = "P11 staff edited", opened.Item3)
+        LogIn(staff2)
+        opened = OpenEdit(id, "P11 not allowed")
+        Check("someone else's: can't be saved, and the form says why", Not opened.Item1 AndAlso opened.Item3 = ExpenseRules.NotYourExpense AndAlso
+              ExpenseRepository.GetDetail(id).ExpenseName = "P11 staff edited", opened.Item3)
+    End Sub
+
+    ''' <summary>ShowEdit with a new name typed, then Save when it is enabled. Returns (save enabled, saved, message shown).</summary>
+    Private Function OpenEdit(id As Integer, newName As String) As Tuple(Of Boolean, Boolean, String)
+        Dim enabled As Boolean = False, message As String = "", done As Boolean = False
+        Dim started As DateTime = DateTime.Now
+        Using t As New Timer With {.Interval = 50}
+            AddHandler t.Tick,
+                Sub()
+                    Dim box As frmMessage = Application.OpenForms.OfType(Of frmMessage)().FirstOrDefault(Function(f) f.Visible)
+                    If box IsNot Nothing Then
+                        message = AllControls(box).OfType(Of Label)().First(Function(l) l.Name = "lblMessage").Text
+                        box.AcceptButton.PerformClick()
+                        Return
+                    End If
+                    Dim dlg As frmAddOperatingExpense = Application.OpenForms.OfType(Of frmAddOperatingExpense)().FirstOrDefault(Function(f) f.Visible)
+                    If dlg Is Nothing OrElse done Then Return
+                    Dim save As Button = CType(Member(dlg, "btnSave"), Button)
+                    Dim notice As NoticeBar = CType(Member(dlg, "ntcNotice"), NoticeBar)
+                    If save.Enabled Then
+                        done = True
+                        enabled = True
+                        CType(Member(dlg, "txtName"), RoundedTextBox).Text = newName
+                        save.PerformClick()
+                    ElseIf notice.Visible OrElse (DateTime.Now - started).TotalSeconds > 15 Then
+                        done = True
+                        message = CStr(Member(dlg, "_loadError"))
+                        dlg.CloseWithoutAsking()
+                    End If
+                End Sub
+            t.Start()
+            Dim saved As Boolean = frmAddOperatingExpense.ShowEdit(Nothing, id)
+            t.Stop()
+            Return Tuple.Create(enabled, saved, message)
+        End Using
+    End Function
 
     ''' <summary>Changes a field as a user would; returns the undo.</summary>
     Private Function Change(field As Object) As Action
