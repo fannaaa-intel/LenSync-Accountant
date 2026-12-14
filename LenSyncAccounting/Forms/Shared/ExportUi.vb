@@ -60,7 +60,7 @@ Public NotInheritable Class ExportUi
         End If
 
         Dim choice As DialogResult = frmMessage.Choose(form, MessageKind.Success, "Export finished",
-            $"Saved {Formatters.Count(table.Rows.Count, "row", "rows")} to {IO.Path.GetFileName(path)}" & Environment.NewLine &
+            $"Saved {Formatters.Count(table.TotalRows, "row", "rows")} to {IO.Path.GetFileName(path)}" & Environment.NewLine &
             $"in {IO.Path.GetDirectoryName(path)}",
             "Open file", "Open folder", "Close")
         Try

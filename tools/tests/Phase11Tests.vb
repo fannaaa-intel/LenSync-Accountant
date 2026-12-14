@@ -12,6 +12,7 @@ Imports MySql.Data.MySqlClient
 ' 11.3 Credit terms (item 1).
 ' 11.4 Receivables and Payables screens (item 2).
 ' 11.5 Cancel confirmation (item 4).
+' 11.6 Revenue vs Expenses report (item 5).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -40,6 +41,7 @@ Module Phase11Tests
             Outstanding(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             CancelQuestion(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             StaffEdit(UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
+            RevenueVsExpenses(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -179,6 +181,241 @@ Module Phase11Tests
             screen.Dispose()
         Next
     End Sub
+
+    ''' <summary>Phase 11.6.</summary>
+    Private Sub RevenueVsExpenses(admin As User, staff1 As User)
+        LogIn(admin)
+        Dim fm As Integer = _settings.FiscalYearStartMonth, fd As Integer = _settings.FiscalYearStartDay
+        Dim today As Date = Date.Today
+        Dim month As Tuple(Of Date, Date) = ReportPeriods.Range(ReportPeriodType.Monthly, today, fm, fd)
+        Dim year As Tuple(Of Date, Date) = ReportPeriods.Range(ReportPeriodType.Annual, today, fm, fd)
+        Dim ranges As New List(Of Tuple(Of String, Date, Date)) From {
+            Tuple.Create("this month", month.Item1, month.Item2),
+            Tuple.Create("last month", month.Item1.AddMonths(-1), month.Item1.AddDays(-1)),
+            Tuple.Create("this quarter", ReportPeriods.Range(ReportPeriodType.Quarterly, today, fm, fd).Item1, ReportPeriods.Range(ReportPeriodType.Quarterly, today, fm, fd).Item2),
+            Tuple.Create("this fiscal year", year.Item1, year.Item2),
+            Tuple.Create("today", today, today),
+            Tuple.Create("45 days across months", today.AddDays(-50), today.AddDays(-6)),
+            Tuple.Create("five years", today.AddYears(-5), today),
+            Tuple.Create("a period with nothing", New Date(2001, 1, 1), New Date(2001, 1, 31))}
+
+        Section("11.6 Totals equal the Income Statement, the dashboard's calculation and hand-written SQL")
+        For Each r In ranges
+            CompareReports(r.Item1, r.Item2, r.Item3)
+        Next
+        For Each p As DashboardPeriod In [Enum].GetValues(GetType(DashboardPeriod))
+            Dim d As DashboardData = DashboardRepository.Load(New DashboardRepository.Options With {
+                .Period = p, .Today = today, .Method = _method, .FiscalStartMonth = fm, .FiscalStartDay = fd, .IncludeAdminItems = True})
+            Dim c As IncomeStatement = Comparison(d.Range.Start, d.Range.EndExclusive.AddDays(-1))
+            Check($"dashboard {p}: revenue {d.Current.Revenue:#,##0.00}, expenses {d.Current.Expenses:#,##0.00}, net = the report",
+                  c.TotalRevenue = d.Current.Revenue AndAlso c.TotalExpenses = d.Current.Expenses AndAlso c.NetIncome = d.Current.NetIncome)
+        Next
+
+        Section("11.6 Only approved transactions and posted journals count; still equal after each change")
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(x) x.Name = "Other Operating Expenses").Id
+        Dim cash As LookupOption = ExpenseRepository.LoadFormOptions().Methods.First(Function(x) Not x.RequiresReference)
+        Dim before As IncomeStatement = Comparison(month.Item1, month.Item2)
+        Dim id As Integer = ExpenseRepository.AddOperating(Expense("P11.6 report", 432.1D, cat, cash.Id)).Item1
+        Dim after As IncomeStatement = Comparison(month.Item1, month.Item2)
+        Check("a Pending expense changes nothing and is counted as left out", after.TotalExpenses = before.TotalExpenses AndAlso after.Facts.Count = before.Facts.Count AndAlso
+              after.Excluded.Unverified = before.Excluded.Unverified + 1)
+        ExpenseRepository.Approve({id})
+        after = Comparison(month.Item1, month.Item2)
+        Check("approved: expenses +432.10, one more transaction", after.TotalExpenses = before.TotalExpenses + 432.1D AndAlso
+              after.Facts.Where(Function(f) f.Source = ReportRules.SourceExpense AndAlso f.SourceId = id).Sum(Function(f) f.Amount) = 432.1D)
+        Dim rejected As Integer = ExpenseRepository.AddOperating(Expense("P11.6 rejected", 99D, cat, cash.Id)).Item1
+        ExpenseRepository.Reject({rejected}, "test")
+        Check("a Rejected expense isn't in it", Comparison(month.Item1, month.Item2).TotalExpenses = after.TotalExpenses)
+        CompareReports("this month, after the changes", month.Item1, month.Item2)
+
+        Section("11.6 Drill-down adds up")
+        Dim full As IncomeStatement = Comparison(year.Item1, year.Item2)
+        Dim wrong As List(Of String) = full.Lines.Where(Function(l) l.CanDrillDown).
+            Where(Function(l) FinancialService.GetDrillDown(full, l.Key).Sum(Function(f) f.Amount) <> l.Amount.Value OrElse
+                              FinancialService.DrillDownFromSnapshot(full, l.Key).Sum(Function(f) f.Amount) <> l.Amount.Value).Select(Function(l) l.Key).ToList()
+        Check($"every category and total ({full.Lines.Where(Function(l) l.CanDrillDown).Count()}), live and from the snapshot", wrong.Count = 0, String.Join(", ", wrong))
+
+        Section("11.6 Report History")
+        Dim saved As IncomeStatement = FinancialService.Generate(FinancialService.OptionsFor(ReportPeriodType.Monthly, month.Item1, month.Item2, IncomeStatement.ComparisonTypeName))
+        Dim savedJson As String = FinancialService.ToJson(saved)
+        Check("Generate saves it, with its type and totals", Scalar(Of String)($"SELECT CONCAT(report_type, '|', total_revenue, '|', cost_of_services + operating_expenses, '|', net_income) FROM report_history WHERE id = {saved.HistoryId}") =
+              FormattableString.Invariant($"Revenue vs Expenses|{saved.TotalRevenue:0.00}|{saved.TotalExpenses:0.00}|{saved.NetIncome:0.00}"))
+        Check("the history lists it by type", FinancialService.ListHistory("Revenue vs").Any(Function(h) h.Id = saved.HistoryId AndAlso h.ReportType = "Revenue vs Expenses"))
+        Dim later As Integer = ExpenseRepository.AddOperating(Expense("P11.6 later", 1000D, cat, cash.Id)).Item1
+        ExpenseRepository.Approve({later})
+        Dim opened As IncomeStatement = FinancialService.OpenHistory(saved.HistoryId)
+        Check("after the data changed it still opens exactly as saved: lines, transactions and chart", opened.IsComparison AndAlso opened.FromHistory AndAlso
+              FinancialService.ToJson(opened) = savedJson AndAlso Chart(opened) = Chart(saved))
+        Dim again As IncomeStatement = FinancialService.Generate(FinancialService.OptionsFor(opened.PeriodType, opened.StartDate, opened.EndDate, opened.ReportType), opened.HistoryId)
+        Check("regenerated: a new Revenue vs Expenses with today's data", again.IsComparison AndAlso again.TotalExpenses = saved.TotalExpenses + 1000D AndAlso again.RegeneratedFromNo = saved.ReportNo)
+
+        Section("11.6 The screen")
+        Dim screen As New ucFinancialReports(NavContexts.GenerateReport, "T")
+        WithScreen(screen, Function() Not screen.SettingsLoaded,
+            Sub()
+                Dim type As RoundedDropDown = CType(Member(screen, "cboType"), RoundedDropDown)
+                Check("the picker has both reports and starts on the Income Statement", type.Items.SequenceEqual({"Income Statement", "Revenue vs Expenses"}) AndAlso type.SelectedIndex = 0)
+                type.SelectedIndex = 1
+                screen.SetFilters(ReportPeriodType.Annual, today)
+                screen.GenerateNow()
+                PumpUntil(Function() screen.Statement IsNot Nothing)
+                Dim st As IncomeStatement = screen.Statement
+                Dim g As DataGridView = screen.FactsGrid
+                Dim sum = Function(kind As String) g.Rows.Cast(Of DataGridViewRow)().Where(Function(r) CStr(r.Cells("colType").Value) = kind).Sum(Function(r) CDec(r.Cells("colAmount").Value))
+                Check("Generate shows and saves it", st.IsComparison AndAlso st.ReportNo.StartsWith("RPT-") AndAlso g.Visible AndAlso CType(Member(screen, "chartReport"), Control).Visible)
+                Check("the list has date, number, description, category, type and amount", g.Columns.Cast(Of DataGridViewColumn)().Select(Function(c) c.HeaderText).
+                      SequenceEqual({"Date", "Number", "Description", "Category", "Type", "Amount"}))
+                Check($"its {g.Rows.Count} rows add up to both totals", g.Rows.Count = st.Facts.Count AndAlso sum("Revenue") = st.TotalRevenue AndAlso sum("Expense") = st.TotalExpenses)
+                Check("every row has a category of the report", g.Rows.Cast(Of DataGridViewRow)().All(Function(r) st.Lines.Any(Function(l) l.Label = CStr(r.Cells("colCategory").Value))))
+                For Each kind In {Tuple.Create(ReportRules.SourceIncome, GetType(frmRevenueDetails)), Tuple.Create(ReportRules.SourceExpense, GetType(frmExpenseDetails)),
+                                  Tuple.Create(ReportRules.SourceJournal, GetType(frmReportLineDetails))}
+                    Dim row As DataGridViewRow = g.Rows.Cast(Of DataGridViewRow)().First(Function(r) CType(r.Tag, ReportFact).Source = kind.Item1)
+                    Dim title As String = OpenAndClose(screen, row.Index, kind.Item2)
+                    Check($"double-click {row.Cells("colNo").Value}: opens {kind.Item2.Name}", title IsNot Nothing AndAlso title.Contains(CStr(row.Cells("colNo").Value)), title)
+                Next
+                type.SelectedIndex = 0
+                screen.GenerateNow()
+                PumpUntil(Function() Not screen.Statement.IsComparison)
+                Check("back to the Income Statement: its own columns, no transaction list or chart", screen.Grid.Columns("colPct").HeaderText = "% of Revenue" AndAlso Not g.Visible AndAlso
+                      Not CType(Member(screen, "chartReport"), Control).Visible AndAlso screen.Grid.Rows.Count = screen.Statement.Lines.Count)
+                screen.OpenSaved(saved.HistoryId)
+                PumpUntil(Function() screen.Statement.HistoryId = saved.HistoryId)
+                Check("a saved one opened from history sets the picker too", screen.ReportType = "Revenue vs Expenses" AndAlso screen.FactsGrid.Rows.Count = saved.Facts.Count)
+            End Sub)
+
+        Section("11.6 Opened with dates (for the dashboard)")
+        Dim ctx As String = NavContexts.RevenueVsExpensesFor(today.AddDays(-6), today)
+        Dim parsed As Tuple(Of Date, Date) = NavContexts.ReportDatesOf(ctx)
+        Check($"""{ctx}"" keeps both dates; other contexts have none", parsed.Item1 = today.AddDays(-6) AndAlso parsed.Item2 = today AndAlso
+              {Nothing, "", NavContexts.GenerateReport, NavContexts.RevenueVsExpenses, NavContexts.RevenueVsExpenses & " · x..y"}.All(Function(c) NavContexts.ReportDatesOf(c) Is Nothing))
+        Dim reports As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM report_history")
+        Using main As New frmMain() With {.StartPosition = FormStartPosition.Manual, .WindowState = FormWindowState.Normal, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
+            main.Show()
+            main.Navigate(AppScreen.Reports, ctx)
+            Dim rep As ucFinancialReports = CType(main.CurrentView, ucFinancialReports)
+            PumpUntil(Function() rep.Statement IsNot Nothing)
+            Dim want As IncomeStatement = Comparison(today.AddDays(-6), today)
+            Check("frmMain.Navigate shows that report for those dates, as Custom", rep.Statement IsNot Nothing AndAlso rep.Statement.IsComparison AndAlso rep.PeriodType = ReportPeriodType.Custom AndAlso
+                  rep.StartDate = today.AddDays(-6) AndAlso rep.EndDate = today AndAlso rep.Statement.TotalRevenue = want.TotalRevenue AndAlso rep.Statement.TotalExpenses = want.TotalExpenses)
+            Check("…and saves nothing", rep.Statement.ReportNo = "" AndAlso Scalar(Of Integer)("SELECT COUNT(*) FROM report_history") = reports)
+            rep.GenerateNow()
+            PumpUntil(Function() rep.Statement.ReportNo <> "")
+            Check("Generate then saves it", Scalar(Of Integer)("SELECT COUNT(*) FROM report_history") = reports + 1)
+        End Using
+
+        Section("11.6 Excel, PDF and print")
+        Dim folder As String = If(Environment.GetEnvironmentVariable("LENSYNC_SAMPLES"), IO.Path.GetTempPath())
+        Dim report As IncomeStatement = FinancialService.Generate(FinancialService.OptionsFor(ReportPeriodType.Quarterly, ranges(2).Item2, ranges(2).Item3, IncomeStatement.ComparisonTypeName))
+        Dim table As ExportTable = ucFinancialReports.BuildExportTable(report)
+        Dim header As ExportHeader = ExportHeader.Load()
+        Dim name As String = IO.Path.Combine(folder, "Revenue_vs_Expenses")
+        Check("file name", ucFinancialReports.ExportFileName(report) = FormattableString.Invariant($"Revenue_vs_Expenses_{report.StartDate:yyyy-MM-dd}_to_{report.EndDate:yyyy-MM-dd}_{report.ReportNo}"))
+        ExportService.Export(table, header, ExportFormat.Excel, name & ".xlsx")
+        Using wb As New ClosedXML.Excel.XLWorkbook(name & ".xlsx")
+            Dim s1 = wb.Worksheet(1), s2 = wb.Worksheet(2)
+            Dim valueOf = Function(label As String) s1.RowsUsed().Where(Function(r) r.Cell(1).GetString() = label).Select(Function(r) CDec(r.Cell(2).GetDouble())).FirstOrDefault()
+            Dim rows = s2.RowsUsed().Where(Function(r) {"Revenue", "Expense"}.Contains(r.Cell(5).GetString())).ToList()
+            Dim sumOf = Function(type As String) rows.Where(Function(r) r.Cell(5).GetString() = type).Sum(Function(r) CDec(r.Cell(6).GetDouble()))
+            Check("Excel sheet 1: both totals, and the chart", valueOf("Total Revenue") = report.TotalRevenue AndAlso valueOf("Total Expenses") = report.TotalExpenses AndAlso s1.Pictures.Count >= 1)
+            Check($"Excel sheet 2: {rows.Count} transactions, adding up to the totals", wb.Worksheets.Count = 2 AndAlso s2.Name = "Transactions" AndAlso rows.Count = report.Facts.Count AndAlso
+                  sumOf("Revenue") = report.TotalRevenue AndAlso sumOf("Expense") = report.TotalExpenses)
+        End Using
+        ExportService.Export(table, header, ExportFormat.Pdf, name & ".pdf")
+        Using pdf = PdfSharp.Pdf.IO.PdfReader.Open(name & ".pdf", PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import)
+            Check($"PDF: {pdf.PageCount} pages (the transactions start a new one)", pdf.PageCount >= 2)
+        End Using
+        Using doc As New ExportPrintDocument(table, header)
+            Dim preview As New Drawing.Printing.PreviewPrintController()
+            doc.PrintController = preview
+            doc.Print()
+            Dim pages = preview.GetPreviewPageInfo()
+            Check($"print: {pages.Length} pages", pages.Length >= 2 AndAlso pages.Length = doc.PageCount)
+            For i As Integer = 0 To Math.Min(1, pages.Length - 1)
+                Using bmp As New Bitmap(CInt(pages(i).PhysicalSize.Width), CInt(pages(i).PhysicalSize.Height))
+                    Using g As Graphics = Graphics.FromImage(bmp)
+                        g.Clear(Color.White)
+                        g.DrawImage(pages(i).Image, 0, 0, bmp.Width, bmp.Height)
+                    End Using
+                    bmp.Save(name & $"_print_{i + 1}.png", Drawing.Imaging.ImageFormat.Png)
+                End Using
+            Next
+        End Using
+
+        Section("11.6 Staff are refused")
+        LogIn(staff1)
+        Dim o As New FinancialService.StatementOptions With {.ReportType = IncomeStatement.ComparisonTypeName, .StartDate = today, .EndDate = today}
+        Check("building, saving, opening and exporting it", ExpectRefused(Sub() FinancialService.BuildReport(o)) IsNot Nothing AndAlso ExpectRefused(Sub() FinancialService.Generate(o)) IsNot Nothing AndAlso
+              ExpectRefused(Sub() FinancialService.OpenHistory(saved.HistoryId)) IsNot Nothing AndAlso ExpectRefused(Sub() ExportService.CheckAllowed(table)) IsNot Nothing AndAlso
+              ExpectRefused(Sub() ExportService.CheckAllowed(table.Detail)) IsNot Nothing)
+        Dim refusedScreen As New ucFinancialReports(ctx, "T")
+        WithScreen(refusedScreen, Function() False,
+            Sub()
+                PumpUntil(Function() False, 0.5)
+                Check("the screen opened with dates shows nothing", Not refusedScreen.IsAllowed AndAlso refusedScreen.Statement Is Nothing)
+            End Sub)
+    End Sub
+
+    Private Function Comparison(first As Date, last As Date) As IncomeStatement
+        Return FinancialService.BuildReport(FinancialService.OptionsFor(ReportPeriodType.Custom, first, last, IncomeStatement.ComparisonTypeName))
+    End Function
+
+    Private Function Chart(st As IncomeStatement) As String
+        Return String.Join(";", st.ChartBuckets().Select(Function(b) FormattableString.Invariant($"{b.First:yyyyMMdd}-{b.ToExclusive:yyyyMMdd} {b.Revenue} {b.Expenses}")))
+    End Function
+
+    ''' <summary>Revenue vs Expenses = Income Statement = dashboard totals = SQL written here from REPORT_RULES.md §2.</summary>
+    Private Sub CompareReports(name As String, first As Date, last As Date)
+        Dim c As IncomeStatement = Comparison(first, last)
+        Dim s As IncomeStatement = FinancialService.BuildIncomeStatement(FinancialService.OptionsFor(ReportPeriodType.Custom, first, last))
+        Dim t As PeriodTotals = FinancialService.GetTotals(_method, first, last.AddDays(1))
+        Dim dates = Function(column As String) FormattableString.Invariant($"{column} >= '{first:yyyy-MM-dd}' AND {column} < '{last.AddDays(1):yyyy-MM-dd}'")
+        Dim journal = Function(types As String, amount As String) $"(SELECT COALESCE(SUM({amount}), 0) FROM journal_entries j JOIN journal_entry_lines l ON l.journal_entry_id = j.id " &
+                      $"JOIN ledger_accounts a ON a.id = l.account_id WHERE j.status = 'Posted' AND a.account_type IN ({types}) AND {dates("j.entry_date")})"
+        Dim revenue As Decimal = Scalar(Of Decimal)("SELECT (SELECT COALESCE(SUM(amount_paid), 0) FROM revenue_transactions WHERE is_verified = 1 AND is_deleted = 0 AND is_duplicate = 0 AND " &
+                                                    dates("payment_date") & ") + " & journal("'Revenue'", "l.credit - l.debit"))
+        Dim expenses As Decimal = Scalar(Of Decimal)("SELECT (SELECT COALESCE(SUM(p.amount), 0) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
+            "JOIN expense_categories ec ON ec.id = e.expense_category_id JOIN ledger_accounts a ON a.id = ec.account_id " &
+            "WHERE p.is_verified = 1 AND p.is_voided = 0 AND e.is_verified = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND a.account_type IN ('Cost of Services', 'Operating Expense') " &
+            "AND e.id NOT IN (SELECT expense_transaction_id FROM fixed_assets WHERE expense_transaction_id IS NOT NULL) AND " & dates("p.payment_date") & ") + " &
+            journal("'Cost of Services', 'Operating Expense'", "l.debit - l.credit"))
+        Check($"{name}: revenue {c.TotalRevenue:#,##0.00} and expenses {c.TotalExpenses:#,##0.00} = Income Statement = dashboard = SQL",
+              c.TotalRevenue = s.TotalRevenue AndAlso c.TotalExpenses = s.CostOfServices + s.OperatingExpenses AndAlso c.NetIncome = s.NetIncome AndAlso
+              c.TotalRevenue = t.Revenue AndAlso c.TotalExpenses = t.Expenses AndAlso c.TotalRevenue = revenue AndAlso c.TotalExpenses = expenses,
+              $"IS {s.TotalRevenue}/{s.CostOfServices + s.OperatingExpenses} dashboard {t.Revenue}/{t.Expenses} SQL {revenue}/{expenses}")
+        Dim own = Function(x As IncomeStatement) String.Join(";", x.Lines.Where(Function(l) l.Kind = StatementLineKind.Detail).OrderBy(Function(l) l.Key).Select(Function(l) l.Key & "=" & l.Label & "=" & l.Amount))
+        Dim line = Function(key As String) c.FindLine(key).Amount.Value
+        Dim buckets As List(Of ReportBucket) = c.ChartBuckets()
+        Dim whole As Boolean = buckets.First().First = first AndAlso buckets.Last().ToExclusive = last.AddDays(1) AndAlso
+                               Enumerable.Range(1, buckets.Count - 1).All(Function(i) buckets(i).First = buckets(i - 1).ToExclusive)
+        Check($"…the same categories; total lines, {c.Facts.Count} transactions and {buckets.Count} chart columns ({c.BucketUnit}) add up", own(c) = own(s) AndAlso
+              line(FinancialService.KeyTotalRevenue) = c.TotalRevenue AndAlso line(FinancialService.KeyTotalExpenses) = c.TotalExpenses AndAlso line(FinancialService.KeyNetIncome) = c.NetIncome AndAlso
+              c.Facts.Where(Function(f) f.Kind = "Revenue").Sum(Function(f) f.Amount) = c.TotalRevenue AndAlso c.Facts.Where(Function(f) f.Kind <> "Revenue").Sum(Function(f) f.Amount) = c.TotalExpenses AndAlso
+              whole AndAlso buckets.Sum(Function(b) b.Revenue) = c.TotalRevenue AndAlso buckets.Sum(Function(b) b.Expenses) = c.TotalExpenses)
+    End Sub
+
+    ''' <summary>Opens a transaction of the report; returns all the text of the dialog of that type once it has loaded, then closes it.</summary>
+    Private Function OpenAndClose(screen As ucFinancialReports, row As Integer, type As Type) As String
+        Dim text As String = Nothing
+        Dim seen As Integer = 0
+        Using t As New Timer With {.Interval = 100}
+            AddHandler t.Tick,
+                Sub()
+                    Dim dlg As Form = Application.OpenForms.Cast(Of Form)().LastOrDefault(Function(f) f.Modal AndAlso f.Visible)
+                    If dlg Is Nothing Then Return
+                    seen += 1
+                    If seen < 8 Then Return
+                    If dlg.GetType() Is type Then
+                        text = dlg.Text & " " & String.Join(" ", AllControls(dlg).Select(Function(c) c.Text))
+                        Dim grid As DataGridView = AllControls(dlg).OfType(Of DataGridView)().FirstOrDefault()
+                        If grid IsNot Nothing AndAlso grid.SelectedRows.Count > 0 Then text &= " " & String.Join(" ", grid.SelectedRows(0).Cells.Cast(Of DataGridViewCell)().Select(Function(c) Convert.ToString(c.Value)))
+                    End If
+                    dlg.Close()
+                End Sub
+            t.Start()
+            GetType(ucFinancialReports).GetMethod("OpenFact", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(screen, New Object() {row})
+        End Using
+        Return text
+    End Function
 
     ''' <summary>S3: Edit, opened as Payables opens it, for staff.</summary>
     Private Sub StaffEdit(staff1 As User, staff2 As User)

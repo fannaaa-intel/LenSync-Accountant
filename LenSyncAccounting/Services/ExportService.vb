@@ -230,9 +230,9 @@ Public NotInheritable Class ExportService
     Public Shared Sub LogExport(table As ExportTable, action As String, formatText As String, fileName As String)
         AuditService.Log(action, If(table.SourceTable.Length > 0, table.SourceTable, Nothing),
                          If(table.SourceRecordId.HasValue, CType(table.SourceRecordId.Value, Long?), Nothing), Nothing,
-                         AuditService.Values("screen", table.ScreenName, "format", formatText, "rows", table.Rows.Count,
+                         AuditService.Values("screen", table.ScreenName, "format", formatText, "rows", table.TotalRows,
                                              "file", If(fileName, ""), "filters", String.Join(" | ", table.FilterLines)),
-                         $"{action} {table.ScreenName} ({formatText}, {Formatters.Count(table.Rows.Count, "row", "rows")})" &
+                         $"{action} {table.ScreenName} ({formatText}, {Formatters.Count(table.TotalRows, "row", "rows")})" &
                          If(String.IsNullOrEmpty(fileName), "", ": " & fileName))
     End Sub
 
@@ -279,178 +279,188 @@ Public NotInheritable Class ExportService
     ''' <summary>
     ''' Excel: studio header and filter lines on top, then the table: bold header row (frozen, repeated on
     ''' printed pages, auto-filter), amounts as numbers in ₱#,##0.00, dates as dates, marked rows tinted,
-    ''' a totals row, the summary figures, autofit columns. Sheet name = screen name.
+    ''' a totals row, the summary figures, the chart, autofit columns. Sheet name = screen name. Detail goes on a second sheet.
     ''' </summary>
     Public Shared Sub WriteExcel(table As ExportTable, header As ExportHeader, path As String)
         Using wb As New XLWorkbook()
-            Dim ws As IXLWorksheet = wb.Worksheets.Add(SheetName(table.ScreenName))
-            Dim nCols As Integer = Math.Max(1, table.Columns.Count)
-            Dim r As Integer = 1
-
-            ' Studio header (text in column A, logo on the right of the header block).
-            ws.Cell(r, 1).Value = If(header.StudioName.Length > 0, header.StudioName, "(Studio name not set in Settings)")
-            ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontSize(16).Font.SetFontColor(XNavy)
-            r += 1
-            For Each line In {header.Address, header.Contact}
-                If line.Length = 0 Then Continue For
-                ws.Cell(r, 1).Value = line
-                ws.Cell(r, 1).Style.Font.SetFontColor(XMuted)
-                r += 1
-            Next
-            r += 1
-            ws.Cell(r, 1).Value = table.Title
-            ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontSize(13).Font.SetFontColor(XDarkGold)
-            r += 1
-            For Each line In table.FilterLines
-                ws.Cell(r, 1).Value = line
-                r += 1
-            Next
-            ws.Cell(r, 1).Value = header.GeneratedText
-            ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
-            r += 2
-            Dim headerBlockRows As Integer = r - 2
-
-            ' Table header
-            Dim headerRow As Integer = r
-            For i As Integer = 0 To table.Columns.Count - 1
-                Dim c As IXLCell = ws.Cell(headerRow, i + 1)
-                c.Value = table.Columns(i).Header
-                If table.Columns(i).RightAlign Then c.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right
-            Next
-            With ws.Range(headerRow, 1, headerRow, nCols).Style
-                .Font.Bold = True
-                .Font.FontColor = XNavy
-                .Fill.BackgroundColor = XHeaderFill
-                .Border.BottomBorder = XLBorderStyleValues.Medium
-                .Border.BottomBorderColor = XNavy
-            End With
-
-            ' Rows
-            r = headerRow + 1
-            For Each row In table.Rows
-                For i As Integer = 0 To table.Columns.Count - 1
-                    WriteCell(ws.Cell(r, i + 1), If(i < row.Values.Length, row.Values(i), Nothing), table.Columns(i))
-                Next
-                If row.Indent > 0 Then ws.Cell(r, 1).Style.Alignment.Indent = row.Indent * 2
-                Dim style As IXLStyle = ws.Range(r, 1, r, nCols).Style
-                Select Case row.Mark
-                    Case ExportRowMark.Unverified : style.Fill.BackgroundColor = XUnverified
-                    Case ExportRowMark.Duplicate : style.Fill.BackgroundColor = XDuplicate
-                    Case ExportRowMark.Inactive : style.Font.FontColor = XInactive
-                    Case ExportRowMark.Section
-                        style.Font.Bold = True
-                        style.Font.FontColor = XNavy
-                    Case ExportRowMark.Subtotal
-                        style.Font.Bold = True
-                        style.Border.TopBorder = XLBorderStyleValues.Thin
-                        style.Border.TopBorderColor = XNavy
-                    Case ExportRowMark.GrandTotal
-                        style.Font.Bold = True
-                        style.Border.TopBorder = XLBorderStyleValues.Thin
-                        style.Border.TopBorderColor = XNavy
-                End Select
-                If row.Mark = ExportRowMark.GrandTotal Then
-                    style.Border.BottomBorder = XLBorderStyleValues.Double
-                    style.Border.BottomBorderColor = XNavy
-                Else
-                    style.Border.BottomBorder = XLBorderStyleValues.Hair
-                    style.Border.BottomBorderColor = XBorder
-                End If
-                r += 1
-            Next
-            Dim lastDataRow As Integer = r - 1
-            If table.Rows.Count = 0 Then
-                ws.Cell(r, 1).Value = "No records match these filters."
-                ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
-                r += 1
-            End If
-
-            ' Totals row
-            Dim totalsRow As Integer = 0
-            If table.Totals.Count > 0 Then
-                totalsRow = r
-                Dim labelCol As Integer = FirstTextColumn(table) + 1
-                ws.Cell(totalsRow, labelCol).Value = table.TotalsLabel
-                For Each kv In table.Totals
-                    Dim c As IXLCell = ws.Cell(totalsRow, kv.Key + 1)
-                    c.Value = kv.Value
-                    c.Style.NumberFormat.Format = NumberFormatFor(table.Columns(kv.Key))
-                Next
-                With ws.Range(totalsRow, 1, totalsRow, nCols).Style
-                    .Font.Bold = True
-                    .Border.TopBorder = XLBorderStyleValues.Thin
-                    .Border.TopBorderColor = XNavy
-                    .Border.BottomBorder = XLBorderStyleValues.Double
-                    .Border.BottomBorderColor = XNavy
-                End With
-                r += 1
-            End If
-            Dim tableEnd As Integer = r - 1
-
-            ' Legend and summary figures under the table.
-            r += 1
-            If table.Legend.Length > 0 Then
-                ws.Cell(r, 1).Value = table.Legend
-                ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
-                r += 2
-            End If
-            If table.Summary.Count > 0 Then
-                ws.Cell(r, 1).Value = "Summary (as on screen)"
-                ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontColor(XNavy)
-                r += 1
-                For Each kv In table.Summary
-                    ws.Cell(r, 1).Value = kv.Key
-                    ws.Cell(r, 2).Value = kv.Value
-                    ws.Cell(r, 2).Style.Font.Bold = True
-                    r += 1
-                Next
-            End If
-
-            ' Columns: autofit on the table only (the header lines overflow to the right instead).
-            For i As Integer = 1 To nCols
-                Dim col As IXLColumn = ws.Column(i)
-                col.AdjustToContents(headerRow, Math.Max(headerRow, tableEnd))
-                col.Width = Math.Min(MaxColumnWidth, col.Width + 2)
-                If col.Width >= MaxColumnWidth Then
-                    ws.Range(headerRow + 1, i, Math.Max(headerRow + 1, lastDataRow), i).Style.Alignment.WrapText = True
-                End If
-            Next
-            ws.Range(headerRow + 1, 1, Math.Max(headerRow + 1, tableEnd), nCols).Style.Alignment.Vertical = XLAlignmentVerticalValues.Top
-            ws.SheetView.FreezeRows(headerRow)
-            If table.Rows.Count > 0 Then ws.Range(headerRow, 1, lastDataRow, nCols).SetAutoFilter()
-
-            ' Logo at the top right of the header block.
-            If header.LogoPng IsNot Nothing Then
-                Try
-                    Using ms As New MemoryStream(header.LogoPng)
-                        Dim pic = ws.AddPicture(ms)
-                        Dim h As Integer = Math.Min(72, Math.Max(36, headerBlockRows * 18))
-                        Dim w As Integer = CInt(Math.Round(pic.OriginalWidth * (h / Math.Max(1.0, pic.OriginalHeight))))
-                        pic.MoveTo(ws.Cell(1, Math.Max(2, nCols))).WithSize(Math.Min(w, 220), h)
-                    End Using
-                Catch ex As Exception
-                    AppLog.Warn("The studio logo could not be placed in the Excel file: " & ex.Message)
-                End Try
-            End If
-
-            ' Printing from Excel: same footer, header row repeated, fit to the page width.
-            With ws.PageSetup
-                .PageOrientation = If(table.NeedsLandscape(), XLPageOrientation.Landscape, XLPageOrientation.Portrait)
-                .PaperSize = XLPaperSize.LetterPaper
-                .FitToPages(1, 0)
-                .SetRowsToRepeatAtTop(headerRow, headerRow)
-                .Margins.Left = 0.4 : .Margins.Right = 0.4 : .Margins.Top = 0.5 : .Margins.Bottom = 0.6
-                .Footer.Left.AddText(FooterText)
-                .Footer.Right.AddText("Page ")
-                .Footer.Right.AddText(XLHFPredefinedText.PageNumber)
-                .Footer.Right.AddText(" of ")
-                .Footer.Right.AddText(XLHFPredefinedText.NumberOfPages)
-            End With
+            WriteSheet(wb, table, header)
+            If table.Detail IsNot Nothing Then WriteSheet(wb, table.Detail, header)
             wb.Properties.Title = table.Title
             wb.Properties.Author = header.GeneratedBy
             wb.Properties.Company = header.StudioName
             wb.SaveAs(path)
         End Using
+    End Sub
+
+    Private Shared Sub WriteSheet(wb As XLWorkbook, table As ExportTable, header As ExportHeader)
+        Dim ws As IXLWorksheet = wb.Worksheets.Add(SheetName(table.ScreenName))
+        Dim nCols As Integer = Math.Max(1, table.Columns.Count)
+        Dim r As Integer = 1
+
+        ' Studio header (text in column A, logo on the right of the header block).
+        ws.Cell(r, 1).Value = If(header.StudioName.Length > 0, header.StudioName, "(Studio name not set in Settings)")
+        ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontSize(16).Font.SetFontColor(XNavy)
+        r += 1
+        For Each line In {header.Address, header.Contact}
+            If line.Length = 0 Then Continue For
+            ws.Cell(r, 1).Value = line
+            ws.Cell(r, 1).Style.Font.SetFontColor(XMuted)
+            r += 1
+        Next
+        r += 1
+        ws.Cell(r, 1).Value = table.Title
+        ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontSize(13).Font.SetFontColor(XDarkGold)
+        r += 1
+        For Each line In table.FilterLines
+            ws.Cell(r, 1).Value = line
+            r += 1
+        Next
+        ws.Cell(r, 1).Value = header.GeneratedText
+        ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
+        r += 2
+        Dim headerBlockRows As Integer = r - 2
+
+        ' Table header
+        Dim headerRow As Integer = r
+        For i As Integer = 0 To table.Columns.Count - 1
+            Dim c As IXLCell = ws.Cell(headerRow, i + 1)
+            c.Value = table.Columns(i).Header
+            If table.Columns(i).RightAlign Then c.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right
+        Next
+        With ws.Range(headerRow, 1, headerRow, nCols).Style
+            .Font.Bold = True
+            .Font.FontColor = XNavy
+            .Fill.BackgroundColor = XHeaderFill
+            .Border.BottomBorder = XLBorderStyleValues.Medium
+            .Border.BottomBorderColor = XNavy
+        End With
+
+        ' Rows
+        r = headerRow + 1
+        For Each row In table.Rows
+            For i As Integer = 0 To table.Columns.Count - 1
+                WriteCell(ws.Cell(r, i + 1), If(i < row.Values.Length, row.Values(i), Nothing), table.Columns(i))
+            Next
+            If row.Indent > 0 Then ws.Cell(r, 1).Style.Alignment.Indent = row.Indent * 2
+            Dim style As IXLStyle = ws.Range(r, 1, r, nCols).Style
+            Select Case row.Mark
+                Case ExportRowMark.Unverified : style.Fill.BackgroundColor = XUnverified
+                Case ExportRowMark.Duplicate : style.Fill.BackgroundColor = XDuplicate
+                Case ExportRowMark.Inactive : style.Font.FontColor = XInactive
+                Case ExportRowMark.Section
+                    style.Font.Bold = True
+                    style.Font.FontColor = XNavy
+                Case ExportRowMark.Subtotal
+                    style.Font.Bold = True
+                    style.Border.TopBorder = XLBorderStyleValues.Thin
+                    style.Border.TopBorderColor = XNavy
+                Case ExportRowMark.GrandTotal
+                    style.Font.Bold = True
+                    style.Border.TopBorder = XLBorderStyleValues.Thin
+                    style.Border.TopBorderColor = XNavy
+            End Select
+            If row.Mark = ExportRowMark.GrandTotal Then
+                style.Border.BottomBorder = XLBorderStyleValues.Double
+                style.Border.BottomBorderColor = XNavy
+            Else
+                style.Border.BottomBorder = XLBorderStyleValues.Hair
+                style.Border.BottomBorderColor = XBorder
+            End If
+            r += 1
+        Next
+        Dim lastDataRow As Integer = r - 1
+        If table.Rows.Count = 0 Then
+            ws.Cell(r, 1).Value = "No records match these filters."
+            ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
+            r += 1
+        End If
+
+        ' Totals row
+        Dim totalsRow As Integer = 0
+        If table.Totals.Count > 0 Then
+            totalsRow = r
+            Dim labelCol As Integer = FirstTextColumn(table) + 1
+            ws.Cell(totalsRow, labelCol).Value = table.TotalsLabel
+            For Each kv In table.Totals
+                Dim c As IXLCell = ws.Cell(totalsRow, kv.Key + 1)
+                c.Value = kv.Value
+                c.Style.NumberFormat.Format = NumberFormatFor(table.Columns(kv.Key))
+            Next
+            With ws.Range(totalsRow, 1, totalsRow, nCols).Style
+                .Font.Bold = True
+                .Border.TopBorder = XLBorderStyleValues.Thin
+                .Border.TopBorderColor = XNavy
+                .Border.BottomBorder = XLBorderStyleValues.Double
+                .Border.BottomBorderColor = XNavy
+            End With
+            r += 1
+        End If
+        Dim tableEnd As Integer = r - 1
+
+        ' Legend and summary figures under the table.
+        r += 1
+        If table.Legend.Length > 0 Then
+            ws.Cell(r, 1).Value = table.Legend
+            ws.Cell(r, 1).Style.Font.SetItalic().Font.SetFontColor(XMuted)
+            r += 2
+        End If
+        If table.Summary.Count > 0 Then
+            ws.Cell(r, 1).Value = "Summary (as on screen)"
+            ws.Cell(r, 1).Style.Font.SetBold().Font.SetFontColor(XNavy)
+            r += 1
+            For Each kv In table.Summary
+                ws.Cell(r, 1).Value = kv.Key
+                ws.Cell(r, 2).Value = kv.Value
+                ws.Cell(r, 2).Style.Font.Bold = True
+                r += 1
+            Next
+        End If
+        If table.ChartPng IsNot Nothing Then
+            Using ms As New MemoryStream(table.ChartPng)
+                ws.AddPicture(ms).MoveTo(ws.Cell(r + 1, 1)).WithSize(720, 204)
+            End Using
+        End If
+
+        ' Columns: autofit on the table only (the header lines overflow to the right instead).
+        For i As Integer = 1 To nCols
+            Dim col As IXLColumn = ws.Column(i)
+            col.AdjustToContents(headerRow, Math.Max(headerRow, tableEnd))
+            col.Width = Math.Min(MaxColumnWidth, col.Width + 2)
+            If col.Width >= MaxColumnWidth Then
+                ws.Range(headerRow + 1, i, Math.Max(headerRow + 1, lastDataRow), i).Style.Alignment.WrapText = True
+            End If
+        Next
+        ws.Range(headerRow + 1, 1, Math.Max(headerRow + 1, tableEnd), nCols).Style.Alignment.Vertical = XLAlignmentVerticalValues.Top
+        ws.SheetView.FreezeRows(headerRow)
+        If table.Rows.Count > 0 Then ws.Range(headerRow, 1, lastDataRow, nCols).SetAutoFilter()
+
+        ' Logo at the top right of the header block.
+        If header.LogoPng IsNot Nothing Then
+            Try
+                Using ms As New MemoryStream(header.LogoPng)
+                    Dim pic = ws.AddPicture(ms)
+                    Dim h As Integer = Math.Min(72, Math.Max(36, headerBlockRows * 18))
+                    Dim w As Integer = CInt(Math.Round(pic.OriginalWidth * (h / Math.Max(1.0, pic.OriginalHeight))))
+                    pic.MoveTo(ws.Cell(1, Math.Max(2, nCols))).WithSize(Math.Min(w, 220), h)
+                End Using
+            Catch ex As Exception
+                AppLog.Warn("The studio logo could not be placed in the Excel file: " & ex.Message)
+            End Try
+        End If
+
+        ' Printing from Excel: same footer, header row repeated, fit to the page width.
+        With ws.PageSetup
+            .PageOrientation = If(table.NeedsLandscape(), XLPageOrientation.Landscape, XLPageOrientation.Portrait)
+            .PaperSize = XLPaperSize.LetterPaper
+            .FitToPages(1, 0)
+            .SetRowsToRepeatAtTop(headerRow, headerRow)
+            .Margins.Left = 0.4 : .Margins.Right = 0.4 : .Margins.Top = 0.5 : .Margins.Bottom = 0.6
+            .Footer.Left.AddText(FooterText)
+            .Footer.Right.AddText("Page ")
+            .Footer.Right.AddText(XLHFPredefinedText.PageNumber)
+            .Footer.Right.AddText(" of ")
+            .Footer.Right.AddText(XLHFPredefinedText.NumberOfPages)
+        End With
     End Sub
 
     Private Shared Sub WriteCell(cell As IXLCell, value As Object, column As ExportColumn)

@@ -146,6 +146,9 @@
     <Compile Include="Controls\NetIncomeTile.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\ReportChart.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\RankingBars.vb">
       <SubType>Component</SubType>
     </Compile>

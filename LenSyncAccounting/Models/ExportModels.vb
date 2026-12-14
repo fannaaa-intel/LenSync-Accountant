@@ -110,6 +110,17 @@ Public Class ExportTable
     Public Property TotalsLabel As String = "Total"
     ''' <summary>Explains the row marks, e.g. "Gold rows: pending …". Empty = none.</summary>
     Public Property Legend As String = ""
+    ''' <summary>A picture after the table (Revenue vs Expenses: its chart), PNG bytes, or Nothing.</summary>
+    Public Property ChartPng As Byte()
+    ''' <summary>A second table after this one: its own sheet in Excel, a new page in PDF and print. Nothing = none.</summary>
+    Public Property Detail As ExportTable
+
+    ''' <summary>Rows of this table and its Detail.</summary>
+    Public ReadOnly Property TotalRows As Integer
+        Get
+            Return Rows.Count + If(Detail Is Nothing, 0, Detail.Rows.Count)
+        End Get
+    End Property
 
     Public Function ColumnIndex(header As String) As Integer
         Return Columns.FindIndex(Function(c) String.Equals(c.Header, header, StringComparison.OrdinalIgnoreCase))
@@ -213,6 +224,7 @@ Public Class ExportTable
 
     ''' <summary>True when the columns don't fit a portrait page at 8 pt (PDF and print go landscape).</summary>
     Public Function NeedsLandscape() As Boolean
+        If Detail IsNot Nothing AndAlso Detail.NeedsLandscape() Then Return True
         Return Columns.Count > 6 OrElse ContentWidths().Sum() * 4.3F > 540
     End Function
 End Class

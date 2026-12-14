@@ -39,7 +39,32 @@ Public NotInheritable Class NavContexts
     Public Const DepreciationDue As String = "Needs attention: depreciation not posted"
     Public Const GenerateReport As String = "Quick action: Generate report"
 
+    ''' <summary>Opens Financial Reports on Revenue vs Expenses for given dates: use RevenueVsExpensesFor.</summary>
+    Public Const RevenueVsExpenses As String = "Revenue vs Expenses"
+
     Private Const PeriodSeparator As String = " · "
+    Private Const DateFormat As String = "yyyy-MM-dd"
+
+    ''' <summary>
+    ''' "Revenue vs Expenses · 2026-12-01..2026-12-14": Financial Reports opens with that report for those dates (last day
+    ''' included) already shown, and not saved to Report History. For the dashboard (Phase 11.7):
+    ''' Navigate(AppScreen.Reports, NavContexts.RevenueVsExpensesFor(first, last)).
+    ''' </summary>
+    Public Shared Function RevenueVsExpensesFor(first As Date, last As Date) As String
+        Dim inv As Globalization.CultureInfo = Globalization.CultureInfo.InvariantCulture
+        Return RevenueVsExpenses & PeriodSeparator & first.ToString(DateFormat, inv) & ".." & last.ToString(DateFormat, inv)
+    End Function
+
+    ''' <summary>The dates of a RevenueVsExpensesFor context (first, last), or Nothing for any other context.</summary>
+    Public Shared Function ReportDatesOf(context As String) As Tuple(Of Date, Date)
+        If Not [Is](context, RevenueVsExpenses) Then Return Nothing
+        Dim parts As String() = context.Substring(Math.Min(context.Length, RevenueVsExpenses.Length + PeriodSeparator.Length)).Split({".."}, StringSplitOptions.None)
+        Dim first As Date, last As Date
+        Dim inv As Globalization.CultureInfo = Globalization.CultureInfo.InvariantCulture
+        If parts.Length <> 2 OrElse Not Date.TryParseExact(parts(0), DateFormat, inv, Globalization.DateTimeStyles.None, first) OrElse
+           Not Date.TryParseExact(parts(1), DateFormat, inv, Globalization.DateTimeStyles.None, last) OrElse last < first Then Return Nothing
+        Return Tuple.Create(first, last)
+    End Function
 
     ''' <summary>"Total Revenue tile · Month": the context plus the dashboard period it was clicked in.</summary>
     Public Shared Function WithPeriod(context As String, period As DashboardPeriod) As String
@@ -121,7 +146,7 @@ Public NotInheritable Class AppScreens
             Case AppScreen.FixedAssets
                 Return "Equipment capitalised from expenses: register, monthly straight-line depreciation and disposal."
             Case AppScreen.Reports
-                Return "Income Statement for any period, built only from approved transactions and posted journal entries."
+                Return "Income Statement and Revenue vs Expenses for any period, built only from approved transactions and posted journal entries."
             Case AppScreen.Users
                 Return "Approve sign-ups, add and edit users, unlock accounts, reset passwords and view activity."
             Case AppScreen.Settings

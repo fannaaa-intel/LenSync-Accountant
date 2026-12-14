@@ -8,7 +8,7 @@ Imports MySql.Data.MySqlClient
 Public Class frmReportHistory
     Inherits frmBaseDialog
 
-    Private Const Width96 As Integer = 1180
+    Private Const Width96 As Integer = 1270
     Private Const Height96 As Integer = 620
     Private Const Pad96 As Integer = 28
 
@@ -47,10 +47,9 @@ Public Class frmReportHistory
 
         dgvReports.AccessibleName = "Saved reports"
         dgvReports.EmptyText = "Loading…"
-        ' Only the Income Statement exists, so the report type is in the Period tooltip rather than its own column.
         dgvReports.AddColumn("colNo", "Report No.", 10, 108)
-        dgvReports.AddColumn("colPeriod", "Period", 23, 220)
-        dgvReports.AddColumn("colBasis", "Basis", 6, 64)
+        dgvReports.AddColumn("colType", "Report", 14, 176)
+        dgvReports.AddColumn("colPeriod", "Period", 19, 232)
         dgvReports.AddColumn("colRevenue", "Total Revenue", 12, 128, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         dgvReports.AddColumn("colNet", "Net Income", 11, 118, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         dgvReports.AddColumn("colExcluded", "Left out", 8, 84, GetType(Integer), "#,##0", rightAlign:=True)
@@ -198,10 +197,10 @@ Public Class frmReportHistory
         dgvReports.EmptyText = If(failure, If(q.Trim().Length > 0, "No saved reports match the search.",
                                               "No reports yet. Each time you press Generate, the report is saved here."))
         For Each r In _items
-            Dim i As Integer = dgvReports.Rows.Add(r.ReportNo, r.PeriodShortText, r.Basis, r.TotalRevenue, r.NetIncome,
+            Dim i As Integer = dgvReports.Rows.Add(r.ReportNo, r.ReportType, r.PeriodShortText, r.TotalRevenue, r.NetIncome,
                                                    r.ExcludedItems, r.GeneratedBy, r.GeneratedAt)
             dgvReports.Rows(i).Tag = r
-            Dim tip As String = r.ReportType & "  ·  " & r.PeriodText & If(r.RegeneratedFromNo.Length > 0, "  ·  regenerated from " & r.RegeneratedFromNo, "") &
+            Dim tip As String = r.PeriodText & "  ·  " & r.Basis & " basis" & If(r.RegeneratedFromNo.Length > 0, "  ·  regenerated from " & r.RegeneratedFromNo, "") &
                                 If(r.ClosedPeriods.Length > 0, "  ·  closed: " & r.ClosedPeriods, "")
             dgvReports.Rows(i).Cells("colPeriod").ToolTipText = tip
         Next

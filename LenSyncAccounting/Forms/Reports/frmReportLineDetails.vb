@@ -1,7 +1,7 @@
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' What is behind one Income Statement line (drill-down), or what was left out of the report (excluded items).
+''' What is behind one report line (drill-down), or what was left out of the report (excluded items).
 ''' Line mode: every transaction and journal line that makes up the amount; the rows add up to the line (expense
 ''' rows are negative under Gross Profit and Net Income). A live report reads them again from the database; a saved
 ''' report shows its own snapshot. Selecting a journal row lists that entry's debit / credit lines; Open record (or
@@ -29,6 +29,7 @@ Public Class frmReportLineDetails
 
     Private ReadOnly _statement As IncomeStatement
     Private ReadOnly _line As StatementLine        ' Nothing = excluded items
+    Private _select As ReportFact                  ' row to select once loaded, or Nothing
     Private _rows As New List(Of DetailRow)
     Private _error As String
     Private _loading As Boolean = True
@@ -98,9 +99,9 @@ Public Class frmReportLineDetails
         ResumeLayout(False)
     End Sub
 
-    ''' <summary>The transactions and journal lines behind a statement line.</summary>
-    Public Shared Sub ShowLine(owner As IWin32Window, st As IncomeStatement, line As StatementLine)
-        Using dlg As New frmReportLineDetails(st, line)
+    ''' <summary>The transactions and journal lines behind a statement line; selected = the one to start on.</summary>
+    Public Shared Sub ShowLine(owner As IWin32Window, st As IncomeStatement, line As StatementLine, Optional selected As ReportFact = Nothing)
+        Using dlg As New frmReportLineDetails(st, line) With {._select = selected}
             dlg.ShowDialog(owner)
         End Using
     End Sub
@@ -308,6 +309,14 @@ Public Class frmReportLineDetails
         Next
         dgvRows.ClearSelection()
         ArrangeControls()
+        If _select IsNot Nothing Then
+            Dim hit As DataGridViewRow = dgvRows.Rows.Cast(Of DataGridViewRow)().FirstOrDefault(
+                Function(x) DirectCast(x.Tag, DetailRow).Source = _select.Source AndAlso DirectCast(x.Tag, DetailRow).SourceId = _select.SourceId)
+            If hit IsNot Nothing Then
+                dgvRows.CurrentCell = hit.Cells(0)
+                hit.Selected = True
+            End If
+        End If
         OnRowSelected()
     End Sub
 

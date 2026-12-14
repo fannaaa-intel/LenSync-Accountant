@@ -100,6 +100,23 @@ Public NotInheritable Class PdfExport
         AddStudioHeader(sec, table, header, usable)
         AddTable(sec, table, usable)
         AddAfterTable(sec, table)
+        If table.ChartPng IsNot Nothing Then
+            Dim p As Paragraph = sec.AddParagraph()
+            p.Format.SpaceBefore = Unit.FromPoint(14)
+            Dim img = p.AddImage("base64:" & Convert.ToBase64String(table.ChartPng))
+            img.LockAspectRatio = True
+            img.Width = Unit.FromPoint(Math.Min(usable, 540))
+        End If
+        If table.Detail IsNot Nothing Then
+            Dim title As Paragraph = sec.AddParagraph(table.Detail.Title)
+            title.Format.PageBreakBefore = True
+            title.Format.SpaceAfter = Unit.FromPoint(6)
+            title.Format.Font.Size = 13
+            title.Format.Font.Bold = True
+            title.Format.Font.Color = CDarkGold
+            AddTable(sec, table.Detail, usable)
+            AddAfterTable(sec, table.Detail)
+        End If
         Return doc
     End Function
 

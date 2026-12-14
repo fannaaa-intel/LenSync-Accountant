@@ -11,7 +11,12 @@
 Public Class ExportPrintDocument
     Inherits PrintDocument
 
-    Private ReadOnly _table As ExportTable
+    ' The table being measured or drawn: the main one, or its Detail (which starts on a new page). See UsePart.
+    Private _table As ExportTable
+    Private ReadOnly _parts As New List(Of ExportTable)
+    Private ReadOnly _partWidths As New List(Of Single())
+    Private ReadOnly _partHeights As New List(Of Single())
+    Private ReadOnly _chart As Image
     Private ReadOnly _header As ExportHeader
     Private ReadOnly _logo As Image
 
@@ -38,6 +43,8 @@ Public Class ExportPrintDocument
     Private _rowHeights As Single()
 
     Private NotInheritable Class PageSlice
+        Public Part As Integer
+        Public StartsPart As Boolean
         Public FirstRow As Integer
         Public LastRow As Integer          ' exclusive
         Public HasTotals As Boolean
@@ -46,23 +53,37 @@ Public Class ExportPrintDocument
 
     Public Sub New(table As ExportTable, header As ExportHeader)
         _table = table
+        _parts.Add(table)
+        If table.Detail IsNot Nothing Then _parts.Add(table.Detail)
         _header = header
-        If header.LogoPng IsNot Nothing Then
-            Try
-                Using ms As New IO.MemoryStream(header.LogoPng)
-                    Using img As Image = Image.FromStream(ms)
-                        _logo = New Bitmap(img)
-                    End Using
-                End Using
-            Catch
-                _logo = Nothing
-            End Try
-        End If
+        _logo = ToImage(header.LogoPng)
+        _chart = ToImage(table.ChartPng)
         DocumentName = table.Title
         ' Lists print landscape; a statement (PreferPortrait) prints portrait when its columns fit.
         DefaultPageSettings.Landscape = Not table.PreferPortrait OrElse table.NeedsLandscape()
         DefaultPageSettings.Margins = New Margins(50, 50, 50, 50)
         OriginAtMargins = False
+    End Sub
+
+    ''' <summary>The picture, or Nothing when there is none or it can't be read.</summary>
+    Private Shared Function ToImage(png As Byte()) As Image
+        If png Is Nothing Then Return Nothing
+        Try
+            Using ms As New IO.MemoryStream(png)
+                Using img As Image = Image.FromStream(ms)
+                    Return New Bitmap(img)
+                End Using
+            End Using
+        Catch ex As Exception
+            AppLog.Warn("A picture could not be printed: " & ex.Message)
+            Return Nothing
+        End Try
+    End Function
+
+    Private Sub UsePart(i As Integer)
+        _table = _parts(i)
+        _colWidths = _partWidths(i)
+        _rowHeights = _partHeights(i)
     End Sub
 
     Public ReadOnly Property PageCount As Integer
@@ -74,6 +95,7 @@ Public Class ExportPrintDocument
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
             _logo?.Dispose()
+            _chart?.Dispose()
             For Each f In {_fBody, _fBold, _fSmall, _fItalic, _fStudio, _fTitle, _fLine, _fLineItalic, _fSmallBold, _fSmallItalic}
                 f.Dispose()
             Next
@@ -111,6 +133,18 @@ Public Class ExportPrintDocument
     End Property
 
     Private Sub Paginate(g As Graphics, area As RectangleF)
+        _pages = New List(Of PageSlice)
+        _partWidths.Clear()
+        _partHeights.Clear()
+        For i As Integer = 0 To _parts.Count - 1
+            _table = _parts(i)
+            PaginatePart(g, area, i)
+            _partWidths.Add(_colWidths)
+            _partHeights.Add(_rowHeights)
+        Next
+    End Sub
+
+    Private Sub PaginatePart(g As Graphics, area As RectangleF, part As Integer)
         ' Document units are 1/300 in: one 8 pt character ≈ 4.5 pt = 18.75 units, plus the wider cell padding here.
         _colWidths = _table.FitWidths(area.Width, 4.5F * 300.0F / 72.0F + 1.5F)
         Dim n As Integer = _table.Rows.Count
@@ -123,14 +157,13 @@ Public Class ExportPrintDocument
         Dim endH As Single = EndBlockHeight(g, area.Width)
         Dim footerH As Single = FooterHeight(g)
 
-        _pages = New List(Of PageSlice)
         Dim row As Integer = 0
         Dim first As Boolean = True
         Do
-            Dim top As Single = area.Top + If(first, FirstPageHeaderHeight(g, area.Width), RunningHeaderHeight(g))
+            Dim top As Single = area.Top + If(first AndAlso part = 0, FirstPageHeaderHeight(g, area.Width), RunningHeaderHeight(g) + If(first, PartTitleHeight(g), 0))
             Dim bottom As Single = area.Bottom - footerH
             Dim y As Single = top + headH
-            Dim slice As New PageSlice With {.FirstRow = row}
+            Dim slice As New PageSlice With {.Part = part, .StartsPart = first, .FirstRow = row}
             While row < n AndAlso (y + _rowHeights(row) <= bottom OrElse row = slice.FirstRow)
                 y += _rowHeights(row)
                 row += 1
@@ -148,11 +181,11 @@ Public Class ExportPrintDocument
             first = False
             If row >= n AndAlso slice.HasTotals AndAlso slice.HasEnd Then Exit Do
             If row >= n AndAlso slice.HasTotals AndAlso Not slice.HasEnd Then
-                _pages.Add(New PageSlice With {.FirstRow = n, .LastRow = n, .HasEnd = True})
+                _pages.Add(New PageSlice With {.Part = part, .FirstRow = n, .LastRow = n, .HasEnd = True})
                 Exit Do
             End If
             If row >= n AndAlso Not slice.HasTotals Then
-                _pages.Add(New PageSlice With {.FirstRow = n, .LastRow = n, .HasTotals = _table.Totals.Count > 0, .HasEnd = True})
+                _pages.Add(New PageSlice With {.Part = part, .FirstRow = n, .LastRow = n, .HasTotals = _table.Totals.Count > 0, .HasEnd = True})
                 Exit Do
             End If
         Loop
@@ -217,6 +250,16 @@ Public Class ExportPrintDocument
         Return LineH(g, _fSmall) + 30
     End Function
 
+    Private Function PartTitleHeight(g As Graphics) As Single
+        Return LineH(g, _fTitle) + 12
+    End Function
+
+    ''' <summary>The chart across the page, after the main table.</summary>
+    Private Function ChartHeight(width As Single) As Single
+        If _chart Is Nothing OrElse _table IsNot _parts(0) Then Return 0
+        Return width * _chart.Height / Math.Max(1, _chart.Width)
+    End Function
+
     Private Function FooterHeight(g As Graphics) As Single
         Return LineH(g, _fSmall) + 24
     End Function
@@ -225,6 +268,7 @@ Public Class ExportPrintDocument
         Dim h As Single = 0
         If _table.Legend.Length > 0 Then h += 18 + CellTextHeight(g, _table.Legend, _fSmall, width + CellPad * 2)
         If _table.Summary.Count > 0 Then h += 36 + LineH(g, _fBold) + _table.Summary.Count * (LineH(g, _fBody) + 6)
+        If ChartHeight(width) > 0 Then h += 36 + ChartHeight(width)
         Return h
     End Function
 
@@ -240,6 +284,7 @@ Public Class ExportPrintDocument
         Dim area As RectangleF = Content(e.PageSettings)
         If _pages Is Nothing OrElse _pages.Count = 0 Then Paginate(g, area)
         Dim slice As PageSlice = _pages(Math.Min(_pageIndex, _pages.Count - 1))
+        UsePart(slice.Part)
         Dim y As Single = area.Top
 
         If _pageIndex = 0 Then
@@ -249,16 +294,22 @@ Public Class ExportPrintDocument
                 Dim studio As String = If(_header.StudioName.Length > 0, _header.StudioName, AppInfo.ProductName)
                 g.DrawString(studio, _fSmallBold, b, area.Left, y)
                 Dim w As Single = g.MeasureString(studio & " ", _fSmallBold).Width
-                g.DrawString("·  " & _table.Title, _fSmall, b, area.Left + w, y)
+                g.DrawString("·  " & _parts(0).Title, _fSmall, b, area.Left + w, y)
             End Using
             y += LineH(g, _fSmall) + 8
             Using p As New Pen(UiTheme.CardBorder, 2)
                 g.DrawLine(p, area.Left, y, area.Right, y)
             End Using
             y += 22
+            If slice.StartsPart Then
+                Using b As New SolidBrush(UiTheme.DarkGold)
+                    g.DrawString(_table.Title, _fTitle, b, area.Left, y)
+                End Using
+                y += PartTitleHeight(g)
+            End If
         End If
 
-        If slice.FirstRow < _table.Rows.Count OrElse (_table.Rows.Count = 0 AndAlso _pageIndex = 0) Then
+        If slice.FirstRow < _table.Rows.Count OrElse (_table.Rows.Count = 0 AndAlso slice.StartsPart) Then
             y = DrawHeaderRow(g, area, y)
             For i As Integer = slice.FirstRow To slice.LastRow - 1
                 y = DrawRow(g, area, y, _table.Rows(i))
@@ -432,6 +483,11 @@ Public Class ExportPrintDocument
                 g.DrawString(_table.Legend, _fSmallItalic, b, New RectangleF(area.Left, y, area.Width, h))
             End Using
             y += h
+        End If
+        If ChartHeight(area.Width) > 0 Then
+            y += 36
+            g.DrawImage(_chart, area.Left, y, area.Width, ChartHeight(area.Width))
+            y += ChartHeight(area.Width)
         End If
         If _table.Summary.Count = 0 Then Return
         y += 36

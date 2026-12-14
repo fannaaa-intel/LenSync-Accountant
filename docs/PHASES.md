@@ -590,11 +590,13 @@ closed-period triggers refuse updates to those rows).
       _(nor when an administrator ends the session. Evidence, list of dialogs and manual steps: `docs/TESTS_PHASE11_5.md`)_
 
 ### 11.6 Revenue vs Expenses report
-- [ ] Rules and layout added to REPORT_RULES.md first (5)
-- [ ] Report built from the same facts as the Income Statement (`FinancialService.GetFacts`), admin only (5)
-- [ ] Report Type drop-down, preview, print, Excel and PDF (5)
-- [ ] Generate saves it to the report history; opening a saved one shows it exactly as saved (5)
-- [ ] Test: its totals equal the Income Statement and the dashboard for the same dates (5)
+- [x] Rules and layout added to REPORT_RULES.md first (5) _(§5a)_
+- [x] Report built from the same facts as the Income Statement (`FinancialService.GetFacts`), admin only (5)
+- [x] Report Type drop-down, preview, print, Excel and PDF (5)
+- [x] Generate saves it to the report history; opening a saved one shows it exactly as saved (5)
+- [x] Test: its totals equal the Income Statement and the dashboard for the same dates (5)
+      _(evidence and manual steps: `docs/TESTS_PHASE11_6.md`. The dashboard opens it with
+      `NavContexts.RevenueVsExpensesFor(first, last)`, shown and not saved. The user manual is updated in 11.9)_
 
 ### 11.7 Dashboard
 - [ ] New staff dashboard mockup added to `docs/mockups/` (S1)

@@ -1,7 +1,10 @@
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Financial Reports (administrator only), Phase 7: the Income Statement for a period (docs/REPORT_RULES.md).
+''' Financial Reports (administrator only): the Income Statement (Phase 7) or Revenue vs Expenses (Phase 11.6) for a
+''' period (docs/REPORT_RULES.md §5 and §5a). Both are built, saved, reopened, exported and printed the same way.
+''' Revenue vs Expenses adds the totals side by side, a chart and the list of transactions (double-click opens the record).
+''' Opened with NavContexts.RevenueVsExpensesFor(first, last) it shows that report at once without saving it.
 ''' Filters: report type, period (Daily / Monthly / fiscal Quarterly / fiscal Annual / Custom) that fills Start and
 ''' End, and the basis (Cash; Accrual greyed out with the reason). Generate computes the statement off the UI thread
 ''' through FinancialService and saves it to report_history (RPT-…). The statement shows Revenue → Cost of Services →
@@ -20,7 +23,7 @@ Public Class ucFinancialReports
     ''' <summary>Settings loaded, a report shown, or a load / generate failed.</summary>
     Public Event DataLoaded As EventHandler
 
-    Private Shared ReadOnly ReportTypes As String() = {IncomeStatement.ReportTypeName}
+    Private Shared ReadOnly ReportTypes As String() = {IncomeStatement.ReportTypeName, IncomeStatement.ComparisonTypeName}
     Private Shared ReadOnly BasisNames As String() = {"Cash", "Accrual"}
 
     Private Const MinContentWidth96 As Integer = 1100
@@ -32,6 +35,8 @@ Public Class ucFinancialReports
     Private Const FieldHeight96 As Integer = 40
     Private Const ButtonHeight96 As Integer = 36
     Private Const ReportMinHeight96 As Integer = 380
+    Private Const TotalsHeight96 As Integer = 104
+    Private Const FactRowsShown As Integer = 12
 
     Private ReadOnly pnlPage As New Panel()
     Private _scroller As ContentScroller   ' slim themed bars instead of AutoScroll
@@ -57,6 +62,10 @@ Public Class ucFinancialReports
     Private ReadOnly ntcExcluded As New NoticeBar()
     Private ReadOnly btnExcluded As New RoundedButton()
     Private ReadOnly dgvStatement As New ThemedGrid()
+    ' Revenue vs Expenses only
+    Private ReadOnly bandTotals As New StatBand()
+    Private ReadOnly chartReport As New ReportChart()
+    Private ReadOnly dgvFacts As New ThemedGrid()
     Private ReadOnly tips As New ToolTip()
 
     Private ReadOnly _allowed As Boolean
@@ -75,6 +84,9 @@ Public Class ucFinancialReports
     Private _noteTop As Integer
     Private _reportHeaderTextRight As Integer
     Private _hintTop As Integer
+    Private _partsCaptionTop As Integer
+    Private _factsCaptionTop As Integer
+    Private _openDates As Tuple(Of Date, Date)      ' show Revenue vs Expenses for these once the settings are loaded
 
     Public Sub New(Optional context As String = Nothing, Optional studioName As String = "")
         ' Administrator only: the sidebar hides it and frmMain refuses it; check again here.
@@ -106,6 +118,7 @@ Public Class ucFinancialReports
         AddHandler cardFilters.Paint, AddressOf PaintFilters
         cboType.Items = ReportTypes
         cboType.AccessibleName = "Report type"
+        AddHandler cboType.SelectedIndexChanged, Sub(s, e) If _statement Is Nothing Then cardReport.Invalidate()
         cboPeriod.Items = ReportPeriods.Names
         cboPeriod.AccessibleName = "Report period"
         AddHandler cboPeriod.SelectedIndexChanged, Sub(s, e) If Not _suppress Then ApplyPeriod(dtpStart.Value)
@@ -119,7 +132,7 @@ Public Class ucFinancialReports
         swBasis.SetItemEnabled(1, FinancialService.AccrualAvailable)
         AddHandler swBasis.DisabledClicked, Sub(s, e) ShowNotice(MessageKind.Info, FinancialService.AccrualUnavailableNote & " Reports use the cash basis.")
         tips.SetToolTip(swBasis, FinancialService.AccrualUnavailableNote)
-        SetupButton(btnGenerate, "Generate", RoundedButtonStyle.Primary, "Compute the Income Statement for these dates and save it to Report History")
+        SetupButton(btnGenerate, "Generate", RoundedButtonStyle.Primary, "Compute the report for these dates and save it to Report History")
         SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Back to this month and clear the report")
         AddHandler btnGenerate.Click, Sub(s, e) GenerateReport()
         AddHandler btnClear.Click, Sub(s, e) ClearAll()
@@ -130,13 +143,13 @@ Public Class ucFinancialReports
         cardReport.Radius = UiTheme.RadiusTile
         UiHelper.SetDoubleBuffered(cardReport)
         AddHandler cardReport.Paint, AddressOf PaintReport
-        SetupButton(btnPreview, "Preview", RoundedButtonStyle.Secondary, "Print preview of the statement")
+        SetupButton(btnPreview, "Preview", RoundedButtonStyle.Secondary, "Print preview of the report")
         btnPreview.IconGlyph = Icons.View
-        SetupButton(btnPrint, "Print", RoundedButtonStyle.Secondary, "Choose a printer and print the statement")
+        SetupButton(btnPrint, "Print", RoundedButtonStyle.Secondary, "Choose a printer and print the report")
         btnPrint.IconGlyph = Icons.Print
-        SetupButton(btnPdf, "Export PDF", RoundedButtonStyle.Secondary, "Save the statement as a PDF file")
+        SetupButton(btnPdf, "Export PDF", RoundedButtonStyle.Secondary, "Save the report as a PDF file")
         btnPdf.IconGlyph = Icons.Document
-        SetupButton(btnExcel, "Export Excel", RoundedButtonStyle.Secondary, "Save the statement as an Excel workbook")
+        SetupButton(btnExcel, "Export Excel", RoundedButtonStyle.Secondary, "Save the report as an Excel workbook")
         btnExcel.IconGlyph = Icons.Download
         AddHandler btnPreview.Click, Sub(s, e) RunPrint(preview:=True)
         AddHandler btnPrint.Click, Sub(s, e) RunPrint(preview:=False)
@@ -155,7 +168,7 @@ Public Class ucFinancialReports
         btnExcluded.Visible = False
         AddHandler btnExcluded.Click, Sub(s, e) ShowExcluded()
 
-        dgvStatement.AccessibleName = "Income Statement"
+        dgvStatement.AccessibleName = "Report lines"
         dgvStatement.EmptyText = "Choose a period and press Generate. Each report is saved to Report History."
         dgvStatement.RowTemplate.Height = UiHelper.Dpi(32)
         dgvStatement.AddColumn("colLine", "Line", 62, 260)
@@ -173,7 +186,33 @@ Public Class ucFinancialReports
                     e.Handled = True
                 End If
             End Sub
-        cardReport.Controls.AddRange(New Control() {btnPreview, btnPrint, btnPdf, btnExcel, ntcHistory, btnRegenerate, ntcExcluded, btnExcluded, dgvStatement})
+        bandTotals.AddSegment("Total Revenue", "", "Approved payments received and posted journal entries")
+        bandTotals.AddSegment("Total Expenses", "", "Cost of Services + Operating Expenses")
+        bandTotals.AddSegment("Difference", "", "Revenue − Expenses: the Net Income of the Income Statement", highlight:=True)
+        chartReport.AccessibleName = "Revenue and expenses chart"
+        dgvFacts.AccessibleName = "Transactions in this report"
+        dgvFacts.EmptyText = "No approved transactions or posted journal entries in this period."
+        dgvFacts.RowTemplate.Height = UiHelper.Dpi(36)
+        dgvFacts.AddColumn("colDate", "Date", 10, 104, GetType(Date), "MMM d, yyyy")
+        dgvFacts.AddColumn("colNo", "Number", 10, 104)
+        dgvFacts.AddColumn("colDesc", "Description", 38, 220)
+        dgvFacts.AddColumn("colCategory", "Category", 20, 160)
+        dgvFacts.AddColumn("colType", "Type", 8, 84)
+        dgvFacts.AddColumn("colAmount", "Amount", 14, 120, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
+        AddHandler dgvFacts.CellFormatting, AddressOf FactFormatting
+        AddHandler dgvFacts.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then OpenFact(e.RowIndex)
+        AddHandler dgvFacts.KeyDown,
+            Sub(s, e)
+                If e.KeyCode = Keys.Enter AndAlso dgvFacts.CurrentRow IsNot Nothing Then
+                    OpenFact(dgvFacts.CurrentRow.Index)
+                    e.Handled = True
+                End If
+            End Sub
+        For Each c As Control In New Control() {bandTotals, chartReport, dgvFacts}
+            c.Visible = False
+        Next
+        cardReport.Controls.AddRange(New Control() {btnPreview, btnPrint, btnPdf, btnExcel, ntcHistory, btnRegenerate, ntcExcluded, btnExcluded, bandTotals,
+                                                    dgvStatement, chartReport, dgvFacts})
 
         pnlPage.Controls.AddRange(New Control() {btnHistory, ntcNotice, cardFilters, cardReport})
         Controls.Add(pnlPage)
@@ -190,7 +229,13 @@ Public Class ucFinancialReports
             cardReport.Enabled = False
             btnHistory.Visible = False
         ElseIf NavContexts.Is(_context, NavContexts.GenerateReport) Then
-            ShowNotice(MessageKind.Info, "Choose the period and press Generate. Only approved transactions and posted journal entries are counted.")
+            ShowNotice(MessageKind.Info, "Choose the report and period, then press Generate. Only approved transactions and posted journal entries are counted.")
+        Else
+            _openDates = NavContexts.ReportDatesOf(_context)
+            If _openDates IsNot Nothing Then
+                ReportType = IncomeStatement.ComparisonTypeName
+                SetFilters(ReportPeriodType.Custom, _openDates.Item1, _openDates.Item2)
+            End If
         End If
         Dim order As Control() = {cardFilters, cardReport, btnHistory}
         For i As Integer = 0 To order.Length - 1
@@ -200,7 +245,7 @@ Public Class ucFinancialReports
         For i As Integer = 0 To inFilters.Length - 1
             inFilters(i).TabIndex = i
         Next
-        Dim inReport As Control() = {dgvStatement, btnPreview, btnPrint, btnPdf, btnExcel, btnRegenerate, btnExcluded}
+        Dim inReport As Control() = {dgvStatement, dgvFacts, btnPreview, btnPrint, btnPdf, btnExcel, btnRegenerate, btnExcluded}
         For i As Integer = 0 To inReport.Length - 1
             inReport(i).TabIndex = i
         Next
@@ -235,6 +280,34 @@ Public Class ucFinancialReports
             Return dgvStatement
         End Get
     End Property
+
+    ''' <summary>The transactions of Revenue vs Expenses.</summary>
+    Public ReadOnly Property FactsGrid As DataGridView
+        Get
+            Return dgvFacts
+        End Get
+    End Property
+
+    ''' <summary>The Report Type filter (IncomeStatement.ReportTypeName or ComparisonTypeName).</summary>
+    Public Property ReportType As String
+        Get
+            Return ReportTypes(Math.Max(0, cboType.SelectedIndex))
+        End Get
+        Set(value As String)
+            cboType.SelectedIndex = Math.Max(0, Array.IndexOf(ReportTypes, value))
+        End Set
+    End Property
+
+    ''' <summary>
+    ''' Shows Revenue vs Expenses for these dates (last day included) without saving it to Report History. Another screen
+    ''' opens it with Navigate(AppScreen.Reports, NavContexts.RevenueVsExpensesFor(first, last)).
+    ''' </summary>
+    Public Sub ShowRevenueVsExpenses(first As Date, last As Date)
+        If Not _allowed OrElse _busy Then Return
+        ReportType = IncomeStatement.ComparisonTypeName
+        SetFilters(ReportPeriodType.Custom, first, last)
+        RunReport(Nothing, save:=False)
+    End Sub
 
     ''' <summary>Sets the filters as a user would (period type, then the dates).</summary>
     Public Sub SetFilters(period As ReportPeriodType, startDate As Date, Optional endDate As Date? = Nothing)
@@ -328,15 +401,37 @@ Public Class ucFinancialReports
         Dim y As Integer = pad + Math.Max(ReportHeaderHeight(), Dpi(ButtonHeight96)) + Dpi(12)
         y += BannerHeight(ntcHistory, btnRegenerate, inner)
         y += BannerHeight(ntcExcluded, btnExcluded, inner)
-        Dim gridH As Integer = Dpi(160)
-        If dgvStatement.Rows.Count > 0 Then
-            gridH = dgvStatement.ColumnHeadersHeight + Dpi(4)
-            For Each row As DataGridViewRow In dgvStatement.Rows
-                gridH += row.Height
-            Next
+        Dim gridH As Integer = If(dgvStatement.Rows.Count > 0, GridHeight(dgvStatement, Integer.MaxValue), Dpi(160))
+        If ShowsComparison Then
+            gridH = Dpi(TotalsHeight96) + Dpi(14) + CaptionHeight() + PartsHeight() + Dpi(16) + CaptionHeight() + FactsHeight()
         End If
         Dim hintH As Integer = UiTheme.FontSmall.Height + Dpi(8)
         Return Math.Max(Dpi(ReportMinHeight96), y + gridH + hintH + pad)
+    End Function
+
+    Private ReadOnly Property ShowsComparison As Boolean
+        Get
+            Return _statement IsNot Nothing AndAlso _statement.IsComparison
+        End Get
+    End Property
+
+    ''' <summary>Header and at most maxRows rows, without scrolling.</summary>
+    Private Shared Function GridHeight(g As DataGridView, maxRows As Integer) As Integer
+        Return g.ColumnHeadersHeight + Dpi(4) + g.Rows.Cast(Of DataGridViewRow)().Take(maxRows).Sum(Function(r) r.Height)
+    End Function
+
+    Private Shared Function CaptionHeight() As Integer
+        Return UiTheme.FontLabel.Height + Dpi(8)
+    End Function
+
+    ''' <summary>The categories (all of them) and the chart beside them.</summary>
+    Private Function PartsHeight() As Integer
+        Return Math.Max(GridHeight(dgvStatement, Integer.MaxValue), Dpi(300))
+    End Function
+
+    ''' <summary>The transactions: up to FactRowsShown rows, then the list scrolls.</summary>
+    Private Function FactsHeight() As Integer
+        Return Math.Max(GridHeight(dgvFacts, FactRowsShown), Dpi(160))
     End Function
 
     Private Shared Function BannerHeight(bar As NoticeBar, button As RoundedButton, width As Integer) As Integer
@@ -445,8 +540,21 @@ Public Class ucFinancialReports
         y = PlaceBanner(ntcHistory, btnRegenerate, pad, inner, y)
         y = PlaceBanner(ntcExcluded, btnExcluded, pad, inner, y)
         Dim hintH As Integer = UiTheme.FontSmall.Height + Dpi(8)
-        dgvStatement.Bounds = New Rectangle(pad, y, inner, Math.Max(Dpi(160), cardReport.Height - pad - hintH - y))
-        _hintTop = dgvStatement.Bottom + Dpi(8)
+        If ShowsComparison Then
+            bandTotals.Bounds = New Rectangle(pad, y, inner, Dpi(TotalsHeight96))
+            _partsCaptionTop = bandTotals.Bottom + Dpi(14)
+            y = _partsCaptionTop + CaptionHeight()
+            Dim leftW As Integer = CInt((inner - Dpi(16)) * 0.53)
+            dgvStatement.Bounds = New Rectangle(pad, y, leftW, PartsHeight())
+            chartReport.Bounds = New Rectangle(pad + leftW + Dpi(16), y, inner - leftW - Dpi(16), PartsHeight())
+            _factsCaptionTop = dgvStatement.Bottom + Dpi(16)
+            y = _factsCaptionTop + CaptionHeight()
+            dgvFacts.Bounds = New Rectangle(pad, y, inner, Math.Max(FactsHeight(), cardReport.Height - pad - hintH - y))
+            _hintTop = dgvFacts.Bottom + Dpi(8)
+        Else
+            dgvStatement.Bounds = New Rectangle(pad, y, inner, Math.Max(Dpi(160), cardReport.Height - pad - hintH - y))
+            _hintTop = dgvStatement.Bottom + Dpi(8)
+        End If
         cardReport.Invalidate()
     End Sub
 
@@ -479,7 +587,7 @@ Public Class ucFinancialReports
         TextRenderer.DrawText(g, AppScreens.Title(AppScreen.Reports), UiTheme.FontGreeting,
                               New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, OneLine)
         y += UiTheme.FontGreeting.Height + Dpi(4)
-        Dim sub_ As String = "Income Statement from approved transactions and posted journal entries only. Every report is saved."
+        Dim sub_ As String = "From approved transactions and posted journal entries only. Every generated report is saved."
         If _busy Then sub_ &= "  ·  Working…"
         TextRenderer.DrawText(g, sub_, UiTheme.FontSmall, New Rectangle(x, y, textW, UiTheme.FontSmall.Height), UiTheme.TextMuted, OneLine)
     End Sub
@@ -511,7 +619,7 @@ Public Class ucFinancialReports
         Dim y As Integer = pad
         Dim textW As Integer = Math.Max(0, _reportHeaderTextRight - x)
         Dim st As IncomeStatement = _statement
-        Dim title As String = If(st Is Nothing, IncomeStatement.ReportTypeName, st.ReportType)
+        Dim title As String = If(st Is Nothing, ReportType, st.ReportType)
         TextRenderer.DrawText(g, title, UiTheme.FontHeading, New Rectangle(x, y, textW, UiTheme.FontHeading.Height), UiTheme.TextPrimary, OneLine)
         If st IsNot Nothing AndAlso st.ClosedPeriods.Count > 0 Then
             ' Closed-period badge next to the title.
@@ -528,17 +636,28 @@ Public Class ucFinancialReports
         Dim line2 As String
         If st Is Nothing Then
             line1 = If(_busy, "Generating…", "Not generated yet")
-            line2 = "Revenue → Cost of Services → Gross Profit → Operating Expenses → Net Income"
+            line2 = If(ReportType = IncomeStatement.ComparisonTypeName, "Totals side by side, a chart, categories and every transaction",
+                       "Revenue → Cost of Services → Gross Profit → Operating Expenses → Net Income")
         Else
             line1 = st.PeriodLabel & "  ·  " & st.BasisDescription
-            line2 = $"{st.ReportNo}  ·  generated by {st.GeneratedBy} on {st.GeneratedAt.ToString("MMM d, yyyy h:mm tt", Formatters.Culture)}" &
+            line2 = If(st.ReportNo.Length > 0, st.ReportNo, "Not saved") & $"  ·  generated by {st.GeneratedBy} on {st.GeneratedAt.ToString("MMM d, yyyy h:mm tt", Formatters.Culture)}" &
                     If(st.RegeneratedFromNo.Length > 0, "  ·  regenerated from " & st.RegeneratedFromNo, "")
         End If
         TextRenderer.DrawText(g, line1, UiTheme.FontSmall, New Rectangle(x, y, textW, UiTheme.FontSmall.Height), UiTheme.TextPrimary, OneLine)
         y += UiTheme.FontSmall.Height + Dpi(2)
         TextRenderer.DrawText(g, line2, UiTheme.FontSmall, New Rectangle(x, y, textW, UiTheme.FontSmall.Height), UiTheme.TextMuted, OneLine)
         If st IsNot Nothing Then
-            Dim hint As String = "Double-click a line (or press Enter) to see the transactions and journal lines behind it." &
+            If st.IsComparison Then
+                Dim per As String = {"day", "week", "month", "year"}(CInt(st.BucketUnit))
+                TextRenderer.DrawText(g, "By category", UiTheme.FontLabel,
+                                      New Rectangle(dgvStatement.Left, _partsCaptionTop, dgvStatement.Width, UiTheme.FontLabel.Height), UiTheme.TextPrimary, OneLine)
+                TextRenderer.DrawText(g, "Revenue and expenses per " & per, UiTheme.FontLabel,
+                                      New Rectangle(chartReport.Left, _partsCaptionTop, chartReport.Width, UiTheme.FontLabel.Height), UiTheme.TextPrimary, OneLine)
+                TextRenderer.DrawText(g, $"Transactions ({st.Facts.Count.ToString("#,##0", Formatters.Culture)})", UiTheme.FontLabel,
+                                      New Rectangle(pad, _factsCaptionTop, dgvFacts.Width, UiTheme.FontLabel.Height), UiTheme.TextPrimary, OneLine)
+            End If
+            Dim hint As String = If(st.IsComparison, "Double-click a transaction to open its record, or a category or total to see what is behind it.",
+                                    "Double-click a line (or press Enter) to see the transactions and journal lines behind it.") &
                                  If(st.FromHistory, "  Saved report: drill-downs show what was counted when it was saved.", "")
             TextRenderer.DrawText(g, hint, UiTheme.FontSmall, New Rectangle(pad, _hintTop, cardReport.Width - pad * 2, UiTheme.FontSmall.Height),
                                   UiTheme.TextMuted, OneLine)
@@ -588,6 +707,14 @@ Public Class ucFinancialReports
         End If
     End Sub
 
+    Private Sub FactFormatting(sender As Object, e As DataGridViewCellFormattingEventArgs)
+        If e.RowIndex < 0 OrElse dgvFacts.Columns(e.ColumnIndex).Name <> "colAmount" OrElse Not TypeOf e.Value Is Decimal OrElse CDec(e.Value) >= 0D Then Return
+        e.Value = Formatters.StatementPeso(CDec(e.Value))
+        e.CellStyle.ForeColor = UiTheme.Danger
+        e.CellStyle.SelectionForeColor = UiTheme.Danger
+        e.FormattingApplied = True
+    End Sub
+
     Public Shared Function AmountText(l As StatementLine) As String
         Return If(l.Amount.HasValue, Formatters.StatementPeso(l.Amount.Value), "")
     End Function
@@ -630,6 +757,14 @@ Public Class ucFinancialReports
         ' Quarters and years follow the fiscal year: work the range out again now that it is known.
         If PeriodType <> ReportPeriodType.Custom AndAlso _statement Is Nothing Then ApplyPeriod(dtpStart.Value)
         cardFilters.Invalidate()
+        If _openDates IsNot Nothing Then
+            Dim d As Tuple(Of Date, Date) = _openDates
+            _openDates = Nothing
+            If _statement Is Nothing AndAlso Not _busy Then
+                ShowRevenueVsExpenses(d.Item1, d.Item2)   ' raises DataLoaded when shown
+                Return
+            End If
+        End If
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
     End Sub
 
@@ -691,9 +826,15 @@ Public Class ucFinancialReports
 
 #Region "Generate, show, history"
 
-    Private Async Sub GenerateReport(Optional regeneratedFromId As Integer? = Nothing)
+    ''' <summary>Generate: computes the chosen report and saves it to Report History.</summary>
+    Private Sub GenerateReport(Optional regeneratedFromId As Integer? = Nothing)
+        RunReport(regeneratedFromId, save:=True)
+    End Sub
+
+    Private Async Sub RunReport(regeneratedFromId As Integer?, save As Boolean)
         If Not _allowed OrElse _busy Then Return
         Dim type As ReportPeriodType = PeriodType
+        Dim report As String = ReportType
         Dim first As Date = dtpStart.Value.Date
         Dim last As Date = dtpEnd.Value.Date
         If last < first Then
@@ -709,7 +850,11 @@ Public Class ucFinancialReports
         Dim failure As String = Nothing
         Dim refused As Boolean = False
         Try
-            st = Await Task.Run(Function() FinancialService.Generate(FinancialService.OptionsFor(type, first, last), regeneratedFromId))
+            st = Await Task.Run(
+                Function()
+                    Dim o As FinancialService.StatementOptions = FinancialService.OptionsFor(type, first, last, report)
+                    Return If(save, FinancialService.Generate(o, regeneratedFromId), FinancialService.BuildReport(o))
+                End Function)
         Catch ex As ActionRefusedException
             failure = ex.Message
             refused = True
@@ -725,6 +870,9 @@ Public Class ucFinancialReports
         If version <> _version Then Return
         If failure IsNot Nothing Then
             ShowNotice(If(refused, MessageKind.Warning, MessageKind.Error), failure)
+        ElseIf Not save Then
+            ShowStatement(st)
+            ShowNotice(MessageKind.Info, "This report is shown but not saved. Press Generate to save it to Report History.")
         Else
             ShowStatement(st)
             ShowNotice(MessageKind.Success, $"Generated and saved as {st.ReportNo}" &
@@ -738,6 +886,7 @@ Public Class ucFinancialReports
     Private Sub Regenerate()
         Dim st As IncomeStatement = _statement
         If st Is Nothing OrElse Not st.FromHistory Then Return
+        ReportType = st.ReportType
         SetFilters(st.PeriodType, st.StartDate, st.EndDate)
         ' Saved quarters / years keep their own dates even if the fiscal year setting changed since.
         dtpStart.SetDate(st.StartDate)
@@ -777,6 +926,7 @@ Public Class ucFinancialReports
         Else
             HideNotice()
             ' Show the saved parameters in the filters too.
+            ReportType = st.ReportType
             _suppress = True
             cboPeriod.SelectedIndex = CInt(st.PeriodType)
             _suppress = False
@@ -789,6 +939,8 @@ Public Class ucFinancialReports
 
     Private Sub ShowStatement(st As IncomeStatement)
         _statement = st
+        ShowComparison()
+        dgvStatement.Columns("colPct").HeaderText = PercentHeader(st)
         dgvStatement.Rows.Clear()
         If st IsNot Nothing Then
             For Each l In st.Lines
@@ -821,6 +973,44 @@ Public Class ucFinancialReports
         PerformLayout()
         cardReport.Invalidate()
     End Sub
+
+    ''' <summary>The parts only Revenue vs Expenses has: totals, chart and transactions.</summary>
+    Private Sub ShowComparison()
+        Dim shown As Boolean = ShowsComparison
+        bandTotals.Visible = shown
+        chartReport.Visible = shown
+        dgvFacts.Visible = shown
+        dgvFacts.Rows.Clear()
+        chartReport.ShowReport(If(shown, _statement, Nothing))
+        If Not shown Then Return
+        Dim st As IncomeStatement = _statement
+        Dim revenueCount As Integer = st.Facts.Where(Function(f) f.Kind = ReportRules.KindRevenue).Count()
+        bandTotals.SetValues(0, Formatters.StatementPeso(st.TotalRevenue), Formatters.Count(revenueCount, "item", "items"), UiTheme.Success)
+        bandTotals.SetValues(1, Formatters.StatementPeso(st.TotalExpenses), Formatters.Count(st.Facts.Count - revenueCount, "item", "items"), UiTheme.Danger)
+        bandTotals.SetValues(2, Formatters.StatementPeso(st.NetIncome), If(st.IsLoss, "More expenses than revenue (net loss)", "Net income"),
+                             If(st.IsLoss, UiTheme.Danger, UiTheme.Success))
+        Dim names As Dictionary(Of Integer, String) = st.CategoryNames()
+        For Each f In st.Facts
+            Dim row As DataGridViewRow = dgvFacts.Rows(dgvFacts.Rows.Add(f.FactDate, f.RefNo, f.Description, CategoryOf(f, names), FactType(f), f.Amount))
+            row.Tag = f
+            row.Cells("colDesc").ToolTipText = f.Description & If(f.Party.Length > 0, "  ·  " & f.Party, "")
+        Next
+        dgvFacts.ClearSelection()
+    End Sub
+
+    Private Shared Function CategoryOf(f As ReportFact, names As Dictionary(Of Integer, String)) As String
+        Dim name As String = Nothing
+        Return If(names.TryGetValue(f.AccountId, name), name, f.GroupName)
+    End Function
+
+    ''' <summary>"Revenue" or "Expense" (Cost of Services and Operating Expenses).</summary>
+    Private Shared Function FactType(f As ReportFact) As String
+        Return If(f.Kind = ReportRules.KindRevenue, "Revenue", "Expense")
+    End Function
+
+    Private Shared Function PercentHeader(st As IncomeStatement) As String
+        Return If(st IsNot Nothing AndAlso st.IsComparison, "% of Total", "% of Revenue")
+    End Function
 
     ''' <summary>What to do about the left-out items: approve, post the drafts, or both.</summary>
     Private Shared Function ExcludedActionText(x As ExcludedSummary) As String
@@ -862,6 +1052,19 @@ Public Class ucFinancialReports
         Dim l As StatementLine = TryCast(dgvStatement.Rows(rowIndex).Tag, StatementLine)
         If l Is Nothing OrElse Not l.CanDrillDown OrElse _statement Is Nothing Then Return
         frmReportLineDetails.ShowLine(FindForm(), _statement, l)
+    End Sub
+
+    ''' <summary>Opens the income or expense record; a journal row opens its category with that entry's lines.</summary>
+    Private Sub OpenFact(rowIndex As Integer)
+        Dim f As ReportFact = TryCast(dgvFacts.Rows(rowIndex).Tag, ReportFact)
+        If f Is Nothing OrElse _statement Is Nothing Then Return
+        Select Case f.Source
+            Case ReportRules.SourceIncome : frmRevenueDetails.ShowFor(FindForm(), f.SourceId, RevenueDetailsTab.Details)
+            Case ReportRules.SourceExpense : frmExpenseDetails.ShowFor(FindForm(), f.SourceId, ExpenseDetailsTab.Details)
+            Case Else
+                Dim line As StatementLine = _statement.FindLine(FinancialService.AccountKey(f.Kind, f.AccountId))
+                If line IsNot Nothing Then frmReportLineDetails.ShowLine(FindForm(), _statement, line, f)
+        End Select
     End Sub
 
     Private Sub ShowExcluded()
@@ -911,7 +1114,7 @@ Public Class ucFinancialReports
             .SourceRecordId = If(st.HistoryId > 0, CType(st.HistoryId, Integer?), Nothing), .RequiresAdmin = True, .PreferPortrait = True}
         t.Columns.Add(New ExportColumn("Line", ExportColumnKind.Text, weight:=300))
         t.Columns.Add(New ExportColumn("Amount", ExportColumnKind.Amount, weight:=120) With {.NegativeInParens = True})
-        t.Columns.Add(New ExportColumn("% of Revenue", ExportColumnKind.Percent, weight:=90) With {.NegativeInParens = True})
+        t.Columns.Add(New ExportColumn(PercentHeader(st), ExportColumnKind.Percent, weight:=90) With {.NegativeInParens = True})
         For Each l In st.Lines
             Dim pct As Object = If(l.PercentOfRevenue.HasValue, CObj(l.PercentOfRevenue.Value), If(l.Amount.HasValue, "—", ""))
             Dim amount As Object = If(l.Amount.HasValue, CObj(l.Amount.Value), "")
@@ -933,11 +1136,37 @@ Public Class ucFinancialReports
                               If(st.RegeneratedFromNo.Length > 0, ", regenerated from " & st.RegeneratedFromNo, "") &
                               If(st.FromHistory, $" (saved report generated by {st.GeneratedBy} on " &
                                                  st.GeneratedAt.ToString("MMM d, yyyy h:mm tt", Formatters.Culture) & ", shown as saved)", ""))
+        Else
+            t.FilterLines.Add("Report: not saved to Report History")
         End If
         If st.Excluded.Total > 0 Then t.FilterLines.Add("Not included: " & st.Excluded.WarningText())
         If st.ClosedPeriods.Count > 0 Then t.FilterLines.Add("Closed accounting periods in this range: " & String.Join(", ", st.ClosedPeriods))
         t.Legend = "Only approved transactions and posted journal entries are counted. Amounts in parentheses are negative" &
                    If(st.IsLoss, " (this period is a net loss)", "") & "."
+        If st.IsComparison Then
+            t.ChartPng = ReportChart.ToPng(st)
+            t.Detail = TransactionsTable(st, t.FilterLines)
+        End If
+        Return t
+    End Function
+
+    ''' <summary>
+    ''' The transactions of Revenue vs Expenses, in report order (by date). It has no totals row: that would add revenue
+    ''' and expenses together, and the totals are in the first table.
+    ''' </summary>
+    Private Shared Function TransactionsTable(st As IncomeStatement, filterLines As IEnumerable(Of String)) As ExportTable
+        Dim t As New ExportTable With {.Title = st.ReportType & " — Transactions", .ScreenName = "Transactions", .RequiresAdmin = True, .PreferPortrait = True}
+        t.Columns.Add(New ExportColumn("Date", ExportColumnKind.Date, weight:=90))
+        t.Columns.Add(New ExportColumn("Number", ExportColumnKind.Text, weight:=90))
+        t.Columns.Add(New ExportColumn("Description", ExportColumnKind.Text, weight:=260))
+        t.Columns.Add(New ExportColumn("Category", ExportColumnKind.Text, weight:=150))
+        t.Columns.Add(New ExportColumn("Type", ExportColumnKind.Text, weight:=70))
+        t.Columns.Add(New ExportColumn("Amount", ExportColumnKind.Amount, weight:=110) With {.NegativeInParens = True})
+        t.FilterLines.AddRange(filterLines)
+        Dim names As Dictionary(Of Integer, String) = st.CategoryNames()
+        For Each f In st.Facts
+            t.Rows.Add(New ExportRow With {.Values = {f.FactDate, f.RefNo, f.Description, CategoryOf(f, names), FactType(f), f.Amount}})
+        Next
         Return t
     End Function
 

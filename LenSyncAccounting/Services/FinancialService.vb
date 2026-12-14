@@ -150,6 +150,8 @@ Public NotInheritable Class FinancialService
 
     ''' <summary>What Generate needs besides the dates.</summary>
     Public Class StatementOptions
+        ''' <summary>IncomeStatement.ReportTypeName or ComparisonTypeName (used by BuildReport and Generate).</summary>
+        Public Property ReportType As String = IncomeStatement.ReportTypeName
         Public Property PeriodType As ReportPeriodType = ReportPeriodType.Custom
         Public Property StartDate As Date
         ''' <summary>Last day included.</summary>
@@ -161,20 +163,34 @@ Public NotInheritable Class FinancialService
     End Class
 
     ''' <summary>Options from studio_settings for a period (reads the database).</summary>
-    Public Shared Function OptionsFor(periodType As ReportPeriodType, startDate As Date, endDate As Date) As StatementOptions
+    Public Shared Function OptionsFor(periodType As ReportPeriodType, startDate As Date, endDate As Date,
+                                      Optional reportType As String = IncomeStatement.ReportTypeName) As StatementOptions
         Dim s As StudioSettings = AuthService.GetSettingsOrDefaults()
         s.Logo?.Dispose()
         Return New StatementOptions With {
-            .PeriodType = periodType, .StartDate = startDate.Date, .EndDate = endDate.Date,
+            .ReportType = reportType, .PeriodType = periodType, .StartDate = startDate.Date, .EndDate = endDate.Date,
             .RequestedMethod = s.AccountingMethod, .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay}
     End Function
 
     ''' <summary>Computes the Income Statement (not saved). Administrator only.</summary>
     Public Shared Function BuildIncomeStatement(o As StatementOptions) As IncomeStatement
+        Return Build(o, IncomeStatement.ReportTypeName)
+    End Function
+
+    ''' <summary>Computes the report o.ReportType names (not saved). Administrator only.</summary>
+    Public Shared Function BuildReport(o As StatementOptions) As IncomeStatement
+        Return Build(o, o.ReportType)
+    End Function
+
+    ''' <summary>Both reports: the same facts, totals and left-out items; only the lines differ.</summary>
+    Private Shared Function Build(o As StatementOptions, reportType As String) As IncomeStatement
         RequireAdmin()
+        If reportType <> IncomeStatement.ReportTypeName AndAlso reportType <> IncomeStatement.ComparisonTypeName Then
+            Throw New ArgumentException("Unknown report type: " & reportType)
+        End If
         If o.EndDate < o.StartDate Then Throw New ActionRefusedException("The End date is before the Start date. Choose an End date on or after the Start date.")
         Dim st As New IncomeStatement With {
-            .PeriodType = o.PeriodType, .StartDate = o.StartDate.Date, .EndDate = o.EndDate.Date,
+            .ReportType = reportType, .PeriodType = o.PeriodType, .StartDate = o.StartDate.Date, .EndDate = o.EndDate.Date,
             .Basis = Basis(o.RequestedMethod), .RequestedBasis = ReportRules.ParseMethod(o.RequestedMethod),
             .GeneratedAt = DateTime.Now,
             .GeneratedBy = If(Session.IsLoggedIn, Session.CurrentUser.FullName, ""),
@@ -182,7 +198,8 @@ Public NotInheritable Class FinancialService
         Using conn = Db.GetConnection()
             st.Facts = GetFacts(conn, st.Basis, st.StartDate, st.ToExclusive)
             Dim accounts As Dictionary(Of Integer, AccountInfo) = LoadAccounts(conn)
-            BuildLines(st, accounts)
+            SetTotals(st)
+            If st.IsComparison Then BuildComparisonLines(st, accounts) Else BuildLines(st, accounts)
             Dim excluded As List(Of ExcludedItem) = ReadExcluded(conn, st.Basis, st.StartDate, st.ToExclusive)
             st.Excluded = Summarize(excluded)
             st.ClosedPeriods = ReadClosedPeriods(conn, st.StartDate, st.EndDate)
@@ -225,6 +242,8 @@ Public NotInheritable Class FinancialService
     Public Const KeyGrossProfit As String = "GROSS"
     Public Const KeyTotalOpex As String = "TOTAL:OPX"
     Public Const KeyNetIncome As String = "NET"
+    ''' <summary>Revenue vs Expenses: Cost of Services + Operating Expenses.</summary>
+    Public Const KeyTotalExpenses As String = "TOTAL:EXP"
     Private Const JournalGroup As String = "Journal adjustments"
 
     Private Shared Function SectionPrefix(kind As String) As String
@@ -247,15 +266,47 @@ Public NotInheritable Class FinancialService
         Return "REV:" & accountId.ToString(Globalization.CultureInfo.InvariantCulture) & ":JE"
     End Function
 
-    ''' <summary>Revenue → Total Revenue → Cost of Services → Gross Profit → Operating Expenses → Net Income/Loss.</summary>
-    Private Shared Sub BuildLines(st As IncomeStatement, accounts As Dictionary(Of Integer, AccountInfo))
+    Private Shared Sub SetTotals(st As IncomeStatement)
         Dim totals As PeriodTotals = Sum(st.Facts)
         st.TotalRevenue = totals.Revenue
         st.CostOfServices = totals.CostOfServices
         st.GrossProfit = totals.Revenue - totals.CostOfServices
         st.OperatingExpenses = totals.OperatingExpenses
         st.NetIncome = st.GrossProfit - totals.OperatingExpenses
+    End Sub
 
+    ''' <summary>Revenue vs Expenses (REPORT_RULES.md §5a): revenue by category, expenses by category, the difference.</summary>
+    Private Shared Sub BuildComparisonLines(st As IncomeStatement, accounts As Dictionary(Of Integer, AccountInfo))
+        Dim lines As List(Of StatementLine) = st.Lines
+        lines.Clear()
+        For Each revenueSide In {True, False}
+            Dim isRevenue As Boolean = revenueSide
+            Dim total As Decimal = If(isRevenue, st.TotalRevenue, st.TotalExpenses)
+            Dim prefix As String = If(isRevenue, "REV", "EXP")
+            Dim facts As List(Of ReportFact) = st.Facts.Where(Function(f) (f.Kind = ReportRules.KindRevenue) = isRevenue).ToList()
+            lines.Add(New StatementLine With {.Key = "HEAD:" & prefix, .Kind = StatementLineKind.SectionHeader, .Label = If(isRevenue, "Revenue", "Expenses")})
+            If facts.Count = 0 Then
+                lines.Add(New StatementLine With {.Key = "EMPTY:" & prefix, .Kind = StatementLineKind.Empty, .Label = "None in this period"})
+            End If
+            For Each g In facts.GroupBy(Function(f) New With {Key f.Kind, Key f.AccountId}).
+                    OrderBy(Function(x) If(x.Key.Kind = ReportRules.KindOperatingExpense, 1, 0)).
+                    ThenBy(Function(x) Lookup(accounts, x.Key.AccountId).SortOrder).ThenBy(Function(x) Lookup(accounts, x.Key.AccountId).Code)
+                Dim amount As Decimal = g.Sum(Function(f) f.Amount)
+                lines.Add(New StatementLine With {
+                    .Key = AccountKey(g.Key.Kind, g.Key.AccountId), .Kind = StatementLineKind.Detail, .Section = g.Key.Kind,
+                    .Label = Lookup(accounts, g.Key.AccountId).Label, .Amount = amount,
+                    .PercentOfRevenue = If(total = 0D, CType(Nothing, Decimal?), amount / total), .FactCount = g.Count(), .AccountId = g.Key.AccountId})
+            Next
+            lines.Add(New StatementLine With {
+                .Key = If(isRevenue, KeyTotalRevenue, KeyTotalExpenses), .Kind = StatementLineKind.Subtotal, .Label = If(isRevenue, "Total Revenue", "Total Expenses"),
+                .Amount = total, .PercentOfRevenue = If(total = 0D, CType(Nothing, Decimal?), 1D), .FactCount = facts.Count})
+        Next
+        lines.Add(New StatementLine With {.Key = KeyNetIncome, .Kind = StatementLineKind.NetIncome, .Label = "Difference (Revenue − Expenses)",
+                                          .Amount = st.NetIncome, .FactCount = st.Facts.Count})
+    End Sub
+
+    ''' <summary>Revenue → Total Revenue → Cost of Services → Gross Profit → Operating Expenses → Net Income/Loss.</summary>
+    Private Shared Sub BuildLines(st As IncomeStatement, accounts As Dictionary(Of Integer, AccountInfo))
         Dim revenue As Decimal = st.TotalRevenue
         Dim pct = Function(amount As Decimal) As Decimal?
                       If revenue = 0D Then Return Nothing
@@ -397,6 +448,7 @@ Public NotInheritable Class FinancialService
             Case KeyTotalRevenue : Return New LineFilter With {.Kinds = {ReportRules.KindRevenue}}
             Case KeyTotalCost : Return New LineFilter With {.Kinds = {ReportRules.KindCostOfServices}}
             Case KeyTotalOpex : Return New LineFilter With {.Kinds = {ReportRules.KindOperatingExpense}}
+            Case KeyTotalExpenses : Return New LineFilter With {.Kinds = {ReportRules.KindCostOfServices, ReportRules.KindOperatingExpense}}
             Case KeyGrossProfit : Return New LineFilter With {.Kinds = {ReportRules.KindRevenue, ReportRules.KindCostOfServices}}
             Case KeyNetIncome : Return New LineFilter With {.Kinds = all}
         End Select
@@ -508,13 +560,13 @@ Public NotInheritable Class FinancialService
 #Region "Generate and report history"
 
     ''' <summary>
-    ''' Computes the Income Statement and saves it to report_history (snapshot of every line and fact) with an
+    ''' Computes the report (o.ReportType) and saves it to report_history (snapshot of every line and fact) with an
     ''' audit row, in one transaction. regeneratedFromId links "Regenerate with current data" to the old report.
     ''' Administrator only.
     ''' </summary>
     Public Shared Function Generate(o As StatementOptions, Optional regeneratedFromId As Integer? = Nothing) As IncomeStatement
         RequireAdmin()
-        Dim st As IncomeStatement = BuildIncomeStatement(o)
+        Dim st As IncomeStatement = BuildReport(o)
         Save(st, regeneratedFromId)
         Return st
     End Function

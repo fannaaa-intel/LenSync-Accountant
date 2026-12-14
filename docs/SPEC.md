@@ -633,6 +633,8 @@ Feature Specific Function
 
 Report Type Select Income Statement.
 
+_(Client revision 4: or Revenue vs Expenses. See REPORT_RULES.md §5a.)_
+
 Report Period Choose Daily, Monthly, Quarterly, or Annually.
 
 Start Date Select the beginning date of the report.

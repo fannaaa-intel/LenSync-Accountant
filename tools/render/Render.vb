@@ -20,7 +20,7 @@ Imports LenSyncAccounting
 '   addexpense[:<transaction no. to edit>]                           Add / Edit Operating Expense dialog
 '   expdetails:<Details|Source|Adjustments|History>[:<no.>]          expense details dialog (default: an adjusted row)
 '   adjust[:<transaction no.>]                                       Expense Adjustment dialog (default: first adjustable row)
-'   reports[:period=<ReportPeriodType>][:saved][:line=<line key, / for :>][:excluded][:history][:scroll]
+'   reports[:comparison][:period=<ReportPeriodType>][:saved][:line=<line key, / for :>][:excluded][:history][:scroll]
 '                                                                    Financial Reports: Generate (this month by default);
 '                                                                    saved = reopen it from history; line / excluded /
 '                                                                    history = capture that dialog instead
@@ -556,6 +556,7 @@ Module Render
         Select Case _reportStage
             Case 1
                 Dim period As String = Flag("period")
+                If HasFlag("comparison") Then rp.ReportType = IncomeStatement.ComparisonTypeName
                 If period IsNot Nothing Then rp.SetFilters(DirectCast([Enum].Parse(GetType(ReportPeriodType), period), ReportPeriodType), Date.Today)
                 rp.GenerateNow()
                 Return

@@ -63,7 +63,10 @@ Public Class StatementLine
     <DataMember(Order:=4)> Public Property Label As String = ""
     ''' <summary>Nothing for section headers and "None in this period".</summary>
     <DataMember(Order:=5)> Public Property Amount As Decimal?
-    ''' <summary>Share of Total Revenue as a fraction (0.253 = 25.3%); Nothing when there is no revenue.</summary>
+    ''' <summary>
+    ''' Share of Total Revenue as a fraction (0.253 = 25.3%); Nothing when there is no revenue. On Revenue vs Expenses:
+    ''' the share of its own side's total.
+    ''' </summary>
     <DataMember(Order:=6)> Public Property PercentOfRevenue As Decimal?
     ''' <summary>Facts behind the line (0 for headers).</summary>
     <DataMember(Order:=7)> Public Property FactCount As Integer
@@ -135,12 +138,14 @@ Public Class ExcludedSummary
 End Class
 
 ''' <summary>
-''' A generated Income Statement: parameters, basis, every line, the facts behind them, and what was left out.
+''' A generated report (Income Statement or Revenue vs Expenses, see ReportType): parameters, basis, every line, the facts behind them, and what was left out.
 ''' Saved whole (as JSON) in report_history.report_data, so a saved report reopens exactly as it was.
 ''' </summary>
 <DataContract>
 Public Class IncomeStatement
     Public Const ReportTypeName As String = "Income Statement"
+    ''' <summary>The other report (REPORT_RULES.md §5a): same facts and totals, other lines.</summary>
+    Public Const ComparisonTypeName As String = "Revenue vs Expenses"
 
     <DataMember(Order:=1)> Public Property ReportType As String = ReportTypeName
     <DataMember(Order:=2)> Public Property PeriodType As ReportPeriodType
@@ -178,6 +183,71 @@ Public Class IncomeStatement
         End Get
     End Property
 
+    ''' <summary>True for Revenue vs Expenses.</summary>
+    Public ReadOnly Property IsComparison As Boolean
+        Get
+            Return ReportType = ComparisonTypeName
+        End Get
+    End Property
+
+    ''' <summary>Cost of Services + Operating Expenses.</summary>
+    Public ReadOnly Property TotalExpenses As Decimal
+        Get
+            Return CostOfServices + OperatingExpenses
+        End Get
+    End Property
+
+    ''' <summary>The report's category name per ledger account, as worded when it was generated.</summary>
+    Public Function CategoryNames() As Dictionary(Of Integer, String)
+        Return Lines.Where(Function(l) l.Kind = StatementLineKind.Detail AndAlso l.AccountId.HasValue).
+            ToDictionary(Function(l) l.AccountId.Value, Function(l) l.Label)
+    End Function
+
+    ''' <summary>
+    ''' Revenue and expenses per day (up to 31 days), week (up to 92), month (up to 3 years) or year, from the facts.
+    ''' Every day of the range is in exactly one bucket, so they add up to the totals.
+    ''' </summary>
+    Public Function ChartBuckets() As List(Of ReportBucket)
+        Dim list As New List(Of ReportBucket)
+        Dim unit As ReportBucketUnit = BucketUnit
+        Dim first As Date = StartDate
+        While first < ToExclusive
+            Dim nextFirst As Date
+            Dim label As String
+            Select Case unit
+                Case ReportBucketUnit.Day, ReportBucketUnit.Week
+                    nextFirst = first.AddDays(If(unit = ReportBucketUnit.Day, 1, 7))
+                    label = first.ToString("MMM d", Formatters.Culture)
+                Case ReportBucketUnit.Month
+                    nextFirst = New Date(first.Year, first.Month, 1).AddMonths(1)
+                    label = first.ToString("MMM yyyy", Formatters.Culture)
+                Case Else
+                    nextFirst = New Date(first.Year + 1, 1, 1)
+                    label = first.ToString("yyyy", Formatters.Culture)
+            End Select
+            If nextFirst > ToExclusive Then nextFirst = ToExclusive
+            list.Add(New ReportBucket With {.Label = label, .First = first, .ToExclusive = nextFirst})
+            first = nextFirst
+        End While
+        Dim i As Integer = 0
+        For Each f In Facts.OrderBy(Function(x) x.FactDate)
+            While f.FactDate >= list(i).ToExclusive
+                i += 1
+            End While
+            If f.Kind = ReportRules.KindRevenue Then list(i).Revenue += f.Amount Else list(i).Expenses += f.Amount
+        Next
+        Return list
+    End Function
+
+    Public ReadOnly Property BucketUnit As ReportBucketUnit
+        Get
+            Dim days As Integer = CInt((ToExclusive - StartDate).TotalDays)
+            If days <= 31 Then Return ReportBucketUnit.Day
+            If days <= 92 Then Return ReportBucketUnit.Week
+            Return If(ToExclusive <= StartDate.AddYears(3), ReportBucketUnit.Month, ReportBucketUnit.Year)
+        End Get
+    End Property
+
     Public ReadOnly Property IsLoss As Boolean
         Get
             Return NetIncome < 0D
@@ -201,6 +271,22 @@ Public Class IncomeStatement
     Public Function FindLine(key As String) As StatementLine
         Return Lines.FirstOrDefault(Function(l) l.Key = key)
     End Function
+End Class
+
+Public Enum ReportBucketUnit
+    Day
+    Week
+    Month
+    Year
+End Enum
+
+''' <summary>One pair of columns of the Revenue vs Expenses chart.</summary>
+Public Class ReportBucket
+    Public Property Label As String = ""
+    Public Property First As Date
+    Public Property ToExclusive As Date
+    Public Property Revenue As Decimal
+    Public Property Expenses As Decimal
 End Class
 
 ''' <summary>One row of View Report History.</summary>

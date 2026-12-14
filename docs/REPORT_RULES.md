@@ -1,7 +1,7 @@
-# LenSync — Report rules (Income Statement, dashboard and summary cards)
+# LenSync — Report rules (Income Statement, Revenue vs Expenses, dashboard and summary cards)
 
-These rules decide what counts in **every** money total LenSync shows: the Financial Reports Income
-Statement, the dashboard tiles and charts, and the Income / Expense summary cards. They are written
+These rules decide what counts in **every** money total LenSync shows: the two Financial Reports (Income
+Statement and Revenue vs Expenses), the dashboard tiles and charts, and the Income / Expense summary cards. They are written
 here first and the code is built to them. If code and this file disagree, the code is wrong.
 
 
@@ -239,6 +239,30 @@ Net Income (or Net Loss)                     = Gross Profit − Total Operating 
   rows add up to the line amount. For Gross Profit and Net Income, revenue rows are positive and
   expense rows negative.
 
+## 5a. Revenue vs Expenses (Phase 11.6)
+
+The second report. It answers "what came in, what went out, and which transactions were they?". It uses the **same facts**
+as the Income Statement (§2, cash basis, approved only), so for the same dates:
+
+- Total Revenue = the Income Statement's Total Revenue;
+- Total Expenses = its Total Cost of Services + Total Operating Expenses;
+- Difference = Total Revenue − Total Expenses = its Net Income or Net Loss.
+
+| Part | What it shows |
+|---|---|
+| Totals | Total Revenue, Total Expenses and Difference, side by side |
+| By category | Revenue by category, then expenses by category (Cost of Services accounts first, then Operating Expenses), each with its share of its own side's total ("% of Total") |
+| Chart | Revenue and expenses side by side: per day up to 31 days, per week (7 days from the Start date) up to 92, per month up to 3 years, then per year. The columns add up to the totals |
+| Transactions | Every fact: date, number, description, category, type (Revenue / Expense), amount. Revenue rows add up to Total Revenue and expense rows to Total Expenses |
+
+- An expense bill paid in parts has one row per payment. A journal entry has one row per income or expense line.
+- Double-clicking a category or total lists what is behind it, as on the Income Statement. Double-clicking a transaction
+  opens the income or expense record; a journal row opens its entry's lines.
+- Excel has the totals, categories and chart on one sheet and the transactions on a second one. PDF and print start the
+  transactions on a new page.
+- Opened with dates from another screen (the dashboard, Phase 11.7) the report is only **shown**: nothing is written to
+  Report History until Generate is pressed.
+
 ## 6. Periods
 
 Period chooser: **Daily, Monthly, Quarterly, Annual, Custom**. It fills Start / End:
@@ -253,7 +277,7 @@ Period chooser: **Daily, Monthly, Quarterly, Annual, Custom**. It fills Start / 
 
 ## 7. Report history (saved reports)
 
-- Every Generate saves a row in `report_history` (number `RPT-000001`…): report type, period type,
+- Every Generate, of either report, saves a row in `report_history` (number `RPT-000001`…): report type, period type,
   start / end, basis used and the basis setting at the time, the five totals, excluded-item counts,
   closed periods touched, who generated it and when, and `report_data` = a JSON **snapshot of every
   line** (label, level, amount, %) **and every fact behind it** (so its drill-downs also show what
