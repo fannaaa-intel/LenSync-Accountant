@@ -614,11 +614,12 @@ closed-period triggers refuse updates to those rows).
       _(evidence and manual steps: `docs/TESTS_PHASE11_7.md`; the user manual is updated in 11.9)_
 
 ### 11.8 Backup and restore
-- [ ] A backup is one `.lensync` file with the database, the attachments and the manifest (16)
-- [ ] The restore picker and messages say LenSync backup file; old `.zip` backups still restore (16)
-- [ ] Restore checks the schema version and never leaves the new app on old tables (audit finding 4).
-      **Until this is done, don't restore a backup made before migrations 005–007**
-- [ ] Test: back up, restore, then check row counts, triggers, a login and a receipt (16)
+- [x] A backup is one `.lensync` file with the database, the attachments and the manifest (16)
+- [x] The restore picker and messages say LenSync backup file; old `.zip` backups still restore (16)
+- [x] Restore checks the schema version and never leaves the new app on old tables (audit finding 4)
+      _(missing migrations run after the restore, `Services/SchemaMigrations.vb`; a backup from a newer LenSync is refused)_
+- [x] Test: back up, restore, then check row counts, triggers, a login and a receipt (16)
+      _(evidence and manual steps: `docs/TESTS_PHASE11_8.md`; the user manual is updated in 11.9)_
 
 ### 11.9 Final testing and manual
 - [ ] `tools/tests/Phase11Tests.vb`; every suite re-run and passing; evidence in `docs/TESTS_PHASE11.md`

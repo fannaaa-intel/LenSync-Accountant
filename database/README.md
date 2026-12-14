@@ -70,11 +70,14 @@ SELECT
 ## Moving your real data to another laptop
 
 These files hold only the structure and sample data, not your records. Use **Settings > Backup & Restore** in LenSync
-to make a backup, then restore it on the other laptop.
+to make a backup (one `.lensync` file), then restore it on the other laptop. If the backup is from an older LenSync, the
+migrations it needs run by themselves.
 
 ## When the database changes (for developers)
 
 1. Add `migrations/<today, yyyy-mm-dd>/NNN_description.sql`. The number keeps counting up across folders.
 2. Make the same change in `schema.sql` and `seed.sql`, and rename their folder to the same date. Keep only **one**
    `full_install` folder; older versions are in git.
-3. Update this file: the latest version, the folder list and the check above.
+3. Embed the migration in `LenSyncAccounting.vbproj` and add it to `Services/SchemaMigrations.vb`, so restoring an older
+   backup runs it. Keep its `USE lensync_accounting_db;` on its own line and don't name the database anywhere else.
+4. Update this file: the latest version, the folder list and the check above.

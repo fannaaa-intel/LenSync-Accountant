@@ -227,6 +227,7 @@
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\BackupService.vb" />
     <Compile Include="Services\EmailService.vb" />
+    <Compile Include="Services\SchemaMigrations.vb" />
     <Compile Include="Services\SecretProtector.vb" />
     <Compile Include="Services\ExportPrintDocument.vb">
       <SubType>Component</SubType>
@@ -462,6 +463,22 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Resources\lensync.ico">
       <LogicalName>LenSyncAccounting.lensync.ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- Run after restoring an older backup (Services\SchemaMigrations.vb lists them too). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\database\migrations\2026-12-14\005_approval_workflow.sql">
+      <Link>Resources\Migrations\005_approval_workflow.sql</Link>
+      <LogicalName>LenSyncAccounting.Migrations.005_approval_workflow.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\database\migrations\2026-12-14\006_salaries_and_auto_logout.sql">
+      <Link>Resources\Migrations\006_salaries_and_auto_logout.sql</Link>
+      <LogicalName>LenSyncAccounting.Migrations.006_salaries_and_auto_logout.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\database\migrations\2026-12-14\007_credit_terms.sql">
+      <Link>Resources\Migrations\007_credit_terms.sql</Link>
+      <LogicalName>LenSyncAccounting.Migrations.007_credit_terms.sql</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 

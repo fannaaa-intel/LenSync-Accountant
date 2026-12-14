@@ -360,8 +360,8 @@ Module Render
             Case "restoredlg"
                 Dim info As New Collections.Generic.Dictionary(Of String, String) From {
                     {"created_at", Date.Today.AddDays(-1).AddHours(18).ToString("yyyy-MM-dd HH:mm:ss", Globalization.CultureInfo.InvariantCulture)},
-                    {"created_by", "admin"}, {"database", Db.DatabaseName}, {"app_version", AppInfo.Version}, {"attachments", "3"}}
-                Dim dlg As New frmRestoreBackup($"LenSync_{Db.DatabaseName}_{Date.Today.AddDays(-1):yyyyMMdd}_180000.zip", info)
+                    {"created_by", "admin"}, {"database", Db.DatabaseName}, {"app_version", AppInfo.Version}, {"attachments", "3"}, {"schema_version", "6"}}
+                Dim dlg As New frmRestoreBackup($"LenSync_{Db.DatabaseName}_{Date.Today.AddDays(-1):yyyyMMdd}_180000{BackupService.FileExtension}", info)
                 ShowDialogAndCapture(dlg, Sub(h) AddHandler dlg.Shown, h)
             Case "screen"
                 Later(Sub()

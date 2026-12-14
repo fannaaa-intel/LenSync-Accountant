@@ -141,4 +141,5 @@ hide the sidebar button **and** re-check `Session.IsAdmin` when the screen opens
 - Check `docs/SPEC.md` for field lists and buttons of the screen you're building.
 - Any schema change after Phase 1: add `database/migrations/<date>/NNN_description.sql`, update
   schema.sql (and seed.sql if needed), rename their `full_install` folder to the same date, and update `database/README.md`.
+  Also embed it in the .vbproj and list it in `Services/SchemaMigrations.vb` (restoring an older backup runs it).
 - After changing code, build with MSBuild if available and fix errors before finishing.

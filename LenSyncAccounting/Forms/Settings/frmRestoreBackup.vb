@@ -22,11 +22,15 @@ Public Class frmRestoreBackup
         Dim taken As String = v("created_at")
         Dim d As DateTime
         If DateTime.TryParse(taken, Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.None, d) Then taken = Formatters.StudioDateTime(d)
+        ' Backups made before Phase 11.8 have no schema_version.
+        Dim schema As Integer
+        Dim older As Boolean = info IsNot Nothing AndAlso (Not Integer.TryParse(v("schema_version"), schema) OrElse schema < SchemaMigrations.Latest)
         SetHeader("Settings · Backup & Restore", "Restore this backup?",
                   $"{fileName}" & vbCrLf &
                   $"Taken {taken} by {v("created_by")} · database {v("database")} · LenSync {v("app_version")} · {v("attachments")} attachment file(s)." & vbCrLf & vbCrLf &
                   "Everything in the database and the attachments folder is REPLACED by the backup. Records added since then are lost. " &
-                  "A safety backup of the current data is taken first, and everyone is logged out afterwards.")
+                  "A safety backup of the current data is taken first, and everyone is logged out afterwards." &
+                  If(older, vbCrLf & vbCrLf & "This is an older backup: LenSync updates its database to this version if needed.", ""))
         AddField($"Type {BackupService.ConfirmWord} to confirm", txtConfirm, 6)
         SetButtons("Restore", "Cancel")
         TrackInputs(txtConfirm)

@@ -8,15 +8,17 @@ Imports MySql.Data.MySqlClient
 ''' <summary>
 ''' Backup and restore (Settings > Backup &amp; Restore).
 '''
-''' A backup is ONE zip file: database.sql (mysqldump --routines --triggers --single-transaction, no --databases, so
-''' it restores into any database name), attachments/ (the receipt files) and manifest.txt (version, database,
-''' row count per table, triggers, routines). mysqldump / mysql come from studio_settings.mysql_bin_path (XAMPP:
-''' C:\xampp\mysql\bin). The database user and password go into a temporary --defaults-extra-file that is deleted
+''' A backup is ONE .lensync file (a zip inside; backups made before Phase 11.8 are named .zip and restore the same
+''' way, because files are recognised by their content): database.sql (mysqldump --routines --triggers
+''' --single-transaction, no --databases, so it restores into any database name), attachments/ (the receipt files) and
+''' manifest.txt (version, schema version, database, row count per table, triggers, routines).
+''' mysqldump / mysql come from studio_settings.mysql_bin_path (XAMPP: C:\xampp\mysql\bin). The database user and password go into a temporary --defaults-extra-file that is deleted
 ''' straight after: they are never on a command line or in the log.
 '''
 ''' Restore (administrator, typed confirmation): takes a safety backup first, drops and recreates the database,
-''' loads database.sql, checks every table's row count and the triggers against the manifest, puts the attachments
-''' back (the old folder is kept until everything succeeded) and rolls back from the safety backup on any failure.
+''' loads database.sql, checks every table's row count and the triggers against the manifest, runs the migrations
+''' an older backup doesn't have yet (SchemaMigrations), puts the attachments back (the old folder is kept until
+''' everything succeeded) and rolls back from the safety backup on any failure.
 ''' backup_history rows newer than the backup are kept (re-inserted), then the Restore row and an audit row are added.
 '''
 ''' Scheduled backups: frmMain calls RunScheduledIfDue every minute; IsDue is a pure function of the last successful
@@ -29,6 +31,9 @@ Public NotInheritable Class BackupService
 
     Public Const Table As String = "backup_history"
     Public Const ConfirmWord As String = "RESTORE"
+    Public Const FileExtension As String = ".lensync"
+    ''' <summary>File picker: .lensync files; the second choice also shows the .zip backups made before Phase 11.8.</summary>
+    Public Const DialogFilter As String = "LenSync backup (*.lensync)|*.lensync|All LenSync backups (*.lensync, *.zip)|*.lensync;*.zip"
     Private Const DumpEntry As String = "database.sql"
     Private Const ManifestEntry As String = "manifest.txt"
     Private Const AttachmentsEntry As String = "attachments/"
@@ -227,7 +232,7 @@ Public NotInheritable Class BackupService
     End Function
 
     ''' <summary>
-    ''' Dumps the database and attachments into one zip and records it in backup_history (Success or Failed).
+    ''' Dumps the database and attachments into one .lensync file and records it in backup_history (Success or Failed).
     ''' suffix: added to the file name ("before-restore" for the safety backup).
     ''' </summary>
     Private Shared Function RunBackup(trigger As String, performedBy As Integer?, suffix As String) As BackupResult
@@ -235,7 +240,7 @@ Public NotInheritable Class BackupService
         Dim cfg As BackupConfig = ReadConfig()
         Dim folder As String = If(cfg Is Nothing OrElse cfg.Folder.Length = 0, DefaultFolder, cfg.Folder)
         Dim dbName As String = Db.DatabaseName
-        Dim fileName As String = $"{AppInfo.ProductName}_{dbName}_{started:yyyyMMdd_HHmmss}{If(suffix Is Nothing, "", "_" & suffix)}.zip"
+        Dim fileName As String = $"{AppInfo.ProductName}_{dbName}_{started:yyyyMMdd_HHmmss}{If(suffix Is Nothing, "", "_" & suffix)}{FileExtension}"
         Dim zipPath As String = Path.Combine(folder, fileName)
         Dim result As New BackupResult With {.FilePath = zipPath}
         Dim work As String = NewWorkFolder()
@@ -380,6 +385,7 @@ Public NotInheritable Class BackupService
         Dim result As New BackupResult With {.FilePath = zipPath}
         Dim manifest As Manifest
         Dim attachmentsIn As String = Path.Combine(work, "attachments")
+        Dim unpacked As Integer = 0
         Try
             ' 1. Read and unpack the backup.
             Using zip = OpenBackup(zipPath)
@@ -388,6 +394,7 @@ Public NotInheritable Class BackupService
                 For Each e In zip.Entries
                     If e.FullName.StartsWith(AttachmentsEntry, StringComparison.Ordinal) AndAlso e.Name.Length > 0 Then
                         Dim target As String = Path.GetFullPath(Path.Combine(attachmentsIn, e.FullName.Substring(AttachmentsEntry.Length).Replace("/"c, "\"c)))
+                        unpacked += 1
                         If Not target.StartsWith(Path.GetFullPath(attachmentsIn) & "\", StringComparison.OrdinalIgnoreCase) Then
                             Throw New SettingsActionException("The backup contains an attachment path outside its folder; it was not restored.")
                         End If
@@ -395,6 +402,10 @@ Public NotInheritable Class BackupService
                         e.ExtractToFile(target)
                     End If
                 Next
+                Dim listed As String = manifest.Value("attachments", "0")
+                If unpacked.ToString(CultureInfo.InvariantCulture) <> listed Then
+                    Throw New SettingsActionException($"The backup is damaged: it holds {unpacked} of its {listed} attachments. It was not restored.")
+                End If
             End Using
         Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is InvalidDataException OrElse TypeOf ex Is UnauthorizedAccessException
             TryDeleteFolder(work)
@@ -412,13 +423,15 @@ Public NotInheritable Class BackupService
         End If
         Dim keptHistory As List(Of Dictionary(Of String, Object)) = ReadHistoryRows()
 
-        ' 3. Replace the database, check it, put the attachments back.
+        ' 3. Replace the database, check it, bring an older one up to date, put the attachments back.
         Dim root As String = AttachmentService.Root
         Dim oldAttachments As String = Nothing
+        Dim updated As String
         Try
             ReplaceDatabase(mysqlExe, dbName, Path.Combine(work, DumpEntry))
             Dim problem As String = Verify(dbName, manifest)
             If problem IsNot Nothing Then Throw New SettingsActionException("The restored database did not match the backup: " & problem)
+            updated = Migrate(mysqlExe, dbName, work)
 
             If Directory.Exists(root) Then
                 oldAttachments = root.TrimEnd("\"c) & ".before-restore-" & started.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
@@ -439,7 +452,7 @@ Public NotInheritable Class BackupService
         End Try
 
         ' 4. Success: keep the newer history, record the restore, tidy up.
-        TryWriteRestoreRow(zipPath, dbName, True, $"Restored from {Path.GetFileName(zipPath)} (backup of {manifest.Value("created_at")}).",
+        TryWriteRestoreRow(zipPath, dbName, True, $"Restored from {Path.GetFileName(zipPath)} (backup of {manifest.Value("created_at")}).{updated}",
                            me_, meName, started, keptHistory)
         If oldAttachments IsNot Nothing Then TryDeleteFolder(oldAttachments)
         TryDeleteFolder(work)
@@ -448,7 +461,7 @@ Public NotInheritable Class BackupService
         For Each kv In manifest.Rows
             result.RowCounts(kv.Key) = kv.Value
         Next
-        result.Message = $"The database was restored from {Path.GetFileName(zipPath)} (backup of {manifest.Value("created_at")}). " &
+        result.Message = $"The database was restored from {Path.GetFileName(zipPath)} (backup of {manifest.Value("created_at")}).{updated} " &
                          $"A safety backup of the data before the restore was saved as {Path.GetFileName(safety.FilePath)}."
         AppLog.Info(result.Message)
         Return result
@@ -460,8 +473,9 @@ Public NotInheritable Class BackupService
         Try
             zip = ZipFile.OpenRead(zipPath)
         Catch ex As InvalidDataException
-            Throw New SettingsActionException("That file is not a LenSync backup (not a zip file).")
+            Throw New SettingsActionException("That file is not a LenSync backup, or it is damaged.")
         End Try
+        ' By content, not by name: older backups are .zip files with the same contents.
         If zip.GetEntry(DumpEntry) Is Nothing OrElse zip.GetEntry(ManifestEntry) Is Nothing Then
             zip.Dispose()
             Throw New SettingsActionException("That file is not a LenSync backup (database.sql or manifest.txt is missing).")
@@ -473,6 +487,10 @@ Public NotInheritable Class BackupService
         Using r As New StreamReader(zip.GetEntry(ManifestEntry).Open(), Encoding.UTF8)
             Dim m As Manifest = Manifest.Parse(r.ReadToEnd())
             If m.Value("product") <> AppInfo.ProductName Then Throw New SettingsActionException("That file is not a LenSync backup (manifest).")
+            Dim schema As Integer
+            If Integer.TryParse(m.Value("schema_version"), NumberStyles.None, CultureInfo.InvariantCulture, schema) AndAlso schema > SchemaMigrations.Latest Then
+                Throw New SettingsActionException($"This backup was made by a newer LenSync ({m.Value("app_version")}). Update LenSync on this PC first, then restore it.")
+            End If
             Return m
         End Using
     End Function
@@ -502,6 +520,28 @@ Public NotInheritable Class BackupService
             If actual.Value(key, "0") <> expected.Value(key, "0") Then Return $"{key}: {actual.Value(key, "0")} instead of {expected.Value(key, "0")}"
         Next
         Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' Runs the migrations the restored database doesn't have yet, in order, and checks that it is current afterwards.
+    ''' Returns a sentence for the messages and the history ("" when it was already current).
+    ''' </summary>
+    Private Shared Function Migrate(mysqlExe As String, dbName As String, work As String) As String
+        Using conn As New MySqlConnection(ServerConnectionString())
+            conn.Open()
+            Dim todo As List(Of SchemaMigrations.Migration) = SchemaMigrations.Missing(conn, dbName)
+            If todo.Count = 0 Then Return ""
+            For Each m In todo
+                Dim file_ As String = Path.Combine(work, m.FileName)
+                File.WriteAllText(file_, SchemaMigrations.Script(m), New UTF8Encoding(False))
+                AppLog.Info($"Restore: running migration {m.FileName}.")
+                RunTool(mysqlExe, {"--default-character-set=utf8mb4", dbName}, file_)
+            Next
+            Dim left As List(Of SchemaMigrations.Migration) = SchemaMigrations.Missing(conn, dbName)
+            If left.Count > 0 Then Throw New SettingsActionException($"The older database could not be updated (migration {left(0).FileName}).")
+            MySqlConnection.ClearAllPools()
+            Return $" It was from an older version, so its database was updated (migrations {String.Join(", ", todo.Select(Function(m) m.Number.ToString("000", CultureInfo.InvariantCulture)))})."
+        End Using
     End Function
 
     Private Shared Function RollBack(mysqlExe As String, dbName As String, safetyZip As String, root As String, oldAttachments As String, work As String) As String
@@ -696,10 +736,15 @@ Public NotInheritable Class BackupService
                 Dim errTask = p.StandardError.ReadToEndAsync()
                 Dim outTask = p.StandardOutput.ReadToEndAsync()
                 If stdinFile IsNot Nothing Then
-                    Using fs As New FileStream(stdinFile, FileMode.Open, FileAccess.Read)
-                        fs.CopyTo(p.StandardInput.BaseStream)
-                    End Using
-                    p.StandardInput.Close()
+                    Try
+                        Using fs As New FileStream(stdinFile, FileMode.Open, FileAccess.Read)
+                            fs.CopyTo(p.StandardInput.BaseStream)
+                        End Using
+                        p.StandardInput.Close()
+                    Catch ex As IOException
+                        ' mysql stopped at an error and closed its input: report its own message below, not "pipe has been ended".
+                        If Not p.WaitForExit(10000) OrElse p.ExitCode = 0 Then Throw
+                    End Try
                 End If
                 If Not p.WaitForExit(CInt(ProcessTimeout.TotalMilliseconds)) Then
                     Try
@@ -737,6 +782,7 @@ Public NotInheritable Class BackupService
             Using cmd As New MySqlCommand("SELECT VERSION()", conn)
                 m.Values("server_version") = Convert.ToString(cmd.ExecuteScalar())
             End Using
+            m.Values("schema_version") = SchemaMigrations.Version(conn, dbName).ToString(CultureInfo.InvariantCulture)
             Dim tables As New List(Of String)
             Using cmd As New MySqlCommand("SELECT table_name FROM information_schema.tables WHERE table_schema = @db AND table_type = 'BASE TABLE' ORDER BY table_name", conn)
                 cmd.Parameters.AddWithValue("@db", dbName)

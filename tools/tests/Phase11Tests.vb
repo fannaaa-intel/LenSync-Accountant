@@ -14,6 +14,7 @@ Imports MySql.Data.MySqlClient
 ' 11.5 Cancel confirmation (item 4).
 ' 11.6 Revenue vs Expenses report (item 5).
 ' 11.7 Dashboard (S1, items 5, 10, 11, 12).
+' 11.8 Backup and restore (item 16).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -44,6 +45,7 @@ Module Phase11Tests
             StaffEdit(UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
             RevenueVsExpenses(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             DashboardRoles(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
+            BackupFile(UserRepository.GetByUsername("admin"))   ' last: it replaces the whole test database
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -89,7 +91,7 @@ Module Phase11Tests
             Tuple.Create("Add accounting period", CType(Function() New frmAddPeriod(New Date(2030, 1, 1)), Func(Of frmBaseDialog)), "cboYear"),
             Tuple.Create("Add category", CType(Function() New frmCategoryEditor(New CategoryRow With {.Kind = CategoryKind.Revenue}), Func(Of frmBaseDialog)), "txtName"),
             Tuple.Create("Edit category", CType(Function() New frmCategoryEditor(expenseCat), Func(Of frmBaseDialog)), "chkCapitalise"),
-            Tuple.Create("Restore backup", CType(Function() New frmRestoreBackup("x.zip", Nothing), Func(Of frmBaseDialog)), "txtConfirm"),
+            Tuple.Create("Restore backup", CType(Function() New frmRestoreBackup("x.lensync", Nothing), Func(Of frmBaseDialog)), "txtConfirm"),
             Tuple.Create("Reason / note prompt", CType(prompt, Func(Of frmBaseDialog)), "txtValue"),
             Tuple.Create("Add user", CType(Function() New frmUserEditor(UserEditorMode.Add), Func(Of frmBaseDialog)), "cboRole"),
             Tuple.Create("Edit user", CType(Function() New frmUserEditor(UserEditorMode.Edit, staff1.Id), Func(Of frmBaseDialog)), "txtContact"),
@@ -1392,6 +1394,288 @@ Module Phase11Tests
             look()
         End Using
     End Sub
+
+    ''' <summary>
+    ''' Phase 11.8: the .lensync file, the round trip, an old .zip (tools/tests/fixtures/backup_before_migration_005.zip, made by the
+    ''' LenSync of 2026-12-08 from the sample data, with two receipts), and files that must be refused or rolled back.
+    ''' </summary>
+    Private Sub BackupFile(admin As User)
+        Dim work As String = IO.Path.Combine(IO.Path.GetTempPath(), "lensync-phase11-" & Guid.NewGuid().ToString("N").Substring(0, 8))
+        Dim oldRoot As String = AttachmentService.Root
+        Dim repo As String = IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..\..\.."))
+        Try
+            AttachmentService.Root = IO.Path.Combine(work, "attachments")
+            RoundTrip(admin, work, repo)
+        Finally
+            AttachmentService.Root = oldRoot
+            IO.Directory.Delete(work, True)
+        End Try
+    End Sub
+
+    Private Sub RoundTrip(admin As User, work As String, repo As String)
+        Dim folder As String = IO.Path.Combine(work, "backups")
+        Dim receipts As String = IO.Path.Combine(AttachmentService.Root, "receipts", "2026-12")
+        IO.Directory.CreateDirectory(receipts)
+        IO.File.WriteAllBytes(IO.Path.Combine(receipts, "a.png"), {1, 2, 3, 4})
+        IO.File.WriteAllBytes(IO.Path.Combine(receipts, "b ñ.pdf"), {5, 6, 7})
+
+        Section("11.8 A backup is one .lensync file (16)")
+        LogIn(admin)
+        Dim s As StudioSettings = SettingsRepository.GetAll()
+        s.BackupFolder = folder
+        s.MysqlBinPath = If(Environment.GetEnvironmentVariable("MYSQL_BIN"), "C:\xampp\mysql\bin")
+        s.BackupSchedule = "Daily"
+        s.BackupTime = TimeSpan.Zero
+        SettingsRepository.SaveBackupSettings(s)
+        Dim schemaNow As String = SchemaText()
+        Dim data As String = DataText(), totals As String = TotalsText(), files As String = FilesText(AttachmentService.Root)
+        Dim b As BackupResult = BackupService.Backup()
+        Check("Back up now makes exactly one file, and it ends in .lensync",
+              b.Ok AndAlso b.FilePath.EndsWith(".lensync") AndAlso IO.Directory.GetFileSystemEntries(folder).Single() = b.FilePath, b.Message)
+        Dim info As Dictionary(Of String, String) = BackupService.ReadBackupInfo(b.FilePath)
+        Check($"it records the schema version ({info("schema_version")}) and both attachments", info("schema_version") = "7" AndAlso SchemaMigrations.Latest = 7 AndAlso info("attachments") = "2")
+        Dim filters As String() = BackupService.DialogFilter.Split("|"c)
+        Check("file picker: .lensync only; ""All LenSync backups"" is the second choice and adds .zip",
+              filters.Length = 4 AndAlso filters(1) = "*.lensync" AndAlso filters(2).StartsWith("All LenSync backups") AndAlso filters(3) = "*.lensync;*.zip")
+        Using panel As New ucSettingsBackup()
+            Check("Settings > Backup & Restore doesn't say ""zip""", Not AllText(panel).ToLowerInvariant().Contains("zip"), AllText(panel))
+        End Using
+
+        Section("11.8 Round trip: back up, change, restore")
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim method As Integer = Scalar(Of Integer)("SELECT MIN(id) FROM payment_methods WHERE is_active = 1")
+        Dim added As Integer = ExpenseRepository.AddOperating(Expense("P11 after the backup", 4321D, cat, method, "R-118")).Item1
+        ExpenseRepository.Approve({added})
+        IO.File.WriteAllBytes(IO.Path.Combine(receipts, "a.png"), {9, 9})
+        IO.File.Delete(IO.Path.Combine(receipts, "b ñ.pdf"))
+        IO.File.WriteAllBytes(IO.Path.Combine(receipts, "later.png"), {8})
+        Check("after the changes the totals, the data and the attachments differ", TotalsText() <> totals AndAlso DataText() <> data AndAlso FilesText(AttachmentService.Root) <> files)
+        Dim r As BackupResult = BackupService.Restore(b.FilePath, BackupService.ConfirmWord)
+        Check("restore: ok, and no migration was needed", r.Ok AndAlso Not r.Message.Contains("migration"), r.Message)
+        Check("report totals match the backup, month by month", TotalsText() = totals, TotalsText() & " <> " & totals)
+        Check("every row of every table matches (history and audit log get the restore's own rows)", DataText() = data, Differences(data, DataText()))
+        Check("the attachments match, byte for byte", FilesText(AttachmentService.Root) = files, FilesText(AttachmentService.Root))
+        Dim safety As BackupRow = BackupService.ListHistory().First(Function(h) h.FilePath.Contains("_before-restore"))
+        Check("the safety backup is a .lensync file too, and the history has the backup, the safety backup and the restore",
+              safety.FilePath.EndsWith("_before-restore.lensync") AndAlso safety.FileExists AndAlso BackupService.ListHistory().Any(Function(h) h.FilePath = b.FilePath AndAlso h.Operation = "Backup") AndAlso
+              BackupService.ListHistory().Any(Function(h) h.Operation = "Restore" AndAlso h.Status = "Success"))
+        Dim sched As BackupResult = BackupService.RunScheduledIfDue(Date.Today.AddDays(1).AddMinutes(30))
+        Check("a scheduled backup is a .lensync file", sched IsNot Nothing AndAlso sched.Ok AndAlso sched.FilePath.EndsWith(".lensync"), sched?.Message)
+        BackupService.Restore(safety.FilePath, BackupService.ConfirmWord)
+        Check("restoring the safety backup brings the later expense back", Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE expense_name = 'P11 after the backup'") = 1)
+
+        Section("11.8 An old .zip backup (before migrations 005-007)")
+        Dim oldZip As String = IO.Path.Combine(folder, "old.zip")
+        IO.File.Copy(IO.Path.Combine(repo, "tools\tests\fixtures\backup_before_migration_005.zip"), oldZip)
+        Dim oldInfo As Dictionary(Of String, String) = BackupService.ReadBackupInfo(oldZip)
+        Using newDlg As New frmRestoreBackup("new.lensync", info), oldDlg As New frmRestoreBackup("old.zip", oldInfo)
+            Check("the confirmation says when a backup is older", AllText(oldDlg).Contains("older backup") AndAlso Not AllText(newDlg).Contains("older backup"))
+        End Using
+        Dim historyBefore As Integer = BackupService.ListHistory().Count
+        r = BackupService.Restore(oldZip, BackupService.ConfirmWord)
+        Check("it restores, and says migrations 005, 006, 007 ran", r.Ok AndAlso r.Message.Contains("005, 006, 007"), r.Message)
+        Check("the schema is the same as a new install's (columns, keys, checks, views, triggers)", SchemaText() = schemaNow, Differences(schemaNow, SchemaText()))
+        ' Printed by the old LenSync when it made the backup (Revenue | Expenses, cash basis).
+        Dim expected As Decimal()() = {New Decimal() {76650D, 60304D}, New Decimal() {165510D, 71590.67D}, New Decimal() {73500D, 38823.66D}, New Decimal() {9630D, 4690D}}
+        Dim wrong As New List(Of String)
+        For i As Integer = 0 To 3
+            Dim first As New Date(2026, 9 + i, 1)
+            Dim t As PeriodTotals = FinancialService.GetTotals(AccountingMethod.Cash, first, first.AddMonths(1))
+            If t.Revenue <> expected(i)(0) OrElse t.Expenses <> expected(i)(1) Then wrong.Add($"{first:MMMM}: {t.Revenue} | {t.Expenses}")
+        Next
+        Check("report totals September to December 2026 are those the old LenSync showed", wrong.Count = 0, String.Join("; ", wrong))
+        wrong.Clear()
+        For Each kv In oldInfo.Where(Function(x) x.Key.StartsWith("rows.") AndAlso x.Key <> "rows.audit_log" AndAlso x.Key <> "rows.backup_history")
+            Dim n As Long = Scalar(Of Long)($"SELECT COUNT(*) FROM `{kv.Key.Substring(5)}`")
+            If n <> CLng(kv.Value) Then wrong.Add($"{kv.Key} {n} <> {kv.Value}")
+        Next
+        Check("every table has the backup's row count", wrong.Count = 0, String.Join("; ", wrong))
+        Dim unpacked As String = IO.Path.Combine(work, "old")
+        IO.Compression.ZipFile.ExtractToDirectory(oldZip, unpacked)
+        Check("both receipts are back, byte for byte, where their expenses look for them",
+              FilesText(AttachmentService.Root) = FilesText(IO.Path.Combine(unpacked, "attachments")) AndAlso
+              Column("SELECT attachment_path FROM expense_transactions WHERE attachment_path IS NOT NULL").Count = 2 AndAlso
+              Column("SELECT attachment_path FROM expense_transactions WHERE attachment_path IS NOT NULL").All(Function(p) IO.File.Exists(IO.Path.Combine(AttachmentService.Root, p.Replace("/"c, "\"c)))))
+        Check("closed September kept no terms; open months got n/30",
+              Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE expense_date < '2026-10-01' AND credit_terms_days IS NOT NULL") = 0 AndAlso
+              Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE expense_date < '2026-10-01'") > 0 AndAlso
+              Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE expense_date >= '2026-10-01' AND credit_terms_days IS NULL") = 0)
+        Check("account 6040 is Salaries", Scalar(Of String)("SELECT name FROM ledger_accounts WHERE code = '6040'") = "Salaries")
+        Dim entered As LoginResult = AuthService.Login("admin", "Admin@123")
+        Check("log in works, and a trigger still refuses a change to the audit log", entered.Status = LoginStatus.Success AndAlso TriggerRefuses("UPDATE audit_log SET description = 'x' LIMIT 1"), entered.Message)
+        LogIn(admin)
+        Check("the Payables and dashboard data load, and an expense can be added and approved", WorksOnCurrentSchema())
+        Dim history As List(Of BackupRow) = BackupService.ListHistory()
+        Check("the newer history rows were kept, plus the safety backup and the restore with its migrations",
+              history.Count = historyBefore + 2 AndAlso history.Any(Function(h) h.Operation = "Restore" AndAlso h.Message.Contains("005, 006, 007")), $"{historyBefore} -> {history.Count}")
+        s = SettingsRepository.GetAll()      ' the old backup has no backup folder: don't use this PC's real one
+        s.BackupFolder = folder
+        SettingsRepository.SaveBackupSettings(s)
+        b = BackupService.Backup()
+        Check("a new backup of it is a current .lensync file", b.Ok AndAlso BackupService.ReadBackupInfo(b.FilePath)("schema_version") = "7", b.Message)
+
+        Section("11.8 Files that must not be restored")
+        data = DataText()
+        files = FilesText(AttachmentService.Root)
+        Dim count As Integer = IO.Directory.GetFiles(folder).Length
+        Dim text As String = IO.Path.Combine(folder, "notes.lensync")
+        IO.File.WriteAllText(text, "not a backup")
+        Dim other As String = IO.Path.Combine(folder, "other.zip")
+        Using z = IO.Compression.ZipFile.Open(other, IO.Compression.ZipArchiveMode.Create)
+            z.CreateEntry("photo.txt")
+        End Using
+        Dim newer As String = Altered(b.FilePath, IO.Path.Combine(folder, "newer.lensync"), "manifest.txt", Function(x) x.Replace("schema_version=7", "schema_version=8"))
+        Dim damaged As String = IO.Path.Combine(folder, "damaged.lensync")
+        IO.File.Copy(b.FilePath, damaged)
+        Using z = IO.Compression.ZipFile.Open(damaged, IO.Compression.ZipArchiveMode.Update)
+            z.Entries.First(Function(e) e.FullName.StartsWith("attachments/")).Delete()
+        End Using
+        For Each c In {Tuple.Create("a text file named .lensync", text, "not a LenSync backup"), Tuple.Create("some other .zip", other, "not a LenSync backup"),
+                       Tuple.Create("a backup from a newer LenSync", newer, "newer LenSync"), Tuple.Create("a backup with a missing attachment", damaged, "damaged")}
+            Dim file As String = c.Item2
+            Dim said As String = ExpectRefused(Sub() BackupService.Restore(file, BackupService.ConfirmWord))
+            Check($"{c.Item1} is refused", said IsNot Nothing AndAlso said.Contains(c.Item3) AndAlso Not said.ToLowerInvariant().Contains("zip"), said)
+        Next
+        Check("nothing changed, and no safety backup was needed", DataText() = data AndAlso FilesText(AttachmentService.Root) = files AndAlso IO.Directory.GetFiles(folder).Length = count + 4)
+
+        ' Migration 005 stops half way: the column it adds to the third table is already there.
+        Dim broken As String = Altered(oldZip, IO.Path.Combine(folder, "broken.zip"), "database.sql", Function(x) x & vbLf & "ALTER TABLE expense_payments ADD COLUMN is_rejected INT NULL;" & vbLf)
+        Dim failed As String = ExpectRefused(Sub() BackupService.Restore(broken, BackupService.ConfirmWord))
+        Check("a migration that fails: the restore stops and the old data, schema and attachments are put back",
+              failed IsNot Nothing AndAlso failed.Contains("put back") AndAlso DataText() = data AndAlso SchemaText() = schemaNow AndAlso FilesText(AttachmentService.Root) = files,
+              failed & " / " & Differences(data, DataText()) & " / " & Differences(schemaNow, SchemaText()))
+        Check("…and the message has MySQL's own reason", failed IsNot Nothing AndAlso failed.Contains("Duplicate column name 'is_rejected'"), failed)
+        Check("…and the history says it failed", BackupService.ListHistory().Any(Function(h) h.Operation = "Restore" AndAlso h.Status = "Failed"))
+
+        Section("11.8 The migrations in the exe")
+        Dim onDisk As List(Of String) = IO.Directory.GetFiles(IO.Path.Combine(repo, "database\migrations"), "*.sql", IO.SearchOption.AllDirectories).
+            Where(Function(p) CInt(IO.Path.GetFileName(p).Substring(0, 3)) >= 5).OrderBy(Function(p) IO.Path.GetFileName(p)).ToList()
+        Check("every migration from 005 on is listed, in order", onDisk.Select(Function(p) IO.Path.GetFileName(p)).SequenceEqual(SchemaMigrations.All.Select(Function(m) m.FileName)))
+        Check("each embedded script is the file without its USE line, so only the restored database can change",
+              SchemaMigrations.All.All(Function(m)
+                                           Dim lines = IO.File.ReadAllLines(onDisk.First(Function(p) p.EndsWith(m.FileName))).Where(Function(l) Not l.StartsWith("USE ")).Where(Function(l) l.Trim().Length > 0)
+                                           Dim script = SchemaMigrations.Script(m).Replace(vbCr, "").Split({vbLf}, StringSplitOptions.None).Where(Function(l) l.Trim().Length > 0)
+                                           Return lines.SequenceEqual(script) AndAlso Not script.Any(Function(l) l.TrimStart().StartsWith("USE ", StringComparison.OrdinalIgnoreCase))
+                                       End Function))
+    End Sub
+
+    ''' <summary>Copies a backup, with one of its text files changed.</summary>
+    Private Function Altered(source As String, target As String, entry As String, change As Func(Of String, String)) As String
+        IO.File.Copy(source, target)
+        Using z = IO.Compression.ZipFile.Open(target, IO.Compression.ZipArchiveMode.Update)
+            Dim text As String
+            Using r As New IO.StreamReader(z.GetEntry(entry).Open())
+                text = r.ReadToEnd()
+            End Using
+            z.GetEntry(entry).Delete()
+            Using w As New IO.StreamWriter(z.CreateEntry(entry).Open(), New System.Text.UTF8Encoding(False))
+                w.Write(change(text))
+            End Using
+        End Using
+        Return target
+    End Function
+
+    Private Function WorksOnCurrentSchema() As Boolean
+        ExpenseRepository.LoadRows(New ExpenseFilter With {.FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo})
+        Scalar(Of Decimal)("SELECT SUM(overdue_balance) FROM v_invoice_balances")
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim id As Integer = ExpenseRepository.AddOperating(Expense("P11 on the old backup", 10D, cat, Nothing)).Item1
+        ExpenseRepository.Approve({id})
+        Return Scalar(Of Integer)($"SELECT is_verified FROM expense_transactions WHERE id = {id}") = 1
+    End Function
+
+    Private Function TriggerRefuses(sql As String) As Boolean
+        Try
+            Exec(sql)
+            Return False
+        Catch ex As MySqlException When ex.Number = 1644
+            Return True
+        End Try
+    End Function
+
+    ''' <summary>Cash-basis revenue and expenses of this month and the five before it, and what is owed.</summary>
+    Private Function TotalsText() As String
+        Dim month As New Date(Date.Today.Year, Date.Today.Month, 1)
+        Dim parts As New List(Of String)
+        For i As Integer = -5 To 0
+            Dim t As PeriodTotals = FinancialService.GetTotals(AccountingMethod.Cash, month.AddMonths(i), month.AddMonths(i + 1))
+            parts.Add($"{month.AddMonths(i):yyyy-MM} {t.Revenue:0.00} {t.Expenses:0.00} {t.NetIncome:0.00}")
+        Next
+        parts.Add("receivable " & Scalar(Of Decimal)("SELECT SUM(balance) FROM v_invoice_balances").ToString("0.00"))
+        parts.Add("payable " & Scalar(Of Decimal)("SELECT SUM(balance) FROM v_expense_balances").ToString("0.00"))
+        Return String.Join("; ", parts)
+    End Function
+
+    ''' <summary>
+    ''' Every row of every table except the two a restore writes to, one line per table (row count and SHA-256 of all values).
+    ''' Not CHECKSUM TABLE: it isn't reliable for ledger_accounts, which has a virtual column.
+    ''' </summary>
+    Private Function DataText() As String
+        Dim lines As New List(Of String)
+        For Each t In Column("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name")
+            If t = "audit_log" OrElse t = "backup_history" Then Continue For
+            Dim sb As New System.Text.StringBuilder()
+            Dim count As Integer = 0
+            Using conn = Db.GetConnection()
+                Using cmd As New MySqlCommand($"SELECT * FROM `{t}` ORDER BY 1, 2", conn)
+                    Using r = cmd.ExecuteReader()
+                        While r.Read()
+                            count += 1
+                            For i As Integer = 0 To r.FieldCount - 1
+                                Dim v As Object = r.GetValue(i)
+                                sb.Append(r.GetName(i)).Append("="c)
+                                If IsDBNull(v) Then
+                                    sb.Append("NULL")
+                                ElseIf TypeOf v Is Byte() Then
+                                    sb.Append(Convert.ToBase64String(DirectCast(v, Byte())))
+                                ElseIf TypeOf v Is Date Then
+                                    sb.Append(CDate(v).ToString("o"))
+                                Else
+                                    sb.Append("'").Append(Convert.ToString(v, Globalization.CultureInfo.InvariantCulture)).Append("'")
+                                End If
+                                sb.Append(vbTab)
+                            Next
+                            sb.Append(vbLf)
+                        End While
+                    End Using
+                End Using
+            End Using
+            Using sha = System.Security.Cryptography.SHA256.Create()
+                lines.Add($"{t} {count} {Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(sb.ToString())))}")
+            End Using
+        Next
+        Return String.Join(vbLf, lines)
+    End Function
+
+    ''' <summary>Columns (with order, type and default), keys, checks, views, triggers and routines.</summary>
+    Private Function SchemaText() As String
+        Dim lines As New List(Of String)
+        For Each sql In {"SELECT CONCAT_WS(' ', 'column', table_name, ordinal_position, column_name, column_type, is_nullable, COALESCE(column_default, '-'), extra) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position",
+                         "SELECT CONCAT_WS(' ', 'key', table_name, index_name, seq_in_index, column_name, non_unique) FROM information_schema.statistics WHERE table_schema = DATABASE() ORDER BY table_name, index_name, seq_in_index",
+                         "SELECT CONCAT_WS(' ', 'constraint', table_name, constraint_name, constraint_type) FROM information_schema.table_constraints WHERE table_schema = DATABASE() ORDER BY table_name, constraint_name",
+                         "SELECT CONCAT_WS(' ', 'check', table_name, constraint_name, check_clause) FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() ORDER BY table_name, constraint_name",
+                         "SELECT CONCAT_WS(' ', 'view', table_name, MD5(view_definition)) FROM information_schema.views WHERE table_schema = DATABASE() ORDER BY table_name",
+                         "SELECT CONCAT_WS(' ', 'trigger', trigger_name, action_timing, event_manipulation, MD5(REPLACE(action_statement, CHAR(13), ''))) FROM information_schema.triggers WHERE trigger_schema = DATABASE() ORDER BY trigger_name",
+                         "SELECT CONCAT_WS(' ', 'routine', routine_name, MD5(REPLACE(routine_definition, CHAR(13), ''))) FROM information_schema.routines WHERE routine_schema = DATABASE() ORDER BY routine_name"}
+            lines.AddRange(Column(sql))
+        Next
+        Return String.Join(vbLf, lines)
+    End Function
+
+    Private Function Differences(a As String, b As String) As String
+        Dim x = a.Split({vbLf}, StringSplitOptions.None), y = b.Split({vbLf}, StringSplitOptions.None)
+        Return String.Join(" / ", x.Except(y).Select(Function(l) "-" & l).Concat(y.Except(x).Select(Function(l) "+" & l)).Take(12))
+    End Function
+
+    ''' <summary>Every file under a folder with its contents.</summary>
+    Private Function FilesText(root As String) As String
+        Return String.Join("; ", IO.Directory.GetFiles(root, "*", IO.SearchOption.AllDirectories).OrderBy(Function(f) f, StringComparer.Ordinal).
+                                 Select(Function(f) f.Substring(root.TrimEnd("\"c).Length) & "=" & Convert.ToBase64String(IO.File.ReadAllBytes(f))))
+    End Function
+
+    Private Function AllText(c As Control) As String
+        Return c.Text & " " & String.Join(" ", c.Controls.Cast(Of Control)().Select(AddressOf AllText))
+    End Function
 
     Private Function Expense(name As String, amount As Decimal, catId As Integer, methodId As Integer?, Optional ref As String = "") As OperatingExpenseInput
         Return New OperatingExpenseInput With {.ExpenseDate = Date.Today, .ExpenseName = name, .CategoryId = catId, .Amount = amount,

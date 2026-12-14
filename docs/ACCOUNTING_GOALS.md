@@ -275,7 +275,7 @@ adjustment's default date is the expense's date when its period is open, otherwi
   with ClosedXML / PDFsharp (studio header from settings, ₱ formats, totals, header row repeated, friendly
   errors on locked files, audit row per export, Staff refused Journal export). Phase 7: the Income Statement
   to Excel / PDF, audited on its `report_history` id. Sample files: `tools/samples/` (not committed).
-- **Backup / restore: PASS (Phase 9, 2026-12-08).** Phase 9 §9: Back up now writes one zip (database.sql from
+- **Backup / restore: PASS (Phase 9, 2026-12-08).** Phase 9 §9: Back up now writes one file (`.lensync` since Phase 11.8; database.sql from
   mysqldump with triggers and routines, the attachments folder, manifest.txt with every table's row count).
   The dump is loaded with mysql.exe into a **fresh database** (`lensync_accounting_restore_test`): all 30
   tables' row counts match the manifest and the 33 triggers exist. Then data is changed and the backup is

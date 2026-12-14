@@ -2,7 +2,7 @@ Imports System.Globalization
 Imports System.IO
 
 ''' <summary>
-''' Settings > Backup &amp; Restore: back up now (database + attachments in one zip), restore from a file or from the
+''' Settings > Backup &amp; Restore: back up now (database + attachments in one .lensync file), restore from a file or from the
 ''' history (typed RESTORE, safety backup first, everyone logged out afterwards), the backup folder / schedule /
 ''' MySQL tools folder, and the history of backups and restores.
 ''' </summary>
@@ -37,7 +37,7 @@ Public Class ucSettingsBackup
     Public Event RestoreCompleted As EventHandler
 
     Public Sub New()
-        Dim now As SettingsCard = AddCard("Back up now", "One zip with the whole database (triggers included) and the attachments folder.")
+        Dim now As SettingsCard = AddCard("Back up now", "One .lensync file with all of LenSync's records and the attached receipts.")
         lblLast = now.AddHint("Last backup: …", 6)
         lblNext = now.AddHint("Next scheduled backup: …")
         now.AddNotice(ntcNow)
@@ -217,7 +217,7 @@ Public Class ucSettingsBackup
         Dim start As String = If(String.IsNullOrWhiteSpace(_settings?.BackupFolder), BackupService.DefaultFolder, _settings.BackupFolder)
         Using dlg As New OpenFileDialog With {
             .Title = "Restore from a LenSync backup",
-            .Filter = "LenSync backup (*.zip)|*.zip",
+            .Filter = BackupService.DialogFilter,
             .InitialDirectory = If(Directory.Exists(start), start, ""),
             .CheckFileExists = True}
             If dlg.ShowDialog(FindForm()) <> DialogResult.OK Then Return
