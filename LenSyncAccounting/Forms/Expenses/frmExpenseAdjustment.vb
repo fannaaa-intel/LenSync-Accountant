@@ -125,6 +125,7 @@ Public Class frmExpenseAdjustment
             order(i).TabIndex = i
         Next
         OnKindChanged()
+        TrackInputs(swKind, cboCategory, txtAmount, cboAccount, dtpDate, txtReason)
         ResumeLayout(False)
     End Sub
 
@@ -284,6 +285,7 @@ Public Class frmExpenseAdjustment
         dtpDate.SetDate(ExpenseRules.DefaultAdjustmentDate(_state.ExpenseDate, _state.ClosedPeriodName.Length > 0, Date.Today))
         btnCreate.Enabled = True
         UpdatePlan()
+        MarkClean()
         cboCategory.Focus()
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
     End Sub

@@ -96,6 +96,7 @@ Public Class frmRecordPayment
             order(i).TabIndex = i
         Next
         ArrangeControls()
+        TrackInputs(dtpDate, txtAmount, cboMethod, txtReference, txtNotes)
         ResumeLayout(False)
     End Sub
 
@@ -257,6 +258,7 @@ Public Class frmRecordPayment
         End If
         btnSave.Enabled = True
         UpdateReferenceLabel()
+        MarkClean()
         txtAmount.Focus()
         txtAmount.SelectAll()
         RaiseEvent DataLoaded(Me, EventArgs.Empty)

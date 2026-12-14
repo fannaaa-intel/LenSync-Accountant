@@ -8,7 +8,7 @@ Imports MySql.Data.MySqlClient
 ''' expense date, credit terms in days (optional, shown as n/30), due date (date + terms, read-only; typed only when
 ''' the terms are blank), payment method, payment status, receipt / reference no. and a receipt
 ''' attachment (JPG, PNG or PDF up to 10 MB, copied into the attachments folder). Plus "Paid to" and the amount
-''' paid for Partially Paid. Buttons: Cancel, Clear (Reset when editing), Save Expense.
+''' paid for Partially Paid. Buttons: Cancel, Save Expense.
 ''' New expenses start pending, like imports: they count in the totals once the administrator approves them.
 ''' Fixed-size modal; lists load and the save runs off the UI thread.
 ''' </summary>
@@ -57,7 +57,6 @@ Public Class frmAddOperatingExpense
     Private ReadOnly btnOpen As New RoundedButton()
     Private ReadOnly ntcNotice As New NoticeBar()
     Private ReadOnly btnCancel As New RoundedButton()
-    Private ReadOnly btnClear As New RoundedButton()
     Private ReadOnly btnSave As New RoundedButton()
     Private ReadOnly labels As New Dictionary(Of Control, Label)
     Private ReadOnly tips As New ToolTip()
@@ -148,11 +147,8 @@ Public Class frmAddOperatingExpense
 
         ntcNotice.Visible = False
         SetupButton(btnCancel, "Cancel", RoundedButtonStyle.Secondary)
-        SetupButton(btnClear, If(IsEdit, "Reset", "Clear"), RoundedButtonStyle.Ghost)
         SetupButton(btnSave, If(IsEdit, "Save Changes", "Save Expense"), RoundedButtonStyle.Primary)
-        tips.SetToolTip(btnClear, If(IsEdit, "Put back the saved values", "Remove everything entered"))
         AddHandler btnCancel.Click, Sub(s, e) CancelDialog()
-        AddHandler btnClear.Click, Sub(s, e) ClearForm()
         AddHandler btnSave.Click, Sub(s, e) Save()
         btnSave.Enabled = False
 
@@ -171,15 +167,17 @@ Public Class frmAddOperatingExpense
         AddField("Paid To", txtPayee)
         AddField("Description", txtDescription)
         AddField("Receipt Attachment", pnlReceipt)
-        Controls.AddRange(New Control() {ntcNotice, btnCancel, btnClear, btnSave})
+        Controls.AddRange(New Control() {ntcNotice, btnCancel, btnSave})
 
         Dim order As Control() = {dtpDate, txtTerms, dtpDue, txtName, cboCategory, txtAmount, cboStatus, cboMethod, txtPaid, txtRef, txtPayee,
-                                  txtDescription, btnAttach, btnRemove, btnOpen, btnCancel, btnClear, btnSave}
+                                  txtDescription, btnAttach, btnRemove, btnOpen, btnCancel, btnSave}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
         ArrangeControls()
         OnStatusChanged()
+        ' The credit terms are in ExtraInput: the box shows "30" or "n/30" for the same value.
+        TrackInputs(dtpDate, dtpDue, txtName, cboCategory, txtAmount, cboStatus, cboMethod, txtPaid, txtRef, txtPayee, txtDescription)
         ResumeLayout(False)
     End Sub
 
@@ -287,7 +285,7 @@ Public Class frmAddOperatingExpense
 
         Dim btnH As Integer = Dpi(40)
         Dim right As Integer = pad + inner
-        For Each btn In New RoundedButton() {btnSave, btnClear, btnCancel}
+        For Each btn In New RoundedButton() {btnSave, btnCancel}
             Dim bw As Integer = Math.Max(Dpi(104), TextRenderer.MeasureText(btn.Text, btn.Font).Width + Dpi(36))
             btn.Bounds = New Rectangle(right - bw, y, bw, btnH)
             right = btn.Left - Dpi(8)
@@ -372,7 +370,8 @@ Public Class frmAddOperatingExpense
             Return
         End If
         FillLists()
-        If IsEdit Then ShowOriginal() Else ClearForm()
+        If IsEdit Then ShowOriginal() Else ShowBlank()
+        MarkClean()
         btnSave.Enabled = True
         txtName.Focus()
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
@@ -565,12 +564,8 @@ Public Class frmAddOperatingExpense
         pnlReceipt.Invalidate()
     End Sub
 
-    ''' <summary>Clear (Add): empty form, today's date. Reset (Edit): the saved values.</summary>
-    Private Sub ClearForm()
-        If IsEdit Then
-            If _original IsNot Nothing Then ShowOriginal()
-            Return
-        End If
+    ''' <summary>Add: empty form, today's date.</summary>
+    Private Sub ShowBlank()
         txtId.Text = If(_options Is Nothing, "—", _options.NextNumber & "  (next no.)")
         dtpDate.SetDate(Date.Today)
         _typedDue = Nothing
@@ -593,20 +588,17 @@ Public Class frmAddOperatingExpense
         Next
         HideNotice()
         UpdateReceiptButtons()
-        txtName.Focus()
     End Sub
 
-    Private Function IsDirty() As Boolean
-        If _options Is Nothing Then Return False
-        If IsEdit Then Return True   ' cheap: confirm on Cancel only for Add with typed data
-        Return txtName.Text.Trim().Length > 0 OrElse txtTerms.Text.Trim().Length > 0 OrElse txtAmount.Text.Trim().Length > 0 OrElse txtRef.Text.Trim().Length > 0 OrElse
-               txtDescription.Text.Trim().Length > 0 OrElse _attachPath.Length > 0
+    ''' <summary>The credit terms as a number, and the receipt picked or removed.</summary>
+    Protected Overrides Function ExtraInput() As String
+        Dim days As Integer? = Nothing
+        Dim terms As String = If(CreditTerms.TryParse(txtTerms.Text, days), TermsInput(days), txtTerms.Text.Trim())
+        Return String.Join("|", terms, _attachPath, _removeAttachment)
     End Function
 
     Private Sub CancelDialog()
         If _busy Then Return
-        If Not IsEdit AndAlso IsDirty() AndAlso
-           Not frmMessage.Confirm(Me, "Discard this expense?", "Close without saving? What you typed will be lost.", "Discard", "Keep editing") Then Return
         DialogResult = DialogResult.Cancel
         Close()
     End Sub
@@ -710,7 +702,6 @@ Public Class frmAddOperatingExpense
     Private Sub SetBusy(busy As Boolean)
         _busy = busy
         btnSave.Enabled = Not busy
-        btnClear.Enabled = Not busy
         btnCancel.Enabled = Not busy
         btnSave.Text = If(busy, "Saving…", If(IsEdit, "Save Changes", "Save Expense"))
         UseWaitCursor = busy

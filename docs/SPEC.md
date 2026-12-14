@@ -445,7 +445,11 @@ Suggested buttons:
 
 \- Clear – Remove entered information.
 
+_(Client revision 4: removed from this form. See REVISION_4_DECISIONS.md 4.)_
+
 \- Cancel – Close the form without saving.
+
+_(Client revision 4: asks "Are you sure you want to cancel?" when something was typed or changed.)_
 
 **2**. Updated Expense Form Buttons
 

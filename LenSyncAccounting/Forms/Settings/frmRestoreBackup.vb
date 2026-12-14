@@ -29,6 +29,7 @@ Public Class frmRestoreBackup
                   "A safety backup of the current data is taken first, and everyone is logged out afterwards.")
         AddField($"Type {BackupService.ConfirmWord} to confirm", txtConfirm, 6)
         SetButtons("Restore", "Cancel")
+        TrackInputs(txtConfirm)
         btnPrimary.ButtonStyle = RoundedButtonStyle.Danger
     End Sub
 

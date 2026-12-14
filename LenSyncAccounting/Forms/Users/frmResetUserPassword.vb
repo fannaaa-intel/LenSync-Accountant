@@ -40,6 +40,7 @@ Public Class frmResetUserPassword
         SetButtons("Reset password", "Cancel")
         btnPrimary.ButtonStyle = RoundedButtonStyle.Danger
         Generate()
+        TrackInputs(txtPassword)
     End Sub
 
     ''' <summary>The temporary password that was saved (after OK).</summary>

@@ -41,6 +41,7 @@ Public Class frmSignUp
         AddRow(mtrStrength, 8, Function(w) mtrStrength.PreferredHeightFor(w))
         AddPair(chkTerms, lnkTerms, 6)
         SetButtons("Sign up", "Back to login")
+        TrackInputs(txtFullName, txtUsername, txtEmail, txtPassword, txtConfirmPassword, chkTerms)
 
         AddHandler txtPassword.TextChanged, Sub(s, e) mtrStrength.Evaluate(txtPassword.Text, txtUsername.Text.Trim())
         AddHandler txtUsername.TextChanged, Sub(s, e) mtrStrength.Evaluate(txtPassword.Text, txtUsername.Text.Trim())

@@ -99,6 +99,7 @@ Public Class frmForgotPassword
         AddHandler tmrClock.Tick, Sub(s, e) UpdateClock()
 
         ShowStep(ResetStep.Account)
+        TrackInputs(txtAccount, txtCode, txtNewPassword, txtConfirmPassword)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)

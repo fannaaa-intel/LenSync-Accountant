@@ -24,6 +24,7 @@ Public Class frmChangePassword
         AddPair(chkShowPassword, Nothing, 10)
         AddRow(mtrStrength, 10, Function(w) mtrStrength.PreferredHeightFor(w))
         SetButtons("Save password", "Log out")
+        TrackInputs(txtNewPassword, txtConfirmPassword)
 
         AddHandler txtNewPassword.TextChanged, Sub(s, e) mtrStrength.Evaluate(txtNewPassword.Text, _username)
         AddHandler chkShowPassword.CheckedChanged,

@@ -19,6 +19,7 @@ Public Class frmEquipmentThreshold
         AddField("Threshold (₱)", txtThreshold, 6)
         txtThreshold.Text = Formatters.AmountInput(current)
         SetButtons("Save changes", "Cancel")
+        TrackInputs(txtThreshold)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)

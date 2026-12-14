@@ -580,11 +580,14 @@ closed-period triggers refuse updates to those rows).
 - [x] Update the screen names in the CLAUDE.md roles table (2)
 
 ### 11.5 Cancel confirmation
-- [ ] Clear / Reset removed from Add Operating Expense; search and filter Clear buttons stay (4)
-- [ ] Shared "Are you sure you want to cancel?" check, only when something was typed or changed (4)
-- [ ] Asked on Cancel **and** on X, in every input dialog listed in the audit, for both adding and editing (4)
-- [ ] Add Operating Expense checks every field (today it misses category, dates, payment details and payee) (4)
-- [ ] Not asked after a save, or in boxes that are already a question, such as Log out (4)
+- [x] Clear / Reset removed from Add Operating Expense; search and filter Clear buttons stay (4)
+- [x] Shared "Are you sure you want to cancel?" check, only when something was typed or changed (4)
+      _(`frmBaseDialog`: a new input dialog only calls `TrackInputs`, and `MarkClean` after loading)_
+- [x] Asked on Cancel **and** on X, in every input dialog listed in the audit, for both adding and editing (4)
+      _(Esc too)_
+- [x] Add Operating Expense checks every field (today it misses category, dates, payment details and payee) (4)
+- [x] Not asked after a save, or in boxes that are already a question, such as Log out (4)
+      _(nor when an administrator ends the session. Evidence, list of dialogs and manual steps: `docs/TESTS_PHASE11_5.md`)_
 
 ### 11.6 Revenue vs Expenses report
 - [ ] Rules and layout added to REPORT_RULES.md first (5)

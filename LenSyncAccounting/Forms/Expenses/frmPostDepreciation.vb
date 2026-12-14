@@ -90,6 +90,7 @@ Public Class frmPostDepreciation
             order(i).TabIndex = i
         Next
         ArrangeControls()
+        TrackInputs(cboMonth)
         ResumeLayout(False)
     End Sub
 

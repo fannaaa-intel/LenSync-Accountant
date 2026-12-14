@@ -18,6 +18,7 @@ Public Class frmTextPrompt
         SetHeader(caption, title, message)
         AddField(fieldCaption & If(required, "", " (optional)"), txtValue, 6)
         SetButtons(okText, "Cancel")
+        TrackInputs(txtValue)
         If destructive Then btnPrimary.ButtonStyle = RoundedButtonStyle.Danger
     End Sub
 

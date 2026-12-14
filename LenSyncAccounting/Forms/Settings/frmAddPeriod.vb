@@ -18,6 +18,7 @@ Public Class frmAddPeriod
         cboMonth.SelectedIndex = suggested.Month - 1
         AddControlPair("Month", cboMonth, "Year", cboYear)
         SetButtons("Add period", "Cancel")
+        TrackInputs(cboMonth, cboYear)
     End Sub
 
     Protected Overrides Async Sub OnPrimaryClick()

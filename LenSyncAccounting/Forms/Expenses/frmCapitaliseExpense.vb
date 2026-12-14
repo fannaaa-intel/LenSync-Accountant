@@ -104,6 +104,7 @@ Public Class frmCapitaliseExpense
             order(i).TabIndex = i
         Next
         ArrangeControls()
+        TrackInputs(txtName, cboCategory, txtSalvage, txtLife, cboStart, txtNotes)
         ResumeLayout(False)
     End Sub
 
@@ -268,6 +269,7 @@ Public Class frmCapitaliseExpense
         cboStart.SelectedIndex = 1
         txtSalvage.Text = Formatters.AmountInput(0D)
         btnSave.Enabled = True
+        MarkClean()
         txtName.Focus()
         Invalidate()
         RaiseEvent DataLoaded(Me, EventArgs.Empty)

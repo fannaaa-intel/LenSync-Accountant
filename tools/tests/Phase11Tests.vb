@@ -11,6 +11,7 @@ Imports MySql.Data.MySqlClient
 ' 11.2 Settings and small removals (items 3, 6, 7, 8, 9, 13, 14, 15, 17).
 ' 11.3 Credit terms (item 1).
 ' 11.4 Receivables and Payables screens (item 2).
+' 11.5 Cancel confirmation (item 4).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -37,6 +38,7 @@ Module Phase11Tests
             SmallRemovals(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             Terms(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             Outstanding(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
+            CancelQuestion(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -44,6 +46,227 @@ Module Phase11Tests
         Console.WriteLine($"{_passed} passed, {_failed} failed")
         Environment.Exit(_failed)
     End Sub
+
+    Private Const CancelText As String = "Are you sure you want to cancel?"
+    Private Const WM_KEYDOWN As Integer = &H100, WM_SYSCOMMAND As Integer = &H112, SC_CLOSE As Integer = &HF060
+
+    <Runtime.InteropServices.DllImport("user32.dll")>
+    Private Function PostMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As Boolean
+    End Function
+
+    ''' <summary>Phase 11.5: every input dialog, opened modally as in the app and closed with Cancel, X and Esc.</summary>
+    Private Sub CancelQuestion(admin As User, staff1 As User)
+        LogIn(admin)
+        Dim all As List(Of ExpenseRow) = ExpenseRepository.LoadRows(New ExpenseFilter With {.FromDate = RevenueRepository.AllDatesFrom, .ToExclusive = RevenueRepository.AllDatesTo})
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim input As OperatingExpenseInput = Expense("P11 cancel", 300D, cat, Nothing, "R-1")
+        input.TermsDays = 30
+        Dim editId As Integer = ExpenseRepository.AddOperating(input).Item1
+        Dim adjustId As Integer = all.First(Function(r) r.CanAdjust AndAlso ExpenseRepository.GetBookState(r.Id).DraftAdjustments = 0).Id
+        SettingsRepository.SaveEquipmentThreshold(500D)      ' so a sample purchase can be capitalised
+        Dim capId As Integer = all.First(Function(r) FixedAssetRepository.GetCandidate(r.Id).Problem.Length = 0).Id
+        Dim asset As FixedAssetRow = FixedAssetRepository.LoadPage(Date.Today).Assets.First(Function(x) x.IsActive)
+        Dim user As UserRow = UserManagementRepository.GetUser(staff1.Id)
+        Dim policy As PasswordPolicy = _settings.GetPasswordPolicy()
+        Dim expenseCat As CategoryRow = CategoryRepository.List(CategoryKind.Expense).First()
+        Dim prompt = Function() CType(Activator.CreateInstance(GetType(frmTextPrompt), BindingFlags.Instance Or BindingFlags.NonPublic, Nothing,
+                                      New Object() {"Test", "Reject", "Why?", "Reason", "", "Reject", True, True}, Nothing), frmBaseDialog)
+
+        Dim dialogs As New List(Of Tuple(Of String, Func(Of frmBaseDialog), String)) From {
+            Tuple.Create("Add Operating Expense", CType(Function() New frmAddOperatingExpense(), Func(Of frmBaseDialog)), "cboCategory"),
+            Tuple.Create("Edit Operating Expense", CType(Function() New frmAddOperatingExpense(editId), Func(Of frmBaseDialog)), "txtPayee"),
+            Tuple.Create("Record payment", CType(Function() New frmRecordPayment(editId), Func(Of frmBaseDialog)), "txtNotes"),
+            Tuple.Create("Adjust expense", CType(Function() New frmExpenseAdjustment(adjustId), Func(Of frmBaseDialog)), "txtReason"),
+            Tuple.Create("Capitalise", CType(Function() New frmCapitaliseExpense(capId), Func(Of frmBaseDialog)), "txtLife"),
+            Tuple.Create("Dispose of an asset", CType(Function() New frmDisposeAsset(asset), Func(Of frmBaseDialog)), "txtReason"),
+            Tuple.Create("Post depreciation", CType(Function() New frmPostDepreciation(), Func(Of frmBaseDialog)), "cboMonth"),
+            Tuple.Create("Capitalisation threshold", CType(Function() New frmEquipmentThreshold(10000D), Func(Of frmBaseDialog)), "txtThreshold"),
+            Tuple.Create("Add accounting period", CType(Function() New frmAddPeriod(New Date(2030, 1, 1)), Func(Of frmBaseDialog)), "cboYear"),
+            Tuple.Create("Add category", CType(Function() New frmCategoryEditor(New CategoryRow With {.Kind = CategoryKind.Revenue}), Func(Of frmBaseDialog)), "txtName"),
+            Tuple.Create("Edit category", CType(Function() New frmCategoryEditor(expenseCat), Func(Of frmBaseDialog)), "chkCapitalise"),
+            Tuple.Create("Restore backup", CType(Function() New frmRestoreBackup("x.zip", Nothing), Func(Of frmBaseDialog)), "txtConfirm"),
+            Tuple.Create("Reason / note prompt", CType(prompt, Func(Of frmBaseDialog)), "txtValue"),
+            Tuple.Create("Add user", CType(Function() New frmUserEditor(UserEditorMode.Add), Func(Of frmBaseDialog)), "cboRole"),
+            Tuple.Create("Edit user", CType(Function() New frmUserEditor(UserEditorMode.Edit, staff1.Id), Func(Of frmBaseDialog)), "txtContact"),
+            Tuple.Create("Reset password", CType(Function() New frmResetUserPassword(user), Func(Of frmBaseDialog)), "txtPassword"),
+            Tuple.Create("Sign up", CType(Function() New frmSignUp(policy), Func(Of frmBaseDialog)), "chkTerms"),
+            Tuple.Create("Forgot password", CType(Function() New frmForgotPassword("staff1", policy), Func(Of frmBaseDialog)), "txtAccount"),
+            Tuple.Create("Set a new password", CType(Function() New frmChangePassword("staff1", policy), Func(Of frmBaseDialog)), "txtConfirmPassword")}
+
+        Section("11.5 Cancel, X and Esc on every input dialog (4)")
+        For Each d In dialogs
+            Dim problems As New List(Of String)
+            For Each how In {"Cancel", "X", "Esc"}
+                Dim way As String = how
+                Dim clean As ModalRun = RunModal(d.Item2.Invoke(), False, Sub(dlg) CloseBy(dlg, way))
+                If clean.Questions.Count <> 0 OrElse clean.Result <> DialogResult.Cancel Then problems.Add($"{way}, unchanged: {clean}")
+                Dim kept As Boolean = False
+                Dim dirty As ModalRun = RunModal(d.Item2.Invoke(), True,
+                    Sub(dlg) Change(Member(dlg, d.Item3)),
+                    Sub(dlg) CloseBy(dlg, way),
+                    Sub(dlg)
+                        kept = dlg.Visible AndAlso dlg.IsDirty
+                        CloseBy(dlg, way)
+                    End Sub)
+                If Not kept OrElse dirty.Result <> DialogResult.Cancel OrElse dirty.Questions.Count <> 2 OrElse dirty.Questions.Any(Function(q) q <> CancelText & " Yes/No") Then
+                    problems.Add($"{way}, changed: kept={kept} {dirty}")
+                End If
+            Next
+            Check($"{d.Item1}: unchanged closes at once; changed asks, No keeps it open, Yes closes it", problems.Count = 0, String.Join("; ", problems))
+        Next
+
+        Dim neverAsk As Type() = {GetType(frmMessage), GetType(frmBusy), GetType(frmCardDialog), GetType(frmExpenseDetails), GetType(frmRevenueDetails),
+                                  GetType(frmFixedAssetDetails), GetType(frmReportHistory), GetType(frmReportLineDetails)}
+        Dim covered As New HashSet(Of Type)(neverAsk)
+        For Each d In dialogs
+            Using dlg As frmBaseDialog = d.Item2.Invoke()
+                covered.Add(dlg.GetType())
+            End Using
+        Next
+        Dim missing As String = String.Join(", ", GetType(frmBaseDialog).Assembly.GetTypes().Where(Function(x) x.IsSubclassOf(GetType(frmBaseDialog)) AndAlso Not covered.Contains(x)).Select(Function(x) x.Name))
+        Check("no dialog was left out of this list", missing = "", missing)
+        Dim view As ModalRun = RunModal(New frmUserEditor(UserEditorMode.View, staff1.Id), False, Sub(dlg) CloseBy(dlg, "Cancel"))
+        Check("View user: never asks", view.Questions.Count = 0, view.ToString())
+
+        Section("11.5 Saving and an ended session don't ask (4)")
+        Dim saved As ModalRun = RunModal(prompt(), False, Sub(dlg) CType(Member(dlg, "txtValue"), RoundedTextBox).Text = "because", Sub(dlg) dlg.AcceptButton.PerformClick())
+        Check("a reason prompt, OK", saved.Questions.Count = 0 AndAlso saved.Result = DialogResult.OK, saved.ToString())
+        saved = RunModal(New frmAddOperatingExpense(editId), False, Sub(dlg) CType(Member(dlg, "txtPayee"), RoundedTextBox).Text = "Saved payee",
+                         Sub(dlg) CType(Member(dlg, "btnSave"), Button).PerformClick())
+        Check("Edit Operating Expense, Save Changes", saved.Questions.Count = 0 AndAlso saved.Result = DialogResult.OK AndAlso ExpenseRepository.GetDetail(editId).SupplierName = "Saved payee", saved.ToString())
+        saved = RunModal(New frmCategoryEditor(New CategoryRow With {.Kind = CategoryKind.Revenue}), False, Sub(dlg) CType(Member(dlg, "txtName"), RoundedTextBox).Text = "P11 Drone",
+                         Sub(dlg) dlg.AcceptButton.PerformClick())
+        Check("Add category, saved", saved.Questions.Count = 0 AndAlso saved.Result = DialogResult.OK, saved.ToString())
+        Dim ended As ModalRun = RunModal(New frmSignUp(policy), False, Sub(dlg) Change(Member(dlg, "txtEmail")), Sub(dlg) dlg.CloseWithoutAsking())
+        Check("changed, then the administrator ends the session: closes without asking", ended.Questions.Count = 0 AndAlso ended.Result = DialogResult.Cancel, ended.ToString())
+        ended = RunModal(New frmSignUp(policy), False, Sub(dlg) Change(Member(dlg, "txtEmail")), Sub(dlg) CloseBy(dlg, "Cancel"), endSessionDuringQuestion:=True)
+        Check("…also while the question is on screen", ended.Questions.Count = 1 AndAlso ended.Result = DialogResult.Cancel AndAlso Not ended.TimedOut, ended.ToString())
+
+        Section("11.5 Add Operating Expense checks every field (4)")
+        For Each edit In {False, True}
+            Dim loaded As Boolean = False
+            Using dlg As New frmAddOperatingExpense(If(edit, editId, CType(Nothing, Integer?))) With {.StartPosition = FormStartPosition.Manual, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
+                AddHandler dlg.DataLoaded, Sub() loaded = True
+                dlg.Show()
+                PumpUntil(Function() loaded)
+                Dim mode As String = If(edit, "Edit", "Add")
+                Check($"{mode}: no Clear or Reset button; nothing changed after loading", Not AllControls(dlg).Any(Function(c) c.Text = "Clear" OrElse c.Text = "Reset") AndAlso Not dlg.IsDirty)
+                Dim missed As New List(Of String)
+                For Each name In {"dtpDate", "txtTerms", "dtpDue", "txtName", "cboCategory", "txtAmount", "cboStatus", "cboMethod", "txtPaid", "txtRef", "txtPayee", "txtDescription"}
+                    Dim undo As Action = Change(Member(dlg, name))
+                    If Not dlg.IsDirty Then missed.Add(name & " not noticed")
+                    undo()
+                    If dlg.IsDirty Then missed.Add(name & " still changed after putting it back")
+                Next
+                Dim path As FieldInfo = GetType(frmAddOperatingExpense).GetField("_attachPath", BindingFlags.Instance Or BindingFlags.NonPublic)
+                path.SetValue(dlg, "C:\receipt.jpg")
+                If Not dlg.IsDirty Then missed.Add("receipt not noticed")
+                path.SetValue(dlg, "")
+                Check($"{mode}: every field and the receipt; putting the value back = not changed", missed.Count = 0, String.Join(", ", missed))
+                If edit Then
+                    Dim terms As RoundedTextBox = CType(Member(dlg, "txtTerms"), RoundedTextBox)
+                    Dim before As String = terms.Text
+                    terms.Text = "30"
+                    Check("Edit: only clicking into Credit Terms (n/30 shown as 30) isn't a change", before = "n/30" AndAlso Not dlg.IsDirty)
+                End If
+            End Using
+        Next
+
+        Section("11.5 Clear stays on search and filters (4)")
+        For Each screen In New Control() {New ucRevenue(Nothing, "T"), New ucExpenses(Nothing, "T"), New ucJournalEntries(), New ucFinancialReports()}
+            Check($"{screen.GetType().Name} still has Clear", AllControls(screen).OfType(Of RoundedButton)().Any(Function(b) b.Text = "Clear"))
+            screen.Dispose()
+        Next
+    End Sub
+
+    ''' <summary>Changes a field as a user would; returns the undo.</summary>
+    Private Function Change(field As Object) As Action
+        If TypeOf field Is RoundedDropDown Then
+            Dim c As RoundedDropDown = CType(field, RoundedDropDown)
+            Dim old As Integer = c.SelectedIndex
+            c.SelectedIndex = If(old + 1 < c.Items.Length, old + 1, old - 1)
+            Return Sub() c.SelectedIndex = old
+        End If
+        If TypeOf field Is RoundedDatePicker Then
+            Dim d As RoundedDatePicker = CType(field, RoundedDatePicker)
+            Dim old As Date = d.Value
+            Dim wasEmpty As Boolean = d.IsEmpty
+            d.SetDate(old.AddDays(1))
+            Return Sub() d.SetDate(old, wasEmpty)
+        End If
+        If TypeOf field Is CheckBox Then
+            Dim k As CheckBox = CType(field, CheckBox)
+            k.Checked = Not k.Checked
+            Return Sub() k.Checked = Not k.Checked
+        End If
+        Dim t As RoundedTextBox = CType(field, RoundedTextBox)
+        Dim text As String = t.Text
+        t.Text = text & "7"
+        Return Sub() t.Text = text
+    End Function
+
+    Private Sub CloseBy(dlg As frmBaseDialog, how As String)
+        Select Case how
+            Case "X" : PostMessage(dlg.Handle, WM_SYSCOMMAND, New IntPtr(SC_CLOSE), IntPtr.Zero)
+            Case "Esc" : PostMessage(AllControls(dlg).OfType(Of Button)().First(Function(b) b.Visible).Handle, WM_KEYDOWN, New IntPtr(CInt(Keys.Escape)), New IntPtr(&H10001))
+            Case Else
+                Dim f As FieldInfo = If(dlg.GetType().GetField("btnCancel", BindingFlags.Instance Or BindingFlags.NonPublic), GetType(frmCardDialog).GetField("btnSecondary", BindingFlags.Instance Or BindingFlags.NonPublic))
+                CType(f.GetValue(dlg), Button).PerformClick()
+        End Select
+    End Sub
+
+    Private Class ModalRun
+        Public Result As DialogResult
+        Public TimedOut As Boolean
+        Public ReadOnly Questions As New List(Of String)
+        Public Overrides Function ToString() As String
+            Return $"result={Result} questions=[{String.Join(" | ", Questions)}]{If(TimedOut, " TIMED OUT", "")}"
+        End Function
+    End Class
+
+    ''' <summary>
+    ''' Shows a dialog with ShowDialog and runs one step per timer tick once it has loaded. A question is answered No the
+    ''' first time when noFirst, and Yes after that.
+    ''' </summary>
+    Private Function RunModal(dlg As frmBaseDialog, noFirst As Boolean, step1 As Action(Of frmBaseDialog), Optional step2 As Action(Of frmBaseDialog) = Nothing,
+                              Optional step3 As Action(Of frmBaseDialog) = Nothing, Optional endSessionDuringQuestion As Boolean = False) As ModalRun
+        Dim run As New ModalRun()
+        Dim steps As New Queue(Of Action(Of frmBaseDialog))({step1, step2, step3}.Where(Function(s) s IsNot Nothing))
+        Dim loadedEvent As EventInfo = dlg.GetType().GetEvent("DataLoaded")
+        Dim ready As Boolean = loadedEvent Is Nothing
+        Dim onLoaded As EventHandler = Sub() ready = True
+        If loadedEvent IsNot Nothing Then loadedEvent.AddEventHandler(dlg, onLoaded)
+        Dim started As DateTime = DateTime.Now
+        dlg.StartPosition = FormStartPosition.Manual
+        dlg.Location = New Point(-6000, -6000)
+        dlg.ShowInTaskbar = False
+        Using t As New Timer With {.Interval = 30}
+            AddHandler t.Tick,
+                Sub()
+                    Dim box As frmMessage = Application.OpenForms.OfType(Of frmMessage)().FirstOrDefault(Function(f) f.Visible)
+                    If box IsNot Nothing Then
+                        Dim yes As Button = CType(box.AcceptButton, Button), no As Button = CType(box.CancelButton, Button)
+                        run.Questions.Add(AllControls(box).OfType(Of Label)().First(Function(l) l.Name = "lblMessage").Text & " " & yes.Text & "/" & no.Text)
+                        If endSessionDuringQuestion Then
+                            dlg.CloseWithoutAsking()
+                            no.PerformClick()
+                        Else
+                            Call If(noFirst AndAlso run.Questions.Count = 1, no, yes).PerformClick()
+                        End If
+                    ElseIf (DateTime.Now - started).TotalSeconds > 15 Then
+                        run.TimedOut = True
+                        dlg.CloseWithoutAsking()
+                    ElseIf ready AndAlso dlg.Visible AndAlso steps.Count > 0 Then
+                        steps.Dequeue()(dlg)
+                    End If
+                End Sub
+            t.Start()
+            run.Result = dlg.ShowDialog()
+            t.Stop()
+        End Using
+        dlg.Dispose()
+        Return run
+    End Function
 
     ''' <summary>Phase 11.4.</summary>
     Private Sub Outstanding(admin As User, staff1 As User)

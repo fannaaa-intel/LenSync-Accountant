@@ -302,6 +302,7 @@ Public Class frmDisposeAsset
         AddHandler btnOk.Click, Sub(s, e) Save()
         Controls.AddRange(New Control() {lblTitle, lblSub, lblDate, dtpDate, lblReason, txtReason, ntcNotice, btnCancel, btnOk})
         Arrange()
+        TrackInputs(dtpDate, txtReason)
         ResumeLayout(False)
     End Sub
 

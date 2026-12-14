@@ -343,7 +343,9 @@ Public Class frmMain
         If state Is Nothing OrElse IsDisposed OrElse _loggingOut OrElse Not state.MustLogOut(role) Then Return
         AppLog.Info($"Session {sid} was ended or the account was changed by an administrator: logging out.")
         For Each f As Form In Application.OpenForms.Cast(Of Form)().ToList()
-            If f IsNot Me AndAlso f.Modal Then f.Close()
+            If f Is Me OrElse Not f.Modal Then Continue For
+            Dim dlg As frmBaseDialog = TryCast(f, frmBaseDialog)
+            If dlg IsNot Nothing Then dlg.CloseWithoutAsking() Else f.Close()
         Next
         BeginInvoke(New Action(Sub() FinishLogout(LogoutKind.EndedByAdmin)))
     End Sub

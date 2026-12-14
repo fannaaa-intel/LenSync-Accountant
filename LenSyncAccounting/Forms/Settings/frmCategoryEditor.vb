@@ -39,6 +39,7 @@ Public Class frmCategoryEditor
         txtName.Text = row.Name
         txtDescription.Text = row.Description
         SetButtons(If(_isNew, "Add category", "Save changes"), "Cancel")
+        TrackInputs(txtName, txtDescription, cboApplies, cboGroup, chkCapitalise)
     End Sub
 
     Protected Overrides Sub OnShown(e As EventArgs)

@@ -71,6 +71,7 @@ Public Class frmUserEditor
         AddRow(mtrStrength, 6, Function(w) mtrStrength.PreferredHeightFor(w))
         _generateRow = AddPair(lnkGenerate, Nothing, 8)
         ApplyMode()
+        TrackInputs(txtFullName, txtUsername, txtEmail, txtContact, cboRole, cboStatus, txtPassword)
     End Sub
 
     ''' <summary>Opens the editor (administrators only). Returns True when something was saved (reload the list).</summary>
@@ -139,6 +140,7 @@ Public Class frmUserEditor
             cboRole.SelectedIndex = Array.IndexOf(UserRules.Roles, UserRoles.Staff)
             cboStatus.SelectedIndex = 0
             GeneratePassword()
+            MarkClean()
             txtFullName.Focus()
             RaiseEvent DataLoaded(Me, EventArgs.Empty)
         Else
@@ -175,6 +177,7 @@ Public Class frmUserEditor
                 cboRole.Enabled = False
                 cboStatus.Enabled = False
             End If
+            MarkClean()
             If _mode = UserEditorMode.Edit Then txtFullName.Focus() Else btnSecondary.Focus()
         End If
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
@@ -227,6 +230,7 @@ Public Class frmUserEditor
             HideNotice()
             FillFields()
             ApplyMode()
+            MarkClean()
             If _user.Id = Session.CurrentUser.Id Then
                 cboRole.Enabled = False
                 cboStatus.Enabled = False
