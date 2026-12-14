@@ -25,7 +25,8 @@ Public Class StudioSettings
     Public Property TimeFormat As String = SettingsRules.DefaultTimeFormat
     Public Property SetupCompleted As Boolean
 
-    ' Accounting
+    ' Accounting. The method and the tax fields have no screen since Phase 11.2: reports always use Cash, and nothing
+    ' reads the tax fields yet. The fiscal year is in Settings > General, the threshold in Fixed Assets.
     ''' <summary>"Cash" or "Accrual" (see ReportRules).</summary>
     Public Property AccountingMethod As String = "Cash"
     Public Property FiscalYearStartMonth As Integer = 1
@@ -41,7 +42,6 @@ Public Class StudioSettings
     Public Property PasswordRequireNumber As Boolean = True
     Public Property PasswordRequireSymbol As Boolean
     Public Property MaxFailedLogins As Integer = 5
-    Public Property AutoLogoutMinutes As Integer = 15
     Public Property OtpExpiryMinutes As Integer = 10
 
     ' Notifications (dashboard "Needs attention" rows)

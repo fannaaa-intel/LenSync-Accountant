@@ -304,12 +304,12 @@ Public Class SettingsPanelBase
 
     ''' <summary>
     ''' Runs work off the UI thread. Returns Nothing when it worked, otherwise the message to show (refusals as written,
-    ''' database errors through Db.FriendlyMessage).
+    ''' database errors through Db.FriendlyMessage). quiet = no wait cursor (automatic refreshes).
     ''' </summary>
-    Protected Async Function Run(work As Action) As Task(Of String)
+    Protected Async Function Run(work As Action, Optional quiet As Boolean = False) As Task(Of String)
         If _busy Then Return "Please wait: the previous action is still running."
         _busy = True
-        UseWaitCursor = True
+        If Not quiet Then UseWaitCursor = True
         Dim failure As String = Nothing
         Try
             Await Task.Run(work)
@@ -323,7 +323,7 @@ Public Class SettingsPanelBase
             failure = ex.Message
         Finally
             _busy = False
-            If Not IsDisposed Then UseWaitCursor = False
+            If Not IsDisposed AndAlso Not quiet Then UseWaitCursor = False
         End Try
         Return failure
     End Function
@@ -353,6 +353,32 @@ Public Class SettingsPanelBase
     Protected Shared Function NewDropDown(items As String()) As RoundedDropDown
         Return New RoundedDropDown With {.Items = items, .SelectedIndex = If(items.Length > 0, 0, -1)}
     End Function
+
+    Protected Shared Sub SetupGrid(g As ThemedGrid, empty As String)
+        g.EmptyText = empty
+        g.BackgroundColor = UiTheme.White
+    End Sub
+
+    ''' <summary>Header + up to maxRows rows (at least 2), so the card doesn't need its own scrolling for short lists.</summary>
+    Protected Shared Function GridHeight(g As ThemedGrid, maxRows As Integer) As Integer
+        Dim rows As Integer = Math.Max(2, Math.Min(maxRows, g.Rows.Count))
+        Return g.ColumnHeadersHeight + g.RowTemplate.Height * rows + UiHelper.Dpi(2)
+    End Function
+
+    ''' <summary>Draws a grid's "status" column as a pill (Active / Inactive, Open / Closed).</summary>
+    Protected Shared Sub PaintStatusPill(sender As Object, e As DataGridViewCellPaintingEventArgs)
+        Dim g As ThemedGrid = DirectCast(sender, ThemedGrid)
+        If e.RowIndex < 0 OrElse g.Columns(e.ColumnIndex).Name <> "status" Then Return
+        Dim text As String = Convert.ToString(e.Value)
+        Dim colors As Tuple(Of Color, Color)
+        Select Case text
+            Case "Active", "Open" : colors = Tuple.Create(UiTheme.SuccessSoft, UiTheme.Success)
+            Case "Closed" : colors = Tuple.Create(UiTheme.LightGold, UiTheme.DarkGold)
+            Case Else : colors = Tuple.Create(UiTheme.PageBackground, UiTheme.TextMuted)
+        End Select
+        ThemedGrid.PaintPillCell(e, text, colors.Item1, colors.Item2)
+        e.Handled = True
+    End Sub
 
     Protected Overrides Sub OnLayout(e As LayoutEventArgs)
         If pnlPage Is Nothing OrElse _cards Is Nothing Then

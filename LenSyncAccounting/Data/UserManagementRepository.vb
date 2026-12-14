@@ -140,15 +140,19 @@ Public NotInheritable Class UserManagementRepository
         Return list
     End Function
 
-    ''' <summary>The activity log (audit_log), newest first: by user, action, date range and free text.</summary>
+    ''' <summary>The activity log (audit_log), newest first: by user, type (Add / Edit / Delete / Other), action, date range and free text.</summary>
     Public Shared Function SearchAudit(filter As AuditFilter) As AuditSearchResult
         RequireAdmin("view the activity log")
+        Dim grouped As New List(Of String)
+        If Not String.IsNullOrEmpty(filter.Group) AndAlso filter.Group <> AuditGroups.All Then grouped = AuditGroups.ActionsFor(filter.Group)
+        Dim groupSql As String = If(grouped.Count = 0, "", "  AND action " & If(filter.Group = AuditGroups.Other, "NOT IN (", "IN (") &
+                                    String.Join(", ", grouped.Select(Function(a, i) "@g" & i)) & ") ")
         Dim sql As String =
             "SELECT id, created_at, user_id, COALESCE(username, '') AS username, action, COALESCE(table_name, '') AS table_name, " &
             "       record_id, COALESCE(description, '') AS description, COALESCE(old_values, '') AS old_values, " &
             "       COALESCE(new_values, '') AS new_values, COALESCE(machine_name, '') AS machine_name " &
             "FROM audit_log WHERE created_at >= @from AND created_at < @to " &
-            "  AND (@u = '' OR username = @u) AND (@a = '' OR action = @a) " &
+            "  AND (@u = '' OR username = @u) AND (@a = '' OR action = @a) " & groupSql &
             "  AND (@q = '' OR description LIKE @like OR table_name LIKE @like OR CAST(record_id AS CHAR) = @q) " &
             "ORDER BY created_at DESC, id DESC LIMIT @lim"
         Dim result As New AuditSearchResult()
@@ -159,6 +163,9 @@ Public NotInheritable Class UserManagementRepository
                 cmd.Parameters.AddWithValue("@to", filter.ToExclusive)
                 cmd.Parameters.AddWithValue("@u", If(filter.Username, ""))
                 cmd.Parameters.AddWithValue("@a", If(filter.Action, ""))
+                For i As Integer = 0 To grouped.Count - 1
+                    cmd.Parameters.AddWithValue("@g" & i, grouped(i))
+                Next
                 Dim q As String = If(filter.Search, "").Trim()
                 cmd.Parameters.AddWithValue("@q", q)
                 cmd.Parameters.AddWithValue("@like", LikePattern(q))

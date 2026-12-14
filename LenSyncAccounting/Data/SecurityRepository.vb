@@ -16,6 +16,7 @@ Public NotInheritable Class SecurityRepository
         Public Const FailedLogin As String = "Failed Login"
         Public Const Locked As String = "Locked"
         Public Const Blocked As String = "Blocked"
+        ''' <summary>Old rows only: automatic logout was removed in Phase 11.2.</summary>
         Public Const AutoLogout As String = "Auto Logout"
         Public Const SessionEnded As String = "Session Ended"
     End Class
@@ -25,6 +26,7 @@ Public NotInheritable Class SecurityRepository
         Private Sub New()
         End Sub
         Public Const Logout As String = "Logout"
+        ''' <summary>Old rows only: automatic logout was removed in Phase 11.2.</summary>
         Public Const AutoLogout As String = "Auto Logout"
         Public Const EndedByAdmin As String = "Ended by Admin"
         Public Const AppClosed As String = "App Closed"

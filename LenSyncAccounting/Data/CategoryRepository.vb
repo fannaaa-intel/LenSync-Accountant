@@ -2,7 +2,7 @@ Imports System.Globalization
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Revenue and expense categories (Settings > Accounting). Categories are data, not code: each one has its own
+''' Revenue and expense categories (Settings > Categories). Categories are data, not code: each one has its own
 ''' ledger account (revenue 4xxx, cost of services 5xxx, operating expense 6xxx), which is what the Income
 ''' Statement groups by. Adding a category creates that account; deactivating hides the category from new
 ''' records but keeps its history in the reports. Administrators only, every change audited.

@@ -34,7 +34,7 @@ Public NotInheritable Class Icons
     Public Const Lock As String = ChrW(&HE72E)          ' Password fields
     Public Const View As String = ChrW(&HE890)          ' Show password
     Public Const Hide As String = ChrW(&HED1A)          ' Hide password
-    Public Const Camera As String = ChrW(&HE722)        ' Studio placeholder when there is no logo
+    Public Const Equipment As String = ChrW(&HE7B8)     ' Package: fixed assets
     Public Const More As String = ChrW(&HE712)          ' Ellipsis: overflow menus
     Public Const Download As String = ChrW(&HE896)      ' Export
     Public Const Print As String = ChrW(&HE749)
@@ -47,7 +47,6 @@ Public NotInheritable Class Icons
     Public Const Save As String = ChrW(&HE74E)          ' Backup
     Public Const Info As String = ChrW(&HE946)          ' System information
     Public Const History As String = ChrW(&HE81C)       ' Audit trail
-    Public Const Calculator As String = ChrW(&HE8EF)    ' Settings > Accounting
     Public Const Folder As String = ChrW(&HE8B7)        ' Browse for a folder
     Public Const Edit As String = ChrW(&HE70F)
     Public Const Upload As String = ChrW(&HE898)        ' Upload a logo

@@ -1,24 +1,24 @@
 ﻿Imports System.IO
 
 ''' <summary>
-''' Settings > System Info: the LenSync version, .NET, the database connection, the last backup, how email is sent,
-''' the attachments and backup folders, the studio and the current date/time in the studio's format; then About
-''' and Help. Refresh re-checks everything.
+''' Settings > System Information: the database connection, the last backup, how email is sent, the attachments and
+''' backup folders, the studio and the current date/time in the studio's format; then About (with the version) and
+''' Help. It checks again by itself each time it is shown and every minute while it stays open, off the UI thread.
 ''' </summary>
 Public Class ucSettingsSystem
     Inherits SettingsPanelBase
 
     Private ReadOnly fields As New DetailFieldColumns With {.BackColor = UiTheme.White}
-    Private ReadOnly btnRefresh As RoundedButton = NewButton("Refresh", RoundedButtonStyle.Secondary, Icons.Refresh)
+    ''' <summary>Runs only while the section is visible.</summary>
+    Private ReadOnly tmrRefresh As New Timer With {.Interval = 60000}
     Private ReadOnly ntc As New NoticeBar()
     Private _db As DbTestResult
 
     Public Sub New()
-        Dim info As SettingsCard = AddCard("System information", "What this copy of LenSync runs on. Useful when asking for help.")
+        Dim info As SettingsCard = AddCard("System information", "Checked when you open this page and every minute while it is open.")
         info.AddFull(fields, Function(w) fields.PreferredHeightFor(w), 10)
         info.AddNotice(ntc)
-        info.AddButtons(False, btnRefresh)
-        AddHandler btnRefresh.Click, Sub(s, e) LoadData()
+        AddHandler tmrRefresh.Tick, Sub(s, e) LoadData()
 
         Dim about As SettingsCard = AddCard("About " & AppInfo.ProductName, AppInfo.ProductTitle & " · version " & AppInfo.Version)
         about.AddHint(AppInfo.ProductName & " keeps the books of a photo studio: income from the Billing System, purchases from the " &
@@ -26,36 +26,13 @@ Public Class ucSettingsSystem
                       "Any studio can use it: its name, logo and details come from Settings > General.")
 
         Dim help As SettingsCard = AddCard("Help", "Where to look first.")
-        help.AddHint("• Can't connect to the database: start MySQL in the XAMPP Control Panel, then click Refresh." & vbCrLf &
+        help.AddHint("• Can't connect to the database: start MySQL in the XAMPP Control Panel. This page checks again every minute." & vbCrLf &
                      "• Password-reset codes not arriving: Settings > Email, then Send test email." & vbCrLf &
                      "• Backups failing: Settings > Backup & Restore, check the MySQL tools folder (C:\xampp\mysql\bin for XAMPP)." & vbCrLf &
-                     "• A month can't be changed: it is closed. Reopen it in Settings > Accounting (with a reason)." & vbCrLf &
+                     "• A month can't be changed: it is closed. Reopen it in Settings > Accounting Periods (with a reason)." & vbCrLf &
                      "• Who changed what: Settings > Audit Trail.")
     End Sub
 
-    ''' <summary>
-    ''' The Windows edition, release and build from the registry, e.g. "Windows 11 Pro 24H2 (build 26200)".
-    ''' Environment.OSVersion reports Windows 8 (6.2) to apps without a compatibility manifest, and the registry's
-    ''' ProductName still says "Windows 10" on Windows 11, so builds from 22000 up are relabelled.
-    ''' </summary>
-    Friend Shared Function WindowsVersion() As String
-        Try
-            Using key As Microsoft.Win32.RegistryKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion")
-                If key Is Nothing Then Return Environment.OSVersion.VersionString
-                Dim product As String = CStr(If(key.GetValue("ProductName"), "Windows"))
-                Dim release As String = CStr(If(key.GetValue("DisplayVersion"), If(key.GetValue("ReleaseId"), "")))
-                Dim buildText As String = CStr(If(key.GetValue("CurrentBuild"), ""))
-                Dim build As Integer
-                If Integer.TryParse(buildText, build) AndAlso build >= 22000 Then product = product.Replace("Windows 10", "Windows 11")
-                Dim text As String = product
-                If release.Length > 0 Then text &= " " & release
-                If buildText.Length > 0 Then text &= $" (build {buildText})"
-                Return text
-            End Using
-        Catch ex As Exception
-            Return Environment.OSVersion.VersionString
-        End Try
-    End Function
     ''' <summary>The last database check (tests).</summary>
     Public ReadOnly Property DatabaseCheck As DbTestResult
         Get
@@ -63,9 +40,21 @@ Public Class ucSettingsSystem
         End Get
     End Property
 
+    ''' <summary>Shown again after another section: check now, then every minute. Hidden: stop checking.</summary>
+    Protected Overrides Sub OnVisibleChanged(e As EventArgs)
+        MyBase.OnVisibleChanged(e)
+        If tmrRefresh Is Nothing OrElse IsDisposed OrElse Disposing OrElse Not IsAllowed Then Return
+        tmrRefresh.Enabled = Visible
+        If Visible AndAlso Loaded Then LoadData()   ' the first load comes from OnLoad
+    End Sub
+
+    Protected Overrides Sub Dispose(disposing As Boolean)
+        If disposing Then tmrRefresh.Dispose()
+        MyBase.Dispose(disposing)
+    End Sub
+
     Public Overrides Async Sub LoadData()
-        HideNotice(ntc)
-        btnRefresh.Spinning = True
+        If IsBusy Then Return   ' the previous check is still waiting for the database
         Dim check As DbTestResult = Nothing
         Dim s As StudioSettings = Nothing
         Dim last As DateTime? = Nothing
@@ -78,31 +67,23 @@ Public Class ucSettingsSystem
                                                   EmailService.Invalidate()
                                                   email = EmailService.Describe()
                                               End If
-                                          End Sub)
+                                          End Sub, quiet:=Loaded)
         If IsDisposed Then Return
-        btnRefresh.Spinning = False
         _db = check
-        If failure IsNot Nothing Then Notify(ntc, MessageKind.Error, failure)
+        If failure IsNot Nothing Then Notify(ntc, MessageKind.Error, failure) Else HideNotice(ntc)
         If s IsNot Nothing Then
             s.Logo?.Dispose()
             s.Logo = Nothing
         End If
 
-        Dim app As New List(Of DetailField) From {
-            DetailField.Heading("Application"),
-            New DetailField("Product", AppInfo.ProductTitle),
-            New DetailField("Version", AppInfo.Version),
-            New DetailField(".NET", Environment.Version.ToString() & If(Environment.Is64BitProcess, " (64-bit)", " (32-bit)")),
-            New DetailField("Windows", WindowsVersion()),
-            New DetailField("Computer", Environment.MachineName),
+        Dim database As New List(Of DetailField) From {
             DetailField.Heading("Database")}
         If check Is Nothing Then
-            app.Add(New DetailField("Status", "Not checked", UiTheme.Danger))
+            database.Add(New DetailField("Status", "Not checked", UiTheme.Danger))
         Else
-            app.Add(New DetailField("Server", If(check.ServerDisplay.Length = 0, "—", check.ServerDisplay)))
-            app.Add(New DetailField("Database", If(check.DatabaseName.Length = 0, Db.DatabaseName, check.DatabaseName)))
-            app.Add(New DetailField("Version", If(check.ServerVersion.Length = 0, "—", check.ServerVersion)))
-            app.Add(New DetailField("Status", If(check.Success, "Connected", check.Message), If(check.Success, UiTheme.Success, UiTheme.Danger), wrap:=True))
+            database.Add(New DetailField("Server", If(check.ServerDisplay.Length = 0, "—", check.ServerDisplay)))
+            database.Add(New DetailField("Database", If(check.DatabaseName.Length = 0, Db.DatabaseName, check.DatabaseName)))
+            database.Add(New DetailField("Status", If(check.Success, "Connected", check.Message), If(check.Success, UiTheme.Success, UiTheme.Danger), wrap:=True))
         End If
 
         Dim backupFolder As String = If(s Is Nothing OrElse String.IsNullOrWhiteSpace(s.BackupFolder), BackupService.DefaultFolder, s.BackupFolder)
@@ -119,7 +100,7 @@ Public Class ucSettingsSystem
             New DetailField("Attachments", AttachmentService.Root, wrap:=True)}
         If Not Directory.Exists(backupFolder) Then studio.Add(New DetailField("", "The backup folder doesn't exist yet: it is created by the first backup.", UiTheme.TextMuted, wrap:=True))
 
-        fields.SetColumns(New List(Of List(Of DetailField)) From {app, studio})
+        fields.SetColumns(New List(Of List(Of DetailField)) From {database, studio})
         MarkLoaded()
     End Sub
 

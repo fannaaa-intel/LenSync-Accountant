@@ -305,6 +305,9 @@
     <Compile Include="Forms\Expenses\frmCapitaliseExpense.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\Expenses\frmEquipmentThreshold.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\Expenses\frmPostDepreciation.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -339,7 +342,10 @@
     <Compile Include="Forms\Settings\ucSettingsGeneral.vb">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Include="Forms\Settings\ucSettingsAccounting.vb">
+    <Compile Include="Forms\Settings\ucSettingsCategories.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Settings\ucSettingsPeriods.vb">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="Forms\Settings\ucSettingsAccess.vb">
@@ -388,7 +394,6 @@
     <Compile Include="Helpers\ReportPeriods.vb" />
     <Compile Include="Helpers\Icons.vb" />
     <Compile Include="Helpers\NativeMethods.vb" />
-    <Compile Include="Helpers\IdleWatcher.vb" />
     <Compile Include="Helpers\Session.vb" />
     <Compile Include="Helpers\UiHelper.vb" />
     <Compile Include="Helpers\UiTheme.vb" />

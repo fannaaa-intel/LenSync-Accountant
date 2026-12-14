@@ -111,7 +111,7 @@ Public NotInheritable Class FixedAssetRepository
         Return AuditService.GetHistory(FixedAssetRules.Table, id)
     End Function
 
-    ''' <summary>capitalisation_threshold from Settings (₱10,000 when missing).</summary>
+    ''' <summary>capitalisation_threshold, set in Fixed Assets > Threshold (₱10,000 when missing).</summary>
     Private Shared Function LoadThreshold(conn As MySqlConnection, tx As MySqlTransaction) As Decimal
         Using cmd As New MySqlCommand("SELECT capitalisation_threshold FROM studio_settings WHERE id = 1", conn, tx)
             Dim v As Object = cmd.ExecuteScalar()
@@ -279,7 +279,7 @@ Public NotInheritable Class FixedAssetRepository
         If duplicate Then Return $"{c.TransactionNo} is flagged as a likely duplicate; it can't be capitalised."
         If Not verified Then Return $"{c.TransactionNo} isn't approved yet. Approve it first; only expenses in the books can be capitalised."
         If Not categoryCanCapitalise Then
-            Return $"{c.CategoryName} expenses can't be capitalised. Only categories marked ""can be capitalised"" in Settings (such as Equipment) can."
+            Return $"{c.CategoryName} expenses can't be capitalised. Only categories marked ""can be capitalised"" in Settings > Categories (such as Equipment) can."
         End If
         If c.Cost < c.Threshold Then
             Return $"{c.TransactionNo} costs {Formatters.Peso(c.Cost)}, below the capitalisation threshold of {Formatters.Peso(c.Threshold)} (Settings). Smaller items stay expenses."

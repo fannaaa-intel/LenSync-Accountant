@@ -54,7 +54,7 @@ Namespace My
             End Get
         End Property
 
-        '''<summary>Login screen "Remember me": the last username only (never the password).</summary>
+        '''<summary>No longer used ("Remember me" was removed in Phase 11.2). Kept so frmLogin can clear a username saved earlier.</summary>
         <Global.System.Configuration.UserScopedSettingAttribute(),  _
          Global.System.Diagnostics.DebuggerNonUserCodeAttribute(),  _
          Global.System.Configuration.DefaultSettingValueAttribute("")>  _

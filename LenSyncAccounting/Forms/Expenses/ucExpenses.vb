@@ -237,7 +237,7 @@ Public Class ucExpenses
         SetupButton(btnJournal, "Journal Entries", RoundedButtonStyle.Secondary, "Administrator: post, reverse or void adjustment entries")
         btnJournal.IconGlyph = Icons.Journal
         SetupButton(btnAssets, "Fixed Assets", RoundedButtonStyle.Secondary, "Administrator: capitalised equipment and monthly depreciation")
-        btnAssets.IconGlyph = Icons.Camera
+        btnAssets.IconGlyph = Icons.Equipment
         SetupButton(btnExport, "Export", RoundedButtonStyle.Secondary, "Export or print the list")
         btnExport.IconGlyph = Icons.Download
         btnExport.ShowChevron = True
@@ -428,7 +428,7 @@ Public Class ucExpenses
         ThemedMenu.AddSeparator(mnuActions)
         mnuEdit = ThemedMenu.AddItem(mnuActions, "Edit…", Icons.Document, Sub() EditSelected())
         mnuAdjust = ThemedMenu.AddItem(mnuActions, "Adjust…", Icons.Journal, Sub() AdjustSelected())
-        mnuCapitalise = ThemedMenu.AddItem(mnuActions, "Capitalise as fixed asset…", Icons.Camera, Sub() CapitaliseSelected())
+        mnuCapitalise = ThemedMenu.AddItem(mnuActions, "Capitalise as fixed asset…", Icons.Equipment, Sub() CapitaliseSelected())
         mnuDelete = ThemedMenu.AddItem(mnuActions, "Delete…", Icons.Clear, Sub() DeleteSelected(), danger:=True)
         For Each m In New ToolStripMenuItem() {mnuAdjust, mnuCapitalise, mnuDelete}
             m.Available = _isAdmin
@@ -1347,7 +1347,7 @@ Public Class ucExpenses
             If result.NewSuppliers > 0 Then text &= " " & Formatters.Count(result.NewSuppliers, "new supplier", "new suppliers") & " added."
             If result.UnknownCategories > 0 Then
                 text &= " " & Formatters.Count(result.UnknownCategories, "purchase was", "purchases were") &
-                        " filed under Other Operating Expenses (category not set up in Settings)."
+                        " filed under Other Operating Expenses (category not set up in Settings > Categories)."
             End If
             If result.Errors.Count > 0 Then text &= " Problems: " & String.Join(" ", result.Errors.Take(3))
             Dim kind As MessageKind = If(result.Failed > 0 OrElse result.Errors.Count > 0, MessageKind.Warning,

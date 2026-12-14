@@ -117,7 +117,7 @@ INSERT INTO ledger_accounts (code, name, account_type, description, is_system, s
 ('6010', 'Electricity',                   'Operating Expense', 'Electric bill',                               1, 310),
 ('6020', 'Water',                         'Operating Expense', 'Water bill',                                  1, 320),
 ('6030', 'Internet',                      'Operating Expense', 'Internet subscription',                       1, 330),
-('6040', 'Salaries and Wages',            'Operating Expense', 'Employee compensation',                       1, 340),
+('6040', 'Salaries',                      'Operating Expense', 'Employee compensation',                       1, 340),
 ('6050', 'Transportation',                'Operating Expense', 'Delivery and travel',                         1, 350),
 ('6060', 'Equipment Maintenance',         'Operating Expense', 'Camera repair and equipment servicing',       1, 360),
 ('6070', 'Marketing and Advertising',     'Operating Expense', 'Ads and promotional materials',               1, 370),
@@ -149,7 +149,7 @@ FROM (SELECT 'Equipment' AS name, 'Cameras, lenses, tripods, lighting equipment'
       UNION ALL SELECT 'Electricity',               'Electric bill',                             'Operating', '6010', 5
       UNION ALL SELECT 'Water',                     'Water bill',                                'Operating', '6020', 6
       UNION ALL SELECT 'Internet',                  'Internet subscription',                     'Operating', '6030', 7
-      UNION ALL SELECT 'Salaries and Wages',        'Employee compensation',                     'Operating', '6040', 8
+      UNION ALL SELECT 'Salaries',                  'Employee compensation',                     'Operating', '6040', 8
       UNION ALL SELECT 'Transportation',            'Delivery and travel expenses',              'Operating', '6050', 9
       UNION ALL SELECT 'Equipment Maintenance',     'Camera repair and equipment servicing',     'Operating', '6060', 10
       UNION ALL SELECT 'Marketing and Advertising', 'Advertisements and promotional materials',  'Operating', '6070', 11
@@ -509,14 +509,14 @@ INSERT INTO tmp_operating (months_ago, day_no, expense_name, category, payee, am
 (2, 12, 'Water bill',                'Water',              'Water district',         455.00, 'Cash',          'Paid',   455.00, 26,   'staff1', 'OR-W-2',    NULL),
 (1, 12, 'Water bill',                'Water',              'Water district',         438.00, 'Cash',          'Paid',   438.00, 26,   'staff1', 'OR-W-3',    NULL),
 (0, 12, 'Water bill',                'Water',              'Water district',         445.00, 'Cash',          'Paid',   445.00, 26,   'staff1', 'OR-W-4',    NULL),
-(3, 15, 'Staff salaries, 1st half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(3, 0,  'Staff salaries, 2nd half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(2, 15, 'Staff salaries, 1st half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(2, 0,  'Staff salaries, 2nd half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(1, 15, 'Staff salaries, 1st half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(1, 0,  'Staff salaries, 2nd half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(0, 15, 'Staff salaries, 1st half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
-(0, 0,  'Staff salaries, 2nd half',  'Salaries and Wages', NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(3, 15, 'Staff salaries, 1st half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(3, 0,  'Staff salaries, 2nd half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(2, 15, 'Staff salaries, 1st half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(2, 0,  'Staff salaries, 2nd half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(1, 15, 'Staff salaries, 1st half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(1, 0,  'Staff salaries, 2nd half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(0, 15, 'Staff salaries, 1st half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
+(0, 0,  'Staff salaries, 2nd half',  'Salaries',           NULL,                   12500.00, 'Cash',          'Paid', 12500.00, NULL, 'admin',  NULL,        '2 staff, semi-monthly'),
 (3, 18, 'Fuel and delivery trips',   'Transportation',     NULL,                     650.00, 'Cash',          'Paid',   650.00, NULL, 'staff2', NULL,        'Client deliveries and on-site shoots'),
 (2, 18, 'Fuel and delivery trips',   'Transportation',     NULL,                     820.00, 'Cash',          'Paid',   820.00, NULL, 'staff2', NULL,        'Client deliveries and on-site shoots'),
 (1, 18, 'Fuel and delivery trips',   'Transportation',     NULL,                     740.00, 'Cash',          'Paid',   740.00, NULL, 'staff2', NULL,        'Client deliveries and on-site shoots'),

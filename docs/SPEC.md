@@ -12,6 +12,8 @@
 
 **Remember Me** Remembers the username on the device for easier login.
 
+_(Client revision 4: removed. See REVISION_4_DECISIONS.md 17.)_
+
 **Forgot Password** Allows users to recover or reset their forgotten password through a secure process.
 
 **Login Button** Validates the user’s credentials and grants access to the system.
@@ -348,7 +350,9 @@ Expense Category Examples
 
 **Rent** Studio rental payments
 
-**Salaries and Wages** Employee compensation
+**Salaries** Employee compensation
+
+_(Client revision 4: renamed from "Salaries and Wages". See REVISION_4_DECISIONS.md 3.)_
 
 **Maintenance** Camera repair and equipment servicing
 
@@ -477,7 +481,7 @@ You can use the following categories in the Add Operating Expense form:
 
 \- Internet
 
-\- Salaries and Wages
+\- Salaries
 
 \- Transportation
 
@@ -699,6 +703,8 @@ Allows the administrator to customize basic system information.
 
 Manages the accounting rules and preferences used in recording and generating financial reports.
 
+_(Client revision 4: split into the Settings sections Categories and Accounting Periods. The fiscal year is in General, the equipment threshold in Fixed Assets; the accounting method and tax settings are hidden. See REVISION_4_DECISIONS.md 7.)_
+
 - **Accounting Method** – Choose cash basis or accrual basis.
 
 - **Fiscal Year** – Set the beginning and ending dates of the accounting year.
@@ -728,6 +734,8 @@ Controls who can access specific accounting features.
 - Set password requirements.
 
 - Configure automatic logout after inactivity.
+
+_(Client revision 4: automatic logout removed. See REVISION_4_DECISIONS.md 13.)_
 
 ## 4. Notification Settings
 
@@ -773,7 +781,7 @@ Monitors activities performed by users inside the Accounting System.
 
 - Show the date and time of each activity.
 
-- Search and filter activity logs by user, activity, and date.
+- Search and filter activity logs by user, type (Add, Edit, Delete, Other), activity, and date.
 
 - Export or print activity logs.
 

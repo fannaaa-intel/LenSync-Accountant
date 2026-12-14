@@ -3,7 +3,7 @@
 -- database/schema.sql : creates every table, view, function and trigger.
 --
 -- RE-RUNNABLE: drops and recreates all LenSync objects, so ALL DATA IN THEM IS LOST.
--- Run order: schema.sql, then seed.sql. Includes migrations 001-005.
+-- Run order: schema.sql, then seed.sql. Includes migrations 001-006.
 -- Target: XAMPP MariaDB 10.4+ (also MySQL 8). InnoDB, utf8mb4.
 --
 -- Rules the database enforces by itself (the app checks them too):
@@ -235,7 +235,7 @@ CREATE TABLE studio_settings (
     password_require_number     TINYINT(1)    NOT NULL DEFAULT 1,
     password_require_symbol     TINYINT(1)    NOT NULL DEFAULT 0,
     max_failed_logins           TINYINT       NOT NULL DEFAULT 5,
-    auto_logout_minutes         SMALLINT      NOT NULL DEFAULT 15, -- 0 = never
+    auto_logout_minutes         SMALLINT      NOT NULL DEFAULT 0, -- not used since Phase 11.2 (kept so old backups restore)
     otp_expiry_minutes          TINYINT       NOT NULL DEFAULT 10,
     -- Email (forgot-password OTP). The password is encrypted by the app (Windows DPAPI).
     smtp_host                   VARCHAR(150)  NULL DEFAULT 'smtp.gmail.com',

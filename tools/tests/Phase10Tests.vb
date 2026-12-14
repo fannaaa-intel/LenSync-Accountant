@@ -601,7 +601,7 @@ Module Phase10Tests
         Dim saves As New List(Of String)
         Dim saveBad As New List(Of String)
         Dim sections As New Dictionary(Of SettingsSection, String) From {
-            {SettingsSection.General, "Save"}, {SettingsSection.UserAccess, "Save"}, {SettingsSection.Accounting, "SaveSettings"},
+            {SettingsSection.General, "Save"}, {SettingsSection.UserAccess, "Save"},
             {SettingsSection.Notifications, "Save"}, {SettingsSection.Email, "Save"}, {SettingsSection.Backup, "SaveSettings"}}
         For Each kv In sections
             Dim r As String = SaveOffline($"Settings > {SettingsRules.SectionTitle(kv.Key)}",

@@ -361,7 +361,7 @@ Public NotInheritable Class IntegrationService
                 cmd.Parameters.AddWithValue("@n", FallbackCategory)
                 Dim id As Object = cmd.ExecuteScalar()
                 If id Is Nothing OrElse IsDBNull(id) Then
-                    Throw New InvalidOperationException("There are no revenue categories. Add one in Settings before importing.")
+                    Throw New InvalidOperationException("There are no revenue categories. Add one in Settings > Categories before importing.")
                 End If
                 l.FallbackCategoryId = Convert.ToInt32(id)
             End Using
@@ -630,7 +630,7 @@ Public NotInheritable Class IntegrationService
                 cmd.Parameters.AddWithValue("@n", FallbackExpenseCategory)
                 Dim id As Object = cmd.ExecuteScalar()
                 If id Is Nothing OrElse IsDBNull(id) Then
-                    Throw New InvalidOperationException("There are no expense categories. Add one in Settings before importing.")
+                    Throw New InvalidOperationException("There are no expense categories. Add one in Settings > Categories before importing.")
                 End If
                 l.FallbackCategoryId = Convert.ToInt32(id)
             End Using

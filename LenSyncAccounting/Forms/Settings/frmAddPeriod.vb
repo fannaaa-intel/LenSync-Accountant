@@ -1,4 +1,4 @@
-''' <summary>Add an accounting period: one calendar month (Settings > Accounting).</summary>
+''' <summary>Add an accounting period: one calendar month (Settings > Accounting Periods).</summary>
 Public Class frmAddPeriod
     Inherits frmCardDialog
 
@@ -10,7 +10,7 @@ Public Class frmAddPeriod
 
     Public Sub New(suggested As Date)
         ContentWidth96 = 400
-        SetHeader("Settings · Accounting", "Add accounting period",
+        SetHeader("Settings · Accounting Periods", "Add accounting period",
                   "Periods are calendar months. Transactions dated in a period can be changed until the period is closed.")
         _years = Enumerable.Range(suggested.Year - 3, 7).ToArray()
         cboYear.Items = _years.Select(Function(y) y.ToString(Globalization.CultureInfo.InvariantCulture)).ToArray()

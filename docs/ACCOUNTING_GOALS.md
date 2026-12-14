@@ -234,7 +234,7 @@ adjustment's default date is the expense's date when its period is open, otherwi
 - Database: `fn_period_is_closed` + `trg_revenue_*`, `trg_expense_*`, `trg_journal_*` refuse insert / update
   for everyone, including direct SQL.
 - **Re-opening (Phase 9, 2026-12-08): controlled.** Only the administrator closes and re-opens periods
-  (Settings > Accounting, `PeriodRepository`). Periods close in order and only after their last day;
+  (Settings > Accounting Periods, `PeriodRepository`). Periods close in order and only after their last day;
   re-opening needs a reason (at least 5 characters), goes latest-closed first, records `reopened_by`,
   `reopened_at` and `reopen_reason` on the row and writes a "Reopen Period" audit row. The database enforces
   the same rules for direct SQL: `trg_periods_bu` refuses Closed → Open without who / when / why, or while a

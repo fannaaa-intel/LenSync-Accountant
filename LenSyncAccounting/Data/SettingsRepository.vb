@@ -19,7 +19,7 @@ Public NotInheritable Class SettingsRepository
         "       s.currency_code, s.currency_symbol, s.date_format, s.time_format, s.setup_completed, " &
         "       s.accounting_method, s.fiscal_year_start_month, s.fiscal_year_start_day, s.tax_enabled, s.tax_type, s.tax_rate, s.capitalisation_threshold, " &
         "       s.password_min_length, s.password_require_uppercase, s.password_require_number, s.password_require_symbol, " &
-        "       s.max_failed_logins, s.auto_logout_minutes, s.otp_expiry_minutes, " &
+        "       s.max_failed_logins, s.otp_expiry_minutes, " &
         "       s.notify_customer_balances, s.notify_supplier_payables, s.notify_unverified, s.notify_duplicates, " &
         "       s.smtp_host, s.smtp_port, s.smtp_use_ssl, s.smtp_username, s.smtp_from_name, s.smtp_from_email, " &
         "       (s.smtp_password_protected IS NOT NULL AND s.smtp_password_protected <> '') AS smtp_password_set, " &
@@ -68,7 +68,6 @@ Public NotInheritable Class SettingsRepository
                         .PasswordRequireNumber = Convert.ToBoolean(r("password_require_number")),
                         .PasswordRequireSymbol = Convert.ToBoolean(r("password_require_symbol")),
                         .MaxFailedLogins = Convert.ToInt32(r("max_failed_logins")),
-                        .AutoLogoutMinutes = Convert.ToInt32(r("auto_logout_minutes")),
                         .OtpExpiryMinutes = Convert.ToInt32(r("otp_expiry_minutes")),
                         .NotifyCustomerBalances = Convert.ToBoolean(r("notify_customer_balances")),
                         .NotifySupplierPayables = Convert.ToBoolean(r("notify_supplier_payables")),
@@ -157,7 +156,7 @@ Public NotInheritable Class SettingsRepository
 
     ''' <summary>
     ''' Settings > General. logoChanged: True when the administrator picked a new logo (s.LogoBytes) or removed it
-    ''' (s.LogoBytes = Nothing). Also marks the first-run setup as completed. Returns the number of fields changed.
+    ''' (s.LogoBytes = Nothing). Includes the fiscal year start. Also marks the first-run setup as completed. Returns the number of fields changed.
     ''' </summary>
     Public Shared Function SaveGeneral(s As StudioSettings, logoChanged As Boolean) As Integer
         SettingsGuard.RequireAdmin("change the studio details")
@@ -173,6 +172,8 @@ Public NotInheritable Class SettingsRepository
             Opt("tin", s.Tin),
             New SettingValue("date_format", s.DateFormat),
             New SettingValue("time_format", s.TimeFormat),
+            New SettingValue("fiscal_year_start_month", s.FiscalYearStartMonth),
+            New SettingValue("fiscal_year_start_day", s.FiscalYearStartDay),
             New SettingValue("setup_completed", True) With {.Silent = True}}
         If logoChanged Then
             Dim bytes As Byte() = If(s.LogoBytes IsNot Nothing AndAlso s.LogoBytes.Length > 0, s.LogoBytes, Nothing)
@@ -183,21 +184,15 @@ Public NotInheritable Class SettingsRepository
         Return SaveGroup("General", cols)
     End Function
 
-    ''' <summary>Settings > Accounting: method, fiscal year start, tax, capitalisation threshold.</summary>
-    Public Shared Function SaveAccounting(s As StudioSettings) As Integer
-        SettingsGuard.RequireAdmin("change the accounting settings")
-        Fail(SettingsRules.AccountingProblem(s))
-        Return SaveGroup("Accounting", New List(Of SettingValue) From {
-            New SettingValue("accounting_method", s.AccountingMethod),
-            New SettingValue("fiscal_year_start_month", s.FiscalYearStartMonth),
-            New SettingValue("fiscal_year_start_day", s.FiscalYearStartDay),
-            New SettingValue("tax_enabled", s.TaxEnabled),
-            Opt("tax_type", s.TaxType),
-            New SettingValue("tax_rate", s.TaxRate),
-            New SettingValue("capitalisation_threshold", s.CapitalisationThreshold)})
+    ''' <summary>Fixed Assets > Threshold: equipment at or above this amount can be capitalised.</summary>
+    Public Shared Function SaveEquipmentThreshold(threshold As Decimal) As Integer
+        SettingsGuard.RequireAdmin("change the capitalisation threshold")
+        Fail(SettingsRules.ThresholdProblem(threshold))
+        Return SaveGroup("Equipment threshold", New List(Of SettingValue) From {
+            New SettingValue("capitalisation_threshold", threshold)}, "Fixed Assets")
     End Function
 
-    ''' <summary>Settings > User &amp; Access: password rules, failed log-ins, auto-logout, reset-code expiry.</summary>
+    ''' <summary>Settings > User &amp; Access: password rules, failed log-ins, reset-code expiry.</summary>
     Public Shared Function SaveAccess(s As StudioSettings) As Integer
         SettingsGuard.RequireAdmin("change the password and access rules")
         Fail(SettingsRules.AccessProblem(s))
@@ -207,7 +202,6 @@ Public NotInheritable Class SettingsRepository
             New SettingValue("password_require_number", s.PasswordRequireNumber),
             New SettingValue("password_require_symbol", s.PasswordRequireSymbol),
             New SettingValue("max_failed_logins", s.MaxFailedLogins),
-            New SettingValue("auto_logout_minutes", s.AutoLogoutMinutes),
             New SettingValue("otp_expiry_minutes", s.OtpExpiryMinutes)})
     End Function
 
@@ -293,7 +287,8 @@ Public NotInheritable Class SettingsRepository
         End Sub
     End Class
 
-    Private Shared Function SaveGroup(group As String, cols As List(Of SettingValue)) As Integer
+    ''' <summary>area: the screen the group is on (first word of the audit description).</summary>
+    Private Shared Function SaveGroup(group As String, cols As List(Of SettingValue), Optional area As String = "Settings") As Integer
         Using conn = Db.GetConnection()
             Using tx = conn.BeginTransaction()
                 SettingsGuard.RequireAdminInDb(conn, tx)
@@ -344,10 +339,10 @@ Public NotInheritable Class SettingsRepository
                         End Select
                     Next
                     AuditService.Log(conn, tx, AuditService.Actions.Edit, SettingsRules.Table, 1, oldV, newV,
-                                     $"Settings > {group}: {Formatters.Count(reported.Count, "field", "fields")} changed ({String.Join(", ", reported.Select(Function(c) If(c.AuditName, c.Column)))}).")
+                                     $"{area} > {group}: {Formatters.Count(reported.Count, "field", "fields")} changed ({String.Join(", ", reported.Select(Function(c) If(c.AuditName, c.Column)))}).")
                 End If
                 tx.Commit()
-                AppLog.Info($"Settings > {group} saved by {Session.CurrentUser.Username}: {reported.Count} field(s) changed.")
+                AppLog.Info($"{area} > {group} saved by {Session.CurrentUser.Username}: {reported.Count} field(s) changed.")
                 Return reported.Count
             End Using
         End Using

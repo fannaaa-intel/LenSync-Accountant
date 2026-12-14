@@ -592,7 +592,7 @@ Public NotInheritable Class RevenueRepository
     Private Shared Function ClosedMessage(st As RowState, verb As String) As String
         Dim period As String = If(String.IsNullOrEmpty(st.ClosedPeriod), "a closed accounting period", st.ClosedPeriod & ", a closed accounting period")
         Return $"{st.TransactionNo} is dated {st.FactDate.ToString("MMM d, yyyy", Formatters.Culture)}, in {period}. " &
-               $"Closed periods are read-only, so it can't be {verb}. The administrator can reopen the period in Settings if a correction is really needed."
+               $"Closed periods are read-only, so it can't be {verb}. The administrator can reopen the period in Settings > Accounting Periods if a correction is really needed."
     End Function
 
     Private Shared Function LockRow(conn As MySqlConnection, tx As MySqlTransaction, id As Integer) As RowState

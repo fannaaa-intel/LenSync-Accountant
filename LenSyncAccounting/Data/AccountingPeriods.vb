@@ -34,7 +34,7 @@ Public NotInheritable Class AccountingPeriods
     Public Shared Function ClosedMessage(subject As String, d As Date, periodName As String, verb As String) As String
         Dim period As String = If(String.IsNullOrEmpty(periodName), "a closed accounting period", periodName & ", a closed accounting period")
         Return $"{subject} is dated {d.ToString("MMM d, yyyy", Formatters.Culture)}, in {period}. " &
-               $"Closed periods are read-only, so it can't be {verb}. The administrator can reopen the period in Settings if a correction is really needed."
+               $"Closed periods are read-only, so it can't be {verb}. The administrator can reopen the period in Settings > Accounting Periods if a correction is really needed."
     End Function
 
 End Class

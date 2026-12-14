@@ -2,8 +2,7 @@ Imports System.Globalization
 
 ''' <summary>
 ''' Settings > User &amp; Access: password rules (sign-up, My Account, administrator resets and first-login changes all
-''' read them per call), failed log-ins before locking, auto-logout minutes (applied to this window at once) and how
-''' long a password-reset code stays valid.
+''' read them per call), failed log-ins before locking and how long a password-reset code stays valid.
 ''' </summary>
 Public Class ucSettingsAccess
     Inherits SettingsPanelBase
@@ -14,19 +13,12 @@ Public Class ucSettingsAccess
     Private ReadOnly tglSymbol As New ToggleSwitch With {.Text = "Require a symbol (! @ # …)"}
     Private ReadOnly lblPolicy As Label
     Private ReadOnly cboMaxFailed As RoundedDropDown = NewDropDown(Enumerable.Range(1, 20).Select(Function(n) n.ToString(CultureInfo.InvariantCulture) & " attempts").ToArray())
-    Private ReadOnly cboLogout As RoundedDropDown = NewDropDown(LogoutChoices.Select(Function(m) LogoutText(m)).ToArray())
     Private ReadOnly cboOtp As RoundedDropDown = NewDropDown(OtpChoices.Select(Function(m) m.ToString(CultureInfo.InvariantCulture) & " minutes").ToArray())
     Private ReadOnly btnSave As RoundedButton = NewButton("Save changes", RoundedButtonStyle.Primary)
     Private ReadOnly ntc As New NoticeBar()
     Private _settings As StudioSettings
 
-    Private Shared ReadOnly LogoutChoices As Integer() = {0, 5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480}
     Private Shared ReadOnly OtpChoices As Integer() = {5, 10, 15, 20, 30, 60}
-
-    Private Shared Function LogoutText(m As Integer) As String
-        Return If(m = 0, "Off (never)", If(m < 60, m.ToString(CultureInfo.InvariantCulture) & " minutes",
-                  (m \ 60).ToString(CultureInfo.InvariantCulture) & If(m = 60, " hour", " hours")))
-    End Function
 
     Public Sub New()
         Dim pw As SettingsCard = AddCard("Password rules", "Apply to new passwords: sign-up, My Account, administrator resets and first-login changes.")
@@ -42,9 +34,8 @@ Public Class ucSettingsAccess
 
         Dim access As SettingsCard = AddCard("Sign-in and sessions", "Existing passwords keep working; the new rules apply the next time a password is set.")
         access.AddField("Lock the Account After", cboMaxFailed)
-        access.AddField("Auto-logout After Inactivity", cboLogout)
         access.AddField("Reset Code Expires After", cboOtp)
-        access.AddHint("Auto-logout applies to this window straight away and to other PCs at their next log-in. Locked accounts are unlocked in User Management.")
+        access.AddHint("Locked accounts are unlocked in User Management. On a shared PC, log out when you leave: records are saved under the name that is logged in.")
         access.AddNotice(ntc)
         access.AddButtons(False, btnSave)
         AddHandler btnSave.Click, Sub(s, e) Save()
@@ -68,7 +59,6 @@ Public Class ucSettingsAccess
         tglNumber.Checked = s.PasswordRequireNumber
         tglSymbol.Checked = s.PasswordRequireSymbol
         cboMaxFailed.SelectedIndex = Math.Max(0, Math.Min(19, s.MaxFailedLogins - 1))
-        cboLogout.SelectedIndex = Nearest(LogoutChoices, s.AutoLogoutMinutes)
         cboOtp.SelectedIndex = Nearest(OtpChoices, s.OtpExpiryMinutes)
         UpdatePolicy()
         MarkLoaded()
@@ -100,7 +90,6 @@ Public Class ucSettingsAccess
         s.PasswordRequireNumber = tglNumber.Checked
         s.PasswordRequireSymbol = tglSymbol.Checked
         s.MaxFailedLogins = cboMaxFailed.SelectedIndex + 1
-        s.AutoLogoutMinutes = LogoutChoices(Math.Max(0, cboLogout.SelectedIndex))
         s.OtpExpiryMinutes = OtpChoices(Math.Max(0, cboOtp.SelectedIndex))
         Dim problem As String = SettingsRules.AccessProblem(s)
         If problem IsNot Nothing Then

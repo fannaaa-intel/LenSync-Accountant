@@ -979,7 +979,7 @@ Public NotInheritable Class ExpenseRepository
         Dim c As ExpenseCategoryItem = LoadCategories(conn, tx).FirstOrDefault(Function(x) x.Id = categoryId)
         If c Is Nothing Then Throw New ExpenseActionException("The chosen category no longer exists. Choose another one.")
         If currentId.HasValue AndAlso currentId.Value = categoryId Then Return c   ' keeping the current one is always fine
-        If Not c.IsActive Then Throw New ExpenseActionException($"The category {c.Name} is turned off in Settings. Choose another one.")
+        If Not c.IsActive Then Throw New ExpenseActionException($"The category {c.Name} is turned off in Settings > Categories. Choose another one.")
         If c.AppliesTo = ExpenseRules.SourceInventory Then
             Throw New ExpenseActionException($"{c.Name} is for Inventory purchases only. Choose an operating expense category.")
         End If

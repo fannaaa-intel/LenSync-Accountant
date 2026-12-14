@@ -1,5 +1,5 @@
 ''' <summary>
-''' Settings (Phase 9, administrator only): a header, a painted list of the nine sections on the left (navy active
+''' Settings (Phase 9, administrator only): a header, a painted list of the sections on the left (navy active
 ''' item with a gold bar) and the chosen section on the right. Each section is its own control, created when first
 ''' opened and kept, so switching back keeps what was typed. Staff get a refusal card instead (the sidebar hides
 ''' Settings for them too; this is the second check).
@@ -8,7 +8,7 @@ Public Class ucSettings
     Inherits UserControl
     Implements IStudioNameScreen
 
-    ''' <summary>A section saved studio_settings: frmMain re-reads them (name, formats, auto-logout, dashboard rows).</summary>
+    ''' <summary>A section saved studio_settings: frmMain re-reads them (name, logo, formats, dashboard rows).</summary>
     Public Event SettingsSaved As EventHandler
     ''' <summary>A backup was restored: frmMain logs out.</summary>
     Public Event LogoutRequested As EventHandler
@@ -76,14 +76,15 @@ Public Class ucSettings
 
     Public Shared Function SectionNote(s As SettingsSection) As String
         Select Case s
-            Case SettingsSection.General : Return "The studio's name, logo, address and contact details, and how dates and times are shown."
-            Case SettingsSection.Accounting : Return "Accounting method, fiscal year, tax, categories and closing accounting periods."
-            Case SettingsSection.UserAccess : Return "Password rules, sign-in lockout and automatic logout."
+            Case SettingsSection.General : Return "The studio's name, logo and contact details, date and time formats, and the fiscal year."
+            Case SettingsSection.Categories : Return "The revenue and expense categories used on records and reports."
+            Case SettingsSection.AccountingPeriods : Return "Close a month so its records can't change, or reopen it."
+            Case SettingsSection.UserAccess : Return "Password rules, sign-in lockout and reset codes."
             Case SettingsSection.Notifications : Return "What the dashboard's Needs attention list shows."
             Case SettingsSection.Email : Return "The email server that sends password-reset codes."
             Case SettingsSection.Backup : Return "Back up the database and attachments, restore a backup, and the schedule."
             Case SettingsSection.AuditTrail : Return "Who changed what and when, and every sign-in."
-            Case SettingsSection.SystemInfo : Return "Version, database connection, folders, about and help."
+            Case SettingsSection.SystemInfo : Return "Database connection, last backup, folders, about and help."
             Case Else : Return "Your own profile and password."
         End Select
     End Function
@@ -91,7 +92,8 @@ Public Class ucSettings
     Public Shared Function SectionIcon(s As SettingsSection) As String
         Select Case s
             Case SettingsSection.General : Return Icons.Settings
-            Case SettingsSection.Accounting : Return Icons.Calculator
+            Case SettingsSection.Categories : Return Icons.Tag
+            Case SettingsSection.AccountingPeriods : Return Icons.Calendar
             Case SettingsSection.UserAccess : Return Icons.Shield
             Case SettingsSection.Notifications : Return Icons.Bell
             Case SettingsSection.Email : Return Icons.Mail
@@ -136,7 +138,8 @@ Public Class ucSettings
         Dim p As SettingsPanelBase
         Select Case section
             Case SettingsSection.General : p = New ucSettingsGeneral()
-            Case SettingsSection.Accounting : p = New ucSettingsAccounting()
+            Case SettingsSection.Categories : p = New ucSettingsCategories()
+            Case SettingsSection.AccountingPeriods : p = New ucSettingsPeriods()
             Case SettingsSection.UserAccess : p = New ucSettingsAccess()
             Case SettingsSection.Notifications : p = New ucSettingsNotifications()
             Case SettingsSection.Email : p = New ucSettingsEmail()
@@ -209,7 +212,7 @@ Public Class ucSettings
         Dim tx As Integer = pad + UiHelper.Dpi(34)
         TextRenderer.DrawText(g, "Settings are for the administrator", UiTheme.FontHeading, New Rectangle(tx, pad, cardRefused.Width - tx - pad, UiTheme.FontHeading.Height),
                               UiTheme.TextPrimary, TextFormatFlags.NoPrefix Or TextFormatFlags.EndEllipsis)
-        TextRenderer.DrawText(g, "Only the studio's administrator (owner) can change the studio details, accounting options, email, " &
+        TextRenderer.DrawText(g, "Only the studio's administrator (owner) can change the studio details, categories, accounting periods, email, " &
                               "backups and the audit trail. Your own profile and password are under My Account in the sidebar.",
                               UiTheme.FontBody, New Rectangle(tx, pad + UiTheme.FontHeading.Height + UiHelper.Dpi(10), cardRefused.Width - tx - pad, cardRefused.Height - pad * 2 - UiTheme.FontHeading.Height),
                               UiTheme.TextMuted, TextFormatFlags.NoPrefix Or TextFormatFlags.WordBreak)

@@ -268,10 +268,51 @@ End Class
 Public Class AuditFilter
     Public Property Username As String = ""
     Public Property Action As String = ""
+    ''' <summary>All, Add, Edit, Delete or Other (AuditGroups).</summary>
+    Public Property Group As String = AuditGroups.All
     Public Property FromDate As Date = Date.Today.AddDays(-30)
     Public Property ToExclusive As Date = Date.Today.AddDays(1)
     Public Property Search As String = ""
     Public Property Limit As Integer = 2000
+End Class
+
+''' <summary>
+''' The activity log's type filter: audit_log actions grouped into Add / Edit / Delete, and everything else (also
+''' actions added later) in Other, so no row is ever in no group. Void counts as Delete: it is how a journal entry or
+''' a bill payment is taken out of the books.
+''' </summary>
+Public NotInheritable Class AuditGroups
+    Private Sub New()
+    End Sub
+
+    Public Const All As String = "All"
+    Public Const Add As String = "Add"
+    Public Const Edit As String = "Edit"
+    Public Const Delete As String = "Delete"
+    Public Const Other As String = "Other"
+    Public Shared ReadOnly Names As String() = {All, Add, Edit, Delete, Other}
+
+    Private Shared ReadOnly Map As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+        {AuditService.Actions.Add, Add}, {AuditService.Actions.Import, Add}, {AuditService.Actions.SignUp, Add},
+        {AuditService.Actions.RecordPayment, Add},
+        {AuditService.Actions.Edit, Edit}, {AuditService.Actions.Adjust, Edit}, {AuditService.Actions.ChangePassword, Edit},
+        {AuditService.Actions.ResetPassword, Edit},
+        {AuditService.Actions.Delete, Delete}, {AuditService.Actions.DeleteBackup, Delete}, {AuditService.Actions.Void, Delete}}
+
+    ''' <summary>The group of an audit_log action.</summary>
+    Public Shared Function GroupOf(action As String) As String
+        Dim g As String = Nothing
+        Return If(action IsNot Nothing AndAlso Map.TryGetValue(action, g), g, Other)
+    End Function
+
+    Public Shared Function Matches(group As String, action As String) As Boolean
+        Return String.IsNullOrEmpty(group) OrElse group = All OrElse GroupOf(action) = group
+    End Function
+
+    ''' <summary>The actions listed for Add, Edit or Delete; for Other, every listed one (Other = none of these).</summary>
+    Public Shared Function ActionsFor(group As String) As List(Of String)
+        Return Map.Where(Function(kv) group = Other OrElse kv.Value = group).Select(Function(kv) kv.Key).ToList()
+    End Function
 End Class
 
 ''' <summary>An audit_log row for the Activity log viewer.</summary>

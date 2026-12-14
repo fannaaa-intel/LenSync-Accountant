@@ -5,7 +5,7 @@
 ''' sidebar and a content panel that shows one screen (UserControl) at a time.
 ''' Sidebar by role (CLAUDE.md): Admin = Dashboard, Income, Expenses, Reports, Users, Settings, Logout;
 ''' Staff = Dashboard, Income, Expenses, My Account, Logout. Admin-only screens are hidden for Staff AND
-''' re-checked against Session when they open. Logs out on Logout or after the studio's inactivity limit.
+''' re-checked against Session when they open. There is no automatic logout (removed in Phase 11.2).
 ''' </summary>
 Public Class frmMain
     Inherits frmBorderlessWindow
@@ -24,7 +24,6 @@ Public Class frmMain
     Private _backupRunning As Boolean
     Private _backupRetryAfter As DateTime = DateTime.MinValue
     Private ReadOnly tips As New ToolTip()
-    Private ReadOnly idle As New IdleWatcher()
     ''' <summary>Checks the session every 30 s: an administrator may have ended it or changed the account.</summary>
     Private ReadOnly sessionWatch As New Timer With {.Interval = 30000}
     Private _checkingSession As Boolean
@@ -39,12 +38,6 @@ Public Class frmMain
     Public Property LoggedOut As Boolean
     ''' <summary>How the user was logged out (frmLogin words its message from it).</summary>
     Public Property LogoutReason As LogoutKind = LogoutKind.UserLogout
-    ''' <summary>Inactivity limit in minutes, from studio_settings (0 = off).</summary>
-    Public ReadOnly Property AutoLogoutMinutes As Integer
-        Get
-            Return idle.Minutes
-        End Get
-    End Property
 
     ''' <summary>The dashboard screen (created on first use).</summary>
     Public ReadOnly Property Dashboard As ucDashboard
@@ -77,7 +70,6 @@ Public Class frmMain
         UiHelper.SetDoubleBuffered(pnlContent)
         Controls.Add(pnlContent)
         Controls.Add(pnlSidebar)
-        AddHandler idle.TimedOut, AddressOf OnIdleTimeout
         AddHandler sessionWatch.Tick, AddressOf CheckSession
         AddHandler backupTimer.Tick, AddressOf RunScheduledBackup
         ResumeLayout(False)
@@ -141,8 +133,11 @@ Public Class frmMain
         btnLogout.Bounds = New Rectangle(pad, Math.Max(y + UiHelper.Dpi(56), h - pad - bh), bw, bh)
         Dim a As Integer = UiHelper.Dpi(36)
         avatar.Bounds = New Rectangle((w - a) \ 2, btnLogout.Top - UiHelper.Dpi(10) - a, a, a)
-        Dim sb As Integer = UiHelper.Dpi(40)
-        badgeStudio.Bounds = New Rectangle((w - sb) \ 2, avatar.Top - UiHelper.Dpi(10) - sb, sb, sb)
+        ' Studio logo, or its name when there is none. No room above the avatar (a very short window): nothing.
+        Dim sh As Integer = If(badgeStudio.HasLogo, UiHelper.Dpi(40), UiTheme.FontCaption.Height * StudioBadge.NameLines)
+        Dim sw As Integer = If(badgeStudio.HasLogo, sh, bw)
+        Dim sy As Integer = avatar.Top - UiHelper.Dpi(10) - sh
+        badgeStudio.Bounds = If(sy >= y, New Rectangle((w - sw) \ 2, sy, sw, sh), Rectangle.Empty)
     End Sub
 
 #End Region
@@ -258,17 +253,16 @@ Public Class frmMain
 
 #End Region
 
-#Region "Start-up, logout, auto-logout"
+#Region "Start-up, logout"
 
     Protected Overrides Async Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
-        idle.Start()
         If Session.SessionId <> 0 Then sessionWatch.Start()
         backupTimer.Start()
         Await ReloadStudioSettingsAsync()
     End Sub
 
-    ''' <summary>Settings were saved: apply the studio's name, logo, formats, auto-logout and dashboard rows at once.</summary>
+    ''' <summary>Settings were saved: apply the studio's name, logo, formats and dashboard rows at once.</summary>
     Private Async Sub ReloadStudioSettings()
         Await ReloadStudioSettingsAsync()
     End Sub
@@ -290,15 +284,12 @@ Public Class frmMain
         Formatters.ApplyStudioFormats(s.DateFormat, s.TimeFormat)
         badgeStudio.SetStudio(_studioName, s.Logo)   ' takes the image
         s.Logo = Nothing
+        LayoutSidebar()   ' the name needs more room than a logo
         tips.SetToolTip(badgeStudio, If(_studioName.Length > 0, _studioName, "Studio name not set (Settings > General)"))
         ' A screen opened before the settings arrived (e.g. straight to Reports) got "" for the studio name.
         Dim named As IStudioNameScreen = TryCast(_current, IStudioNameScreen)
         If named IsNot Nothing Then named.SetStudioName(_studioName)
         _dashboard?.ApplyNotifications(s)
-        If idle.Minutes <> s.AutoLogoutMinutes Then
-            idle.Minutes = s.AutoLogoutMinutes
-            AppLog.Info($"Auto-logout after {If(s.AutoLogoutMinutes > 0, s.AutoLogoutMinutes & " minutes", "never (off)")} of inactivity.")
-        End If
     End Function
 
     ''' <summary>
@@ -357,21 +348,10 @@ Public Class frmMain
         BeginInvoke(New Action(Sub() FinishLogout(LogoutKind.EndedByAdmin)))
     End Sub
 
-    Private Sub OnIdleTimeout(sender As Object, e As EventArgs)
-        If _loggingOut OrElse LoggedOut Then Return
-        AppLog.Info($"No activity for {idle.Minutes} minutes: logging out.")
-        ' Close any dialog open on top of the main window first, then log out.
-        For Each f As Form In Application.OpenForms.Cast(Of Form)().ToList()
-            If f IsNot Me AndAlso f.Modal Then f.Close()
-        Next
-        BeginInvoke(New Action(Sub() FinishLogout(LogoutKind.AutoLogout)))
-    End Sub
-
     ''' <summary>Records the logout (login_history + user_sessions) off the UI thread, then closes.</summary>
     Private Async Sub FinishLogout(kind As LogoutKind)
         If _loggingOut OrElse IsDisposed Then Return
         _loggingOut = True
-        idle.Stop()
         sessionWatch.Stop()
         backupTimer.Stop()
         UseWaitCursor = True
@@ -381,7 +361,7 @@ Public Class frmMain
         Close()
     End Sub
 
-    ''' <summary>Logging out (button, auto-logout, ended by admin, restore): no "exit?" question.</summary>
+    ''' <summary>Logging out (button, ended by admin, restore): no "exit?" question.</summary>
     Protected Overrides Function IsLogoutClose() As Boolean
         Return _loggingOut OrElse LoggedOut OrElse MyBase.IsLogoutClose()
     End Function
@@ -392,7 +372,6 @@ Public Class frmMain
     End Function
 
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
-        idle.Stop()
         sessionWatch.Stop()
         backupTimer.Stop()
         ' Closed with the X (or Windows shutting down) while still logged in: record the session end.
@@ -402,7 +381,6 @@ Public Class frmMain
 
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
-            idle.Dispose()
             sessionWatch.Dispose()
             backupTimer.Dispose()
             tips.Dispose()
@@ -483,11 +461,15 @@ Public Class frmMain
         End Sub
     End Class
 
-    ''' <summary>The studio's logo in a white rounded square (camera glyph when there is no logo); tooltip = studio name.</summary>
+    ''' <summary>The studio's logo in a white rounded square, or its name as text when there is no logo; tooltip = studio name.</summary>
     Private NotInheritable Class StudioBadge
         Inherits Control
 
+        ''' <summary>Most lines the name takes when there is no logo.</summary>
+        Public Const NameLines As Integer = 3
+
         Private _logo As Image
+        Private _name As String = ""
 
         Public Sub New()
             SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
@@ -501,6 +483,7 @@ Public Class frmMain
         Public Sub SetStudio(name As String, logo As Image)
             _logo?.Dispose()
             _logo = logo
+            _name = If(name, "")
             AccessibleName = If(String.IsNullOrEmpty(name), "Studio", name)
             Invalidate()
         End Sub
@@ -514,22 +497,23 @@ Public Class frmMain
         Protected Overrides Sub OnPaint(e As PaintEventArgs)
             Dim g As Graphics = e.Graphics
             g.Clear(UiTheme.Navy)
+            If _logo Is Nothing Then
+                TextRenderer.DrawText(g, _name, UiTheme.FontCaption, ClientRectangle, UiTheme.TextOnNavyMuted,
+                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.WordBreak Or TextFormatFlags.TextBoxControl Or
+                                      TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding)
+                Return
+            End If
             g.SmoothingMode = SmoothingMode.AntiAlias
             Dim r As New Rectangle(0, 0, Width - 1, Height - 1)
             Using path = UiHelper.RoundedRect(r, UiHelper.Dpi(10.0F))
-                Using b As New SolidBrush(If(_logo Is Nothing, UiTheme.NavyHover, UiTheme.White))
+                Using b As New SolidBrush(UiTheme.White)
                     g.FillPath(b, path)
                 End Using
-                If _logo IsNot Nothing Then
-                    Dim inner As Rectangle = Rectangle.Inflate(r, -UiHelper.Dpi(4), -UiHelper.Dpi(4))
-                    Dim scale As Single = Math.Min(inner.Width / CSng(_logo.Width), inner.Height / CSng(_logo.Height))
-                    Dim w As Single = _logo.Width * scale, h As Single = _logo.Height * scale
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic
-                    g.DrawImage(_logo, inner.X + (inner.Width - w) / 2.0F, inner.Y + (inner.Height - h) / 2.0F, w, h)
-                Else
-                    TextRenderer.DrawText(g, Icons.Camera, UiTheme.FontIcon, ClientRectangle, UiTheme.Gold,
-                                          TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
-                End If
+                Dim inner As Rectangle = Rectangle.Inflate(r, -UiHelper.Dpi(4), -UiHelper.Dpi(4))
+                Dim scale As Single = Math.Min(inner.Width / CSng(_logo.Width), inner.Height / CSng(_logo.Height))
+                Dim w As Single = _logo.Width * scale, h As Single = _logo.Height * scale
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic
+                g.DrawImage(_logo, inner.X + (inner.Width - w) / 2.0F, inner.Y + (inner.Height - h) / 2.0F, w, h)
                 Using p As New Pen(UiTheme.NavyBorder, 1.0F)
                     g.DrawPath(p, path)
                 End Using

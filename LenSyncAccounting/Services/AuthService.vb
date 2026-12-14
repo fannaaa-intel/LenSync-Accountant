@@ -7,8 +7,6 @@ Public Enum LogoutKind
     UserLogout
     ''' <summary>The window was closed while logged in.</summary>
     AppClosed
-    ''' <summary>Inactivity timer (Phase 3).</summary>
-    AutoLogout
     ''' <summary>The user backed out of the forced first-login password change.</summary>
     DeclinedPasswordChange
     ''' <summary>
@@ -160,9 +158,6 @@ Public NotInheritable Class AuthService
             Case LogoutKind.AppClosed
                 endReason = SecurityRepository.SessionEndReasons.AppClosed
                 details = "App closed"
-            Case LogoutKind.AutoLogout
-                endReason = SecurityRepository.SessionEndReasons.AutoLogout
-                eventType = SecurityRepository.LoginEvents.AutoLogout
             Case LogoutKind.DeclinedPasswordChange
                 details = "Left the first log-in password change"
             Case LogoutKind.AfterRestore

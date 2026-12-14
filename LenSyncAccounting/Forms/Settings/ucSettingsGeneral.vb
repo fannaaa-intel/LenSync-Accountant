@@ -1,8 +1,9 @@
+Imports System.Globalization
 Imports System.IO
 
 ''' <summary>
 ''' Settings > General: the studio's own details (shown on the login screen, header, reports and printouts), its
-''' logo (PNG / JPG up to 1 MB, stored in studio_settings.logo) and the date / time formats.
+''' logo (PNG / JPG up to 1 MB, stored in studio_settings.logo), the date / time formats and the fiscal year start.
 ''' </summary>
 Public Class ucSettingsGeneral
     Inherits SettingsPanelBase
@@ -21,6 +22,8 @@ Public Class ucSettingsGeneral
     Private ReadOnly btnUpload As RoundedButton = NewButton("Upload logo…", RoundedButtonStyle.Secondary, Icons.Upload)
     Private ReadOnly btnRemoveLogo As RoundedButton = NewButton("Remove", RoundedButtonStyle.Secondary)
     Private ReadOnly lblLogoInfo As Label
+    Private ReadOnly cboFyMonth As RoundedDropDown = NewDropDown(CultureInfo.InvariantCulture.DateTimeFormat.MonthNames.Take(12).ToArray())
+    Private ReadOnly cboFyDay As RoundedDropDown = NewDropDown(Enumerable.Range(1, 31).Select(Function(d) d.ToString(CultureInfo.InvariantCulture)).ToArray())
     Private ReadOnly btnSave As RoundedButton = NewButton("Save changes", RoundedButtonStyle.Primary)
     Private ReadOnly ntc As New NoticeBar()
 
@@ -28,6 +31,7 @@ Public Class ucSettingsGeneral
     Private _logoBytes As Byte()
     Private _logoName As String = ""
     Private _logoChanged As Boolean
+    Private Const NoLogoText As String = "No logo uploaded: the studio's name is shown instead."
 
     Public Sub New()
         Dim details As SettingsCard = AddCard("Studio details", "Shown on the login screen, the window header, reports and printouts.")
@@ -41,7 +45,7 @@ Public Class ucSettingsGeneral
 
         Dim logo As SettingsCard = AddCard("Logo", "PNG or JPG, up to 1 MB. Used on the login screen, the sidebar, reports and printouts.")
         logo.AddFull(picLogo, Function(w) UiHelper.Dpi(120))
-        lblLogoInfo = logo.AddHint("No logo uploaded: LenSync shows a camera icon instead.")
+        lblLogoInfo = logo.AddHint(NoLogoText)
         logo.AddButtons(True, btnUpload, btnRemoveLogo)
         AddHandler btnUpload.Click, Sub(s, e) PickLogo()
         AddHandler btnRemoveLogo.Click, Sub(s, e) RemoveLogo()
@@ -52,8 +56,14 @@ Public Class ucSettingsGeneral
         lblPreview = formats.AddHint("")
         AddHandler cboDate.SelectedIndexChanged, Sub(s, e) UpdatePreview()
         AddHandler cboTime.SelectedIndexChanged, Sub(s, e) UpdatePreview()
-        formats.AddNotice(ntc)
-        formats.AddButtons(False, btnSave)
+
+        Dim fiscal As SettingsCard = AddCard("Fiscal year", "When the studio's year starts.")
+        fiscal.AddField("Fiscal Year Starts (Month)", cboFyMonth)
+        fiscal.AddField("Day", cboFyDay)
+        fiscal.AddHint("Financial Reports' ""This fiscal year"" range and the dashboard's year use this start date.")
+        AddHandler cboFyMonth.SelectedIndexChanged, Sub(s, e) LimitFiscalDay()
+        fiscal.AddNotice(ntc)
+        fiscal.AddButtons(False, btnSave)
         AddHandler btnSave.Click, Sub(s, e) Save()
         UpdatePreview()
     End Sub
@@ -84,6 +94,9 @@ Public Class ucSettingsGeneral
         txtTin.Text = s.Tin
         cboDate.SelectedIndex = Math.Max(0, Array.IndexOf(SettingsRules.DateFormats, s.DateFormat))
         cboTime.SelectedIndex = Math.Max(0, Array.IndexOf(SettingsRules.TimeFormats, s.TimeFormat))
+        cboFyMonth.SelectedIndex = s.FiscalYearStartMonth - 1
+        LimitFiscalDay()
+        cboFyDay.SelectedIndex = Math.Min(s.FiscalYearStartDay, cboFyDay.Items.Length) - 1
         _logoBytes = s.LogoBytes
         _logoName = s.LogoFileName
         _logoChanged = False
@@ -100,10 +113,18 @@ Public Class ucSettingsGeneral
         lblPreview.Text = "Example: " & DateTime.Now.ToString(d & " " & t, Formatters.Culture)
     End Sub
 
+    Private Sub LimitFiscalDay()
+        Dim m As Integer = cboFyMonth.SelectedIndex + 1
+        Dim maxDay As Integer = SettingsRules.MaxFiscalDay(m)
+        Dim keep As Integer = cboFyDay.SelectedIndex
+        cboFyDay.Items = Enumerable.Range(1, maxDay).Select(Function(d) d.ToString(CultureInfo.InvariantCulture)).ToArray()
+        cboFyDay.SelectedIndex = Math.Max(0, Math.Min(keep, maxDay - 1))
+    End Sub
+
     Private Sub ShowLogo()
         picLogo.SetImage(_logoBytes)
         btnRemoveLogo.Visible = _logoBytes IsNot Nothing
-        lblLogoInfo.Text = If(_logoBytes Is Nothing, "No logo uploaded: LenSync shows a camera icon instead.",
+        lblLogoInfo.Text = If(_logoBytes Is Nothing, NoLogoText,
                               $"{If(_logoName.Length > 0, _logoName, "Logo")} · {AttachmentService.SizeText(_logoBytes.Length)}" &
                               If(_logoChanged, " · not saved yet", ""))
         RelayoutCards()
@@ -151,6 +172,8 @@ Public Class ucSettingsGeneral
         s.Tin = txtTin.Text.Trim()
         s.DateFormat = SettingsRules.DateFormats(Math.Max(0, cboDate.SelectedIndex))
         s.TimeFormat = SettingsRules.TimeFormats(Math.Max(0, cboTime.SelectedIndex))
+        s.FiscalYearStartMonth = cboFyMonth.SelectedIndex + 1
+        s.FiscalYearStartDay = cboFyDay.SelectedIndex + 1
         s.LogoBytes = _logoBytes
         s.LogoFileName = _logoName
         For Each t In {txtName, txtContact, txtEmail, txtTin}
@@ -182,7 +205,7 @@ Public Class ucSettingsGeneral
         RaiseSaved()
     End Sub
 
-    ''' <summary>A bordered box that shows the logo (or a camera glyph when there is none), letter-boxed.</summary>
+    ''' <summary>A bordered box that shows the logo letter-boxed (empty when there is none).</summary>
     Private NotInheritable Class LogoPreview
         Inherits Control
 
@@ -213,10 +236,7 @@ Public Class ucSettingsGeneral
                     g.DrawPath(p, path)
                 End Using
             End Using
-            If _image Is Nothing Then
-                Icons.Draw(g, Icons.Camera, UiTheme.FontIconLarge, UiTheme.TextMuted, box)
-                Return
-            End If
+            If _image Is Nothing Then Return
             Dim inner As Rectangle = Rectangle.Inflate(box, -UiHelper.Dpi(10), -UiHelper.Dpi(10))
             Dim scale As Single = Math.Min(inner.Width / CSng(_image.Width), inner.Height / CSng(_image.Height))
             Dim w As Integer = CInt(_image.Width * scale), h As Integer = CInt(_image.Height * scale)

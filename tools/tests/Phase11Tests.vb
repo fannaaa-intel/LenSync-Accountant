@@ -8,6 +8,7 @@ Imports MySql.Data.MySqlClient
 
 ' Phase 11 checks (client revision 4) against the TEST database; run.ps1 rebuilds it from schema.sql + seed.sql first.
 ' 11.1 Approval workflow and permissions (docs/REVISION_4_DECISIONS.md, S2 and S3). Approved = is_verified = 1.
+' 11.2 Settings and small removals (items 3, 6, 7, 8, 9, 13, 14, 15, 17).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -23,16 +24,145 @@ Module Phase11Tests
             Console.Error.WriteLine("Refusing to run: these tests change data. Point the config at a *_test database.")
             Environment.Exit(99)
         End If
+        ' There is no Application.Run here: keep the UI thread's context between DoEvents calls, so the screens'
+        ' Await continuations come back to this thread as they do in the app.
+        WindowsFormsSynchronizationContext.AutoInstall = False
+        Threading.SynchronizationContext.SetSynchronizationContext(New WindowsFormsSynchronizationContext())
         Try
             _settings = AuthService.GetSettingsOrDefaults()
             _method = FinancialService.Basis(_settings.AccountingMethod)
             Approval(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
+            SmallRemovals(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
         Console.WriteLine()
         Console.WriteLine($"{_passed} passed, {_failed} failed")
         Environment.Exit(_failed)
+    End Sub
+
+    ''' <summary>Phase 11.2.</summary>
+    Private Sub SmallRemovals(admin As User, staff1 As User)
+        Section("11.2 Salaries (3)")
+        LogIn(admin)
+        Check("account 6040 and its category are both called Salaries; nothing is called Salaries and Wages",
+              Scalar(Of String)("SELECT CONCAT(a.name, '|', c.name) FROM ledger_accounts a JOIN expense_categories c ON c.account_id = a.id WHERE a.code = '6040'") = "Salaries|Salaries" AndAlso
+              Scalar(Of Integer)("SELECT (SELECT COUNT(*) FROM ledger_accounts WHERE name = 'Salaries and Wages') + (SELECT COUNT(*) FROM expense_categories WHERE name = 'Salaries and Wages')") = 0)
+        Dim salaries As CategoryRow = CategoryRepository.List(CategoryKind.Expense).First(Function(c) c.Name = "Salaries")
+        Check($"the sample salary expenses are in it ({salaries.UsageCount})", salaries.UsageCount > 0 AndAlso
+              salaries.UsageCount = Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND expense_name LIKE 'Staff salaries%'"))
+
+        Section("11.2 Settings sections (7)")
+        Check("Categories and Accounting Periods are sections; Accounting is gone",
+              SettingsRules.ParseSection("Categories") = SettingsSection.Categories AndAlso
+              SettingsRules.ParseSection("Accounting Periods") = SettingsSection.AccountingPeriods AndAlso
+              Not SettingsRules.ParseSection("Accounting").HasValue)
+        Dim cats As New ucSettingsCategories()
+        WithScreen(cats, Function() Not cats.Loaded,
+            Sub()
+                Dim rev As ThemedGrid = CType(Member(cats, "dgvRevenue"), ThemedGrid), exp As ThemedGrid = CType(Member(cats, "dgvExpense"), ThemedGrid)
+                Check($"Categories lists every one ({rev.Rows.Count} revenue, {exp.Rows.Count} expense), with Add / Edit / Deactivate",
+                      rev.Rows.Count = Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_categories") AndAlso exp.Rows.Count = Scalar(Of Integer)("SELECT COUNT(*) FROM expense_categories") AndAlso
+                      {"btnAddRevenue", "btnEditRevenue", "btnToggleRevenue", "btnAddExpense", "btnEditExpense", "btnToggleExpense"}.All(Function(n) CType(Member(cats, n), Control).Visible))
+            End Sub)
+        Dim per As New ucSettingsPeriods()
+        WithScreen(per, Function() Not per.Loaded,
+            Sub()
+                Check($"Accounting Periods lists every one ({per.Periods.Count}), with Add / Close / Reopen",
+                      per.Periods.Count > 0 AndAlso per.Periods.Count = Scalar(Of Integer)("SELECT COUNT(*) FROM accounting_periods") AndAlso
+                      {"btnAddPeriod", "btnClosePeriod", "btnReopenPeriod"}.All(Function(n) CType(Member(per, n), Control).Visible))
+            End Sub)
+        Dim gen As New ucSettingsGeneral()
+        WithScreen(gen, Function() Not gen.Loaded,
+            Sub() Check("General shows the fiscal year start from the database (January 1)",
+                        CType(Member(gen, "cboFyMonth"), RoundedDropDown).SelectedIndex = 0 AndAlso CType(Member(gen, "cboFyDay"), RoundedDropDown).SelectedIndex = 0))
+        LogIn(staff1)
+        Check("staff are still refused: sections, categories, periods and the threshold",
+              Not New ucSettingsCategories().IsAllowed AndAlso Not New ucSettingsPeriods().IsAllowed AndAlso
+              ExpectRefused(Sub() CategoryRepository.List(CategoryKind.Expense)) IsNot Nothing AndAlso ExpectRefused(Sub() PeriodRepository.Close(2, "")) IsNot Nothing AndAlso
+              ExpectRefused(Sub() SettingsRepository.SaveEquipmentThreshold(1D)) IsNot Nothing)
+
+        Section("11.2 System Information refreshes by itself (8, 15)")
+        LogIn(admin)
+        Dim sv As New ucSettings("System Information", "Test")
+        Dim sys As ucSettingsSystem = CType(sv.CurrentPanel, ucSettingsSystem)
+        WithScreen(sv, Function() Not sys.Loaded,
+            Sub()
+                Dim timer As Timer = CType(Member(sys, "tmrRefresh"), Timer)
+                Dim loads As Integer = 0
+                AddHandler sys.DataLoaded, Sub() loads += 1
+                Check("open: the timer runs, once a minute; there is no Refresh button",
+                      timer.Enabled AndAlso timer.Interval = 60000 AndAlso Not AllControls(sys).OfType(Of RoundedButton)().Any())
+                sv.ShowSection(SettingsSection.General)
+                Check("another section: the timer stops", Not timer.Enabled)
+                sv.ShowSection(SettingsSection.SystemInfo)
+                Check("the check doesn't run on the UI thread (showing the section returns before it is done)", loads = 0 AndAlso timer.Enabled)
+                PumpUntil(Function() loads > 0)
+                Check("back again: it checked by itself", loads = 1)
+                timer.Interval = 200
+                PumpUntil(Function() loads > 2)
+                Check("a timer tick checks again", loads > 2)
+                Dim shown As String = CType(Member(sys, "fields"), Control).AccessibleDescription
+                Check("it shows the status, time and last backup, and no fixed details", shown.Contains("Status: Connected") AndAlso shown.Contains("Date / time") AndAlso
+                      shown.Contains("Last backup") AndAlso Not shown.Contains(".NET") AndAlso Not shown.Contains("Windows:"), shown)
+            End Sub)
+
+        Section("11.2 Auto-logout and Remember me removed (13, 17)")
+        Dim app As Assembly = GetType(frmLogin).Assembly
+        Check("no IdleWatcher, no AutoLogoutMinutes setting, no AutoLogout kind",
+              Not app.GetTypes().Any(Function(x) x.Name = "IdleWatcher") AndAlso GetType(StudioSettings).GetProperty("AutoLogoutMinutes") Is Nothing AndAlso
+              Not [Enum].GetNames(GetType(LogoutKind)).Contains("AutoLogout"))
+        Check("the database default is 0 and the setting is 0", Scalar(Of Integer)("SELECT auto_logout_minutes FROM studio_settings WHERE id = 1") = 0 AndAlso
+              Scalar(Of String)("SELECT column_default FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'studio_settings' AND column_name = 'auto_logout_minutes'") = "0")
+        Dim history = UserManagementRepository.GetLoginHistory(New LoginHistoryFilter With {.EventType = "Auto Logout", .FromDate = Date.Today.AddDays(-60), .ToExclusive = Date.Today.AddDays(1)})
+        Check("old Auto Logout rows are still listed and still allowed in user_sessions", history.Count = 1 AndAlso
+              Scalar(Of Integer)("SELECT COUNT(*) FROM user_sessions WHERE end_reason = 'Auto Logout'") = 1 AndAlso
+              Not DbRefuses("UPDATE user_sessions SET end_reason = 'Auto Logout' WHERE end_reason = 'Auto Logout'"))
+        Dim mySettings As Object = app.GetType("LenSyncAccounting.My.MySettings").GetProperty("Default").GetValue(Nothing)
+        Dim saved As PropertyInfo = mySettings.GetType().GetProperty("RememberedUsername")
+        saved.SetValue(mySettings, "someone")
+        Using login As New frmLogin() With {.StartPosition = FormStartPosition.Manual, .WindowState = FormWindowState.Normal, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
+            login.Show()
+            PumpUntil(Function() False, 0.5)
+            Check("login: no Remember me switch, the username starts empty and the saved one is cleared",
+                  Not AllControls(login).OfType(Of ToggleSwitch)().Any() AndAlso CType(Member(login, "txtUsername"), RoundedTextBox).Text = "" AndAlso
+                  CStr(saved.GetValue(mySettings)) = "")
+        End Using
+
+        Section("11.2 Camera icon and Security column removed (9, 6)")
+        Check("the camera glyph is gone from Icons", GetType(Icons).GetField("Camera") Is Nothing)
+        Dim um As New ucUserManagement(Nothing, "Test")
+        WithScreen(um, Function() um.Data Is Nothing,
+            Sub()
+                Check("Users list and its export: no Security column", Not CType(Member(um, "dgvUsers"), ThemedGrid).Columns.Contains("colSecurity") AndAlso
+                      Not um.BuildExportTable(ucUserManagement.Tab.Users).Columns.Any(Function(c) c.Header = "Security"))
+
+                Section("11.2 Activity type filter (14)")
+                um.CurrentTab = ucUserManagement.Tab.Activity
+                PumpUntil(Function() um.AuditRows.Count > 0)
+                For Each g In {AuditGroups.Add, AuditGroups.Edit, AuditGroups.Delete, AuditGroups.Other}
+                    Dim group As String = g
+                    Dim done As Boolean = False
+                    Dim h As EventHandler = Sub() done = True
+                    AddHandler um.TabLoaded, h
+                    um.AuditType = group
+                    PumpUntil(Function() done)
+                    RemoveHandler um.TabLoaded, h
+                    Dim listed As String() = CType(Member(um, "cboAuditAction"), RoundedDropDown).Items
+                    Check($"screen: {group} shows only its own rows ({um.AuditRows.Count}) and actions",
+                          done AndAlso um.AuditRows.All(Function(a) AuditGroups.GroupOf(a.Action) = group) AndAlso listed.Skip(1).All(Function(a) AuditGroups.GroupOf(a) = group))
+                Next
+                Check("the export names the type", um.BuildExportTable(ucUserManagement.Tab.Activity).FilterLines.Any(Function(l) l.StartsWith("Type: Other")))
+            End Sub)
+        Dim count = Function(g As String) UserManagementRepository.SearchAudit(New AuditFilter With {.Group = g, .FromDate = New Date(2000, 1, 1), .Limit = 100000}).Rows
+        Dim total As Integer = count(AuditGroups.All).Count
+        Dim parts As Integer() = {AuditGroups.Add, AuditGroups.Edit, AuditGroups.Delete, AuditGroups.Other}.Select(Function(g) count(g).Count).ToArray()
+        Check($"every row is in exactly one type: {String.Join(" + ", parts)} = {total}", parts.Sum() = total AndAlso total = Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log"))
+        Check("Add = Add, Import, Sign Up, Record Payment; Delete = Delete, Delete Backup, Void; an unknown action is Other",
+              {"Add", "Import", "Sign Up", "Record Payment"}.All(Function(a) AuditGroups.GroupOf(a) = "Add") AndAlso
+              {"Edit", "Adjust", "Change Password", "Reset Password"}.All(Function(a) AuditGroups.GroupOf(a) = "Edit") AndAlso
+              {"Delete", "Delete Backup", "Void"}.All(Function(a) AuditGroups.GroupOf(a) = "Delete") AndAlso
+              {"Approve", "Reject", "Post", "Something New"}.All(Function(a) AuditGroups.GroupOf(a) = "Other"))
     End Sub
 
     Private Sub Approval(admin As User, staff1 As User, staff2 As User)
@@ -265,6 +395,18 @@ Module Phase11Tests
     Private Function Member(o As Object, name As String) As Object
         Return o.GetType().GetField(name, BindingFlags.Instance Or BindingFlags.NonPublic).GetValue(o)
     End Function
+
+    Private Function AllControls(root As Control) As IEnumerable(Of Control)
+        Return root.Controls.Cast(Of Control)().SelectMany(Function(c) {c}.Concat(AllControls(c)))
+    End Function
+
+    Private Sub PumpUntil(ready As Func(Of Boolean), Optional seconds As Double = 10)
+        Dim until As DateTime = DateTime.Now.AddSeconds(seconds)
+        Do
+            Application.DoEvents()
+            Threading.Thread.Sleep(10)
+        Loop While Not ready() AndAlso DateTime.Now < until
+    End Sub
 
     ''' <summary>Runs a screen off-screen until it has loaded, then looks at it.</summary>
     Private Sub WithScreen(c As Control, loading As Func(Of Boolean), look As Action)

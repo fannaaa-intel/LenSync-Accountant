@@ -6,8 +6,7 @@ Imports System.Globalization
 ''' - left: the LenSync brand panel (navy gradient with soft glows, logo, headline, what the system
 '''   does, and the studio's name / address / logo in a frosted card at the bottom);
 ''' - right: a clean white pane with the sign-in form: Username and Password (with icons, a focus halo
-'''   and an eye button to show / hide the password), Remember me switch, Forgot password link,
-'''   Log in + Clear, and a Sign up link.
+'''   and an eye button to show / hide the password), Forgot password link, Log in, and a Sign up link.
 ''' The studio's name, address and logo come from studio_settings.
 ''' This form is the application's main form: it hides while frmMain is open and comes back on logout.
 ''' </summary>
@@ -28,7 +27,6 @@ Public Class frmLogin
     Private ReadOnly lblCaps As New Label()
     Private ReadOnly txtUsername As New RoundedTextBox()
     Private ReadOnly txtPassword As New RoundedTextBox()
-    Private ReadOnly chkRememberMe As New ToggleSwitch()
     Private ReadOnly lnkForgotPassword As New LinkLabel()
     Private ReadOnly ntcMessage As New NoticeBar()
     Private ReadOnly btnLogin As New RoundedButton()
@@ -86,9 +84,6 @@ Public Class frmLogin
         txtPassword.UseSystemPasswordChar = True
         txtPassword.ShowPasswordToggle = True
 
-        chkRememberMe.Text = "Remember me"
-        chkRememberMe.BackColor = UiTheme.White
-
         StyleLink(lnkForgotPassword, "Forgot password?")
         StyleLink(lnkSignUp, "Create an account")
 
@@ -111,7 +106,7 @@ Public Class frmLogin
         lblFooter.AutoEllipsis = True
 
         pnlForm.Controls.AddRange(New Control() {lblUsername, txtUsername, lblPassword, lblCaps, txtPassword,
-                                                 chkRememberMe, lnkForgotPassword, ntcMessage, btnLogin,
+                                                 lnkForgotPassword, ntcMessage, btnLogin,
                                                  lblNoAccount, lnkSignUp})
         pnlPane.Controls.AddRange(New Control() {ntcDevMode, pnlForm, lblFooter})
         Controls.Add(pnlPane)
@@ -119,10 +114,9 @@ Public Class frmLogin
 
         txtUsername.TabIndex = 0
         txtPassword.TabIndex = 1
-        chkRememberMe.TabIndex = 2
-        lnkForgotPassword.TabIndex = 3
-        btnLogin.TabIndex = 4
-        lnkSignUp.TabIndex = 5
+        lnkForgotPassword.TabIndex = 2
+        btnLogin.TabIndex = 3
+        lnkSignUp.TabIndex = 4
         AcceptButton = btnLogin
 
         AddHandler btnLogin.Click, Sub(s, e) DoLogin()
@@ -196,11 +190,8 @@ Public Class frmLogin
         txtPassword.Bounds = New Rectangle(x - ring, lblPassword.Bottom + UiHelper.Dpi(7) - ring, fw + ring * 2, fieldH)
         y = txtPassword.Bottom - ring + UiHelper.Dpi(16)
 
-        chkRememberMe.Size = chkRememberMe.PreferredSize
-        Dim rowH As Integer = Math.Max(chkRememberMe.Height, lnkForgotPassword.Height)
-        chkRememberMe.Location = New Point(x - UiHelper.Dpi(2), y + (rowH - chkRememberMe.Height) \ 2)
-        lnkForgotPassword.Location = New Point(x + fw - lnkForgotPassword.Width, y + (rowH - lnkForgotPassword.Height) \ 2)
-        y += rowH + UiHelper.Dpi(24)
+        lnkForgotPassword.Location = New Point(x + fw - lnkForgotPassword.Width, y)
+        y += lnkForgotPassword.Height + UiHelper.Dpi(24)
 
         If _noticeShown Then
             ntcMessage.Bounds = New Rectangle(x, y, fw, ntcMessage.PreferredHeightFor(fw))
@@ -275,11 +266,7 @@ Public Class frmLogin
             ntcDevMode.ShowMessage(MessageKind.Warning, "⚠ " & EmailService.DevModeWarning)
             AppLog.Warn(EmailService.DevModeWarning)
         End If
-        Dim remembered As String = If(My.Settings.RememberedUsername, "").Trim()
-        If remembered.Length > 0 Then
-            txtUsername.Text = remembered
-            chkRememberMe.Checked = True
-        End If
+        ForgetRememberedUsername()
         UpdateFooter()
         LayoutPane()
     End Sub
@@ -289,6 +276,17 @@ Public Class frmLogin
         pnlBrand.Animate()
         FocusFirstEmpty()
         LoadStudio()
+    End Sub
+
+    ''' <summary>"Remember me" was removed in Phase 11.2: clears a username an older version saved for this Windows user.</summary>
+    Private Shared Sub ForgetRememberedUsername()
+        Try
+            If String.IsNullOrEmpty(My.Settings.RememberedUsername) Then Return
+            My.Settings.RememberedUsername = ""
+            My.Settings.Save()
+        Catch ex As Exception
+            AppLog.Error("Could not clear the remembered username.", ex)
+        End Try
     End Sub
 
     ''' <summary>Studio name / address / logo for the brand panel, and an early warning if the database is down.</summary>
@@ -424,7 +422,6 @@ Public Class frmLogin
 
         Select Case result.Status
             Case LoginStatus.Success
-                SaveRememberMe(username)
                 txtPassword.Clear()
                 HideNotice()
                 If result.User.MustChangePassword AndAlso Not ReplaceTemporaryPassword(result.User) Then Return
@@ -457,21 +454,10 @@ Public Class frmLogin
         Return False
     End Function
 
-    Private Sub SaveRememberMe(username As String)
-        Try
-            My.Settings.RememberedUsername = If(chkRememberMe.Checked, username, "")
-            My.Settings.Save()
-        Catch ex As Exception
-            AppLog.Error("Could not save the remembered username.", ex)
-        End Try
-    End Sub
-
     Private Sub SetBusy(busy As Boolean)
         _busy = busy
         btnLogin.Enabled = Not busy
         lnkForgotPassword.Enabled = Not busy
-        chkRememberMe.Enabled = Not busy
-
         lnkSignUp.Enabled = Not busy
         txtUsername.Enabled = Not busy
         txtPassword.Enabled = Not busy
@@ -496,14 +482,11 @@ Public Class frmLogin
         If main.LoggedOut Then
             ' Back to the login screen for the next user.
             txtPassword.Clear()
-            If Not chkRememberMe.Checked Then txtUsername.Clear()
+            txtUsername.Clear()
             Show()
             WindowState = FormWindowState.Maximized
             Activate()
-            If main.LogoutReason = LogoutKind.AutoLogout Then
-                ShowNotice(MessageKind.Warning,
-                           $"You were logged out after {main.AutoLogoutMinutes} minutes without activity. Log in again to continue.")
-            ElseIf main.LogoutReason = LogoutKind.AfterRestore Then
+            If main.LogoutReason = LogoutKind.AfterRestore Then
                 ShowNotice(MessageKind.Info, "The database was restored from a backup. Log in again to continue.")
             ElseIf main.LogoutReason = LogoutKind.EndedByAdmin Then
                 ShowNotice(MessageKind.Warning,
@@ -845,13 +828,14 @@ Public Class frmLogin
                                   Fade(UiTheme.TextOnNavyMuted, p), flags)
         End Sub
 
-        ''' <summary>Studio logo (or a camera glyph), name and address in a frosted card.</summary>
+        ''' <summary>Studio logo (when there is one), name and address in a frosted card.</summary>
         Private Sub DrawStudioCard(g As Graphics, r As Rectangle, p As Single)
             DrawGlass(g, r, UiHelper.Dpi(16.0F), p)
             Dim inner As Integer = UiHelper.Dpi(14)
             Dim logoS As Integer = r.Height - inner * 2
-            Dim logoRect As New Rectangle(r.X + inner, r.Y + inner, logoS, logoS)
+            Dim textX As Integer = r.X + inner + UiHelper.Dpi(4)
             If _logo IsNot Nothing Then
+                Dim logoRect As New Rectangle(r.X + inner, r.Y + inner, logoS, logoS)
                 Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(logoRect.X, logoRect.Y, logoS, logoS), UiHelper.Dpi(10.0F))
                     Using b As New SolidBrush(Fade(UiTheme.White, p))
                         g.FillPath(b, path)
@@ -861,12 +845,9 @@ Public Class frmLogin
                 Dim scale As Single = Math.Min(fit / CSng(_logo.Width), fit / CSng(_logo.Height))
                 Dim lw As Integer = CInt(_logo.Width * scale), lh As Integer = CInt(_logo.Height * scale)
                 g.DrawImage(_logo, New Rectangle(logoRect.X + (logoS - lw) \ 2, logoRect.Y + (logoS - lh) \ 2, lw, lh))
-            Else
-                DrawGlass(g, logoRect, UiHelper.Dpi(10.0F), p)
-                Icons.Draw(g, Icons.Camera, UiTheme.FontIcon, Fade(UiTheme.Gold, p), logoRect)
+                textX = logoRect.Right + UiHelper.Dpi(14)
             End If
 
-            Dim textX As Integer = logoRect.Right + UiHelper.Dpi(14)
             Dim textW As Integer = Math.Max(0, r.Right - inner - textX)
             Dim nameH As Integer = If(_studio.Length > 0, UiTheme.FontBodyBold.Height, 0)
             Dim addrH As Integer = If(_address.Length > 0, UiTheme.FontSmall.Height, 0)

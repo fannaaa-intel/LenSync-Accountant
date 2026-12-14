@@ -1,5 +1,5 @@
 ﻿''' <summary>
-''' Add / edit a revenue or expense category (Settings > Accounting). A new category gets its own ledger account:
+''' Add / edit a revenue or expense category (Settings > Categories). A new category gets its own ledger account:
 ''' the report group (Cost of Services or Operating Expenses) is chosen when adding and can't change later, so past
 ''' reports keep their meaning. Saving goes through CategoryRepository (administrator, audited).
 ''' </summary>
@@ -22,7 +22,7 @@ Public Class frmCategoryEditor
         _isNew = row.Id = 0
         ContentWidth96 = 440
         Dim kind As String = If(row.Kind = CategoryKind.Revenue, "revenue", "expense")
-        SetHeader("Settings · Accounting", If(_isNew, $"Add {kind} category", $"Edit {kind} category"),
+        SetHeader("Settings · Categories", If(_isNew, $"Add {kind} category", $"Edit {kind} category"),
                   If(_isNew, If(row.Kind = CategoryKind.Revenue,
                                 "A new ledger account (4xxx) is created for it; the Income Statement lists it under Revenue.",
                                 "A new ledger account is created for it in the report group you choose (5xxx Cost of Services or 6xxx Operating Expenses)."),

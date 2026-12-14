@@ -87,6 +87,7 @@ Public Class ucUserManagement
     Private ReadOnly dgvResets As New ThemedGrid()
 
     ' Activity log
+    Private ReadOnly swAuditType As New SegmentedSwitch()
     Private ReadOnly cboAuditUser As New RoundedDropDown()
     Private ReadOnly cboAuditAction As New RoundedDropDown()
     Private ReadOnly dtAudFrom As New RoundedDatePicker()
@@ -108,6 +109,7 @@ Public Class ucUserManagement
     Private _resets As New List(Of PasswordResetInfo)
     Private _audit As AuditSearchResult
     Private _auditOptionsLoaded As Boolean
+    Private _auditActions As New List(Of String)   ' every action found in the log
     Private _securityLoaded As Boolean
     Private _auditLoaded As Boolean
     Private _loadVersion, _securityVersion, _auditVersion As Integer
@@ -196,7 +198,7 @@ Public Class ucUserManagement
 
         card.Controls.AddRange(New Control() {swTabs, txtSearch, cboRole, cboStatus, btnView, btnEdit, btnApprove, btnActions, dgvUsers,
                                               btnEndSession, dgvSessions, swSecView, txtLogSearch, cboEvent, dtLogFrom, dtLogTo, dgvLogins, dgvResets,
-                                              cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, txtAuditSearch, dgvAudit, pnlAuditDetail})
+                                              swAuditType, cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, txtAuditSearch, dgvAudit, pnlAuditDetail})
         pnlPage.Controls.AddRange(New Control() {btnAdd, btnExport, ntcNotice, kpiTotal, kpiActive, kpiPending, kpiLocked, card})
         Controls.Add(pnlPage)
 
@@ -206,6 +208,7 @@ Public Class ucUserManagement
         cboStatus.SelectedIndex = 0
         cboEvent.SelectedIndex = 0
         swSecView.SelectedIndex = If(_auditMode, 1, 0)
+        swAuditType.SelectedIndex = 0
         cboAuditUser.Items = {"All users"}
         cboAuditUser.SelectedIndex = 0
         cboAuditAction.Items = {"All actions"}
@@ -279,8 +282,9 @@ Public Class ucUserManagement
         dgvUsers.AccessibleName = "Registered users"
         ' Two-line rows with room to breathe: "User" shows an initials badge, the full name and @username;
         ' "Contact" shows the email over the phone number. Username and Contact No. stay as hidden columns
-        ' (sorting / data), so 8 columns show instead of 10 and nothing is squeezed at 1366 × 768.
-        ' Minimums add up to about 1072; extra width at 1920 goes to User and Contact.
+        ' (sorting / data), so 7 columns show instead of 9 and nothing is squeezed at 1366 × 768.
+        ' Locked accounts and failed tries: View user, the Locked tile and the Locked filter.
+        ' Minimums add up to about 972; extra width at 1920 goes to User and Contact.
         dgvUsers.RowTemplate.Height = Dpi(UserRowHeight96)
         dgvUsers.ColumnHeadersHeight = Dpi(46)
         Dim roomy As New Padding(Dpi(14), 0, Dpi(14), 0)
@@ -293,13 +297,11 @@ Public Class ucUserManagement
         dgvUsers.AddColumn("colContact", "Contact No.", 1, 10).Visible = False
         dgvUsers.AddColumn("colRole", "Role", 11, 116)
         dgvUsers.AddColumn("colStatus", "Status", 9, 100)
-        dgvUsers.AddColumn("colSecurity", "Security", 9, 100)
         dgvUsers.AddColumn("colLast", "Last Login", 11, 122, GetType(DateTime), "MMM d, yyyy")
         dgvUsers.AddColumn("colCreated", "Created", 11, 124, GetType(DateTime), "MMM d, yyyy")
         dgvUsers.Columns("colId").DefaultCellStyle.ForeColor = UiTheme.TextMuted
         dgvUsers.Columns("colCreated").DefaultCellStyle.ForeColor = UiTheme.TextMuted
         dgvUsers.Columns("colLast").ToolTipText = "Date of the last log-in (View shows the time)"
-        dgvUsers.Columns("colSecurity").ToolTipText = "Locked accounts and failed log-in attempts since the last good log-in"
         AddHandler dgvUsers.SelectionChanged, Sub(s, e) UpdateButtons()
         AddHandler dgvUsers.CellPainting, AddressOf StatusPillPainting
         AddHandler dgvUsers.CellFormatting, AddressOf UserFormatting
@@ -400,6 +402,15 @@ Public Class ucUserManagement
     ''' right (who, when, where, which record, and the old → new values), so nothing has to squeeze under the list.
     ''' </summary>
     Private Sub BuildActivityTab()
+        swAuditType.Items = AuditGroups.Names
+        tips.SetToolTip(swAuditType, "Add: new records, imports, payments and sign-ups  ·  Edit: changes, adjustments and passwords  ·  " &
+                                     "Delete: deleted and voided  ·  Other: approvals, posting, reports, backups and the rest")
+        AddHandler swAuditType.SelectedIndexChanged,
+            Sub(s, e)
+                If _suppress Then Return
+                FillAuditActions()
+                LoadAudit()
+            End Sub
         cboAuditUser.HighlightActive = True
         cboAuditUser.AccessibleName = "User"
         cboAuditAction.HighlightActive = True
@@ -513,6 +524,16 @@ Public Class ucUserManagement
             Else
                 swTabs.SelectedIndex = CInt(value)
             End If
+        End Set
+    End Property
+
+    ''' <summary>The activity log's All / Add / Edit / Delete / Other filter.</summary>
+    Public Property AuditType As String
+        Get
+            Return AuditGroups.Names(Math.Max(0, swAuditType.SelectedIndex))
+        End Get
+        Set(value As String)
+            swAuditType.SelectedIndex = Math.Max(0, Array.IndexOf(AuditGroups.Names, value))
         End Set
     End Property
 
@@ -706,6 +727,9 @@ Public Class ucUserManagement
                 dgvLogins.Bounds = gridRect
                 dgvResets.Bounds = gridRect
             Case Tab.Activity
+                ' The kinds of activity, on the right of the tabs (above the log).
+                Dim tw As Integer = swAuditType.PreferredWidth()
+                swAuditType.Bounds = New Rectangle(card.Width - pad - tw, pad, tw, fh)
                 Dim dw As Integer = Dpi(150)
                 Dim cw2 As Integer = Dpi(170)
                 dtAudTo.Bounds = New Rectangle(card.Width - pad - dw, row2, dw, fh)
@@ -728,7 +752,7 @@ Public Class ucUserManagement
         Dim t As Tab = CurrentTab
         Dim users As Control() = {txtSearch, cboRole, cboStatus, btnView, btnEdit, btnApprove, btnActions, dgvUsers}
         Dim sec As Control() = {btnEndSession, dgvSessions, swSecView, txtLogSearch, cboEvent, dtLogFrom, dtLogTo, dgvLogins, dgvResets}
-        Dim act As Control() = {cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, txtAuditSearch, dgvAudit, pnlAuditDetail}
+        Dim act As Control() = {swAuditType, cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, txtAuditSearch, dgvAudit, pnlAuditDetail}
         For Each c In users
             c.Visible = t = Tab.Users
         Next
@@ -756,7 +780,7 @@ Public Class ucUserManagement
         LayoutPage()   ' the Activity tab needs a taller card than the others
         Dim order As Control() = If(t = Tab.Users, New Control() {swTabs, txtSearch, cboRole, cboStatus, dgvUsers, btnApprove, btnView, btnEdit, btnActions},
                                  If(t = Tab.Security, New Control() {swTabs, swSecView, txtLogSearch, cboEvent, dtLogFrom, dtLogTo, dgvSessions, dgvLogins, dgvResets, btnEndSession},
-                                    New Control() {swTabs, txtAuditSearch, cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, dgvAudit, pnlAuditDetail}))
+                                    New Control() {swTabs, swAuditType, txtAuditSearch, cboAuditUser, cboAuditAction, dtAudFrom, dtAudTo, dgvAudit, pnlAuditDetail}))
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -808,10 +832,14 @@ Public Class ucUserManagement
                 End If
             Case Tab.Activity
                 If _audit IsNot Nothing AndAlso _audit.Truncated Then
-                    Dim note As String = "Newest " & _audit.Rows.Count.ToString("#,##0", Formatters.Culture) & " shown: narrow the filters for older activity."
-                    Dim nw As Integer = UiHelper.TextWidth(g, note, UiTheme.FontSmall)
+                    ' Between the tabs and the type filter; the short form when there is little room.
+                    Dim room As Integer = swAuditType.Left - swTabs.Right - Dpi(24)
+                    Dim note As String = "Newest " & _audit.Rows.Count.ToString("#,##0", Formatters.Culture) & " shown"
+                    Dim longNote As String = note & ": narrow the filters for older activity."
+                    If UiHelper.TextWidth(g, longNote, UiTheme.FontSmall) + Dpi(4) <= room Then note = longNote
+                    Dim nw As Integer = Math.Min(room - Dpi(4), UiHelper.TextWidth(g, note, UiTheme.FontSmall))
                     TextRenderer.DrawText(g, note, UiTheme.FontSmall,
-                                          New Rectangle(card.Width - pad - nw - Dpi(4), pad + (Dpi(FieldHeight96) - UiTheme.FontSmall.Height) \ 2, nw + Dpi(4), UiTheme.FontSmall.Height),
+                                          New Rectangle(swAuditType.Left - Dpi(12) - nw - Dpi(4), pad + (Dpi(FieldHeight96) - UiTheme.FontSmall.Height) \ 2, nw + Dpi(4), UiTheme.FontSmall.Height),
                                           UiTheme.DarkGold, one)
                 End If
         End Select
@@ -1174,13 +1202,8 @@ Public Class ucUserManagement
         If u Is Nothing Then Return
         Dim col As String = dgvUsers.Columns(e.ColumnIndex).Name
         If u.IsDeleted Then e.CellStyle.ForeColor = UiTheme.TextDisabled
-        If col = "colSecurity" AndAlso u.IsLocked Then
-            e.CellStyle.ForeColor = UiTheme.Danger
-        ElseIf col = "colSecurity" AndAlso u.FailedLoginAttempts > 0 Then
-            e.CellStyle.ForeColor = UiTheme.DarkGold
-        End If
-        If (col = "colLast" OrElse col = "colContact" OrElse col = "colSecurity") AndAlso (e.Value Is Nothing OrElse IsDBNull(e.Value) OrElse Convert.ToString(e.Value) = "") Then
-            e.Value = If(col = "colLast", "Never", If(col = "colSecurity", "OK", "—"))
+        If (col = "colLast" OrElse col = "colContact") AndAlso (e.Value Is Nothing OrElse IsDBNull(e.Value) OrElse Convert.ToString(e.Value) = "") Then
+            e.Value = If(col = "colLast", "Never", "—")
             e.FormattingApplied = True
         End If
         If col = "colName" AndAlso u.Id = Session.CurrentUser?.Id Then
@@ -1286,7 +1309,7 @@ Public Class ucUserManagement
         dgvUsers.EmptyText = If(_data.Users.Count = 0, "No users yet.", "No users match these filters.")
         dgvUsers.Rows.Clear()
         For Each u In _users
-            Dim i As Integer = dgvUsers.Rows.Add(u.UserCode, u.FullName, u.Username, u.Email, u.ContactNo, u.Role, u.StatusText, u.SecurityText,
+            Dim i As Integer = dgvUsers.Rows.Add(u.UserCode, u.FullName, u.Username, u.Email, u.ContactNo, u.Role, u.StatusText,
                                                  If(u.LastLoginAt.HasValue, CObj(u.LastLoginAt.Value), Nothing), u.CreatedAt)
             dgvUsers.Rows(i).Tag = u
         Next
@@ -1368,6 +1391,17 @@ Public Class ucUserManagement
         If CurrentTab = Tab.Security Then RaiseEvent TabLoaded(Me, EventArgs.Empty)
     End Sub
 
+    ''' <summary>The Activity drop-down lists only the actions of the chosen type; keeps the choice when it still fits.</summary>
+    Private Sub FillAuditActions()
+        Dim keep As String = cboAuditAction.SelectedItem
+        Dim items As String() = {"All actions"}.Concat(_auditActions.Where(Function(a) AuditGroups.Matches(AuditType, a))).ToArray()
+        Dim was As Boolean = _suppress
+        _suppress = True
+        cboAuditAction.Items = items
+        cboAuditAction.SelectedIndex = Math.Max(0, Array.IndexOf(items, keep))
+        _suppress = was
+    End Sub
+
     ''' <summary>Activity log with the current filters.</summary>
     Public Async Sub LoadAudit()
         If Not _allowed Then Return
@@ -1377,6 +1411,7 @@ Public Class ucUserManagement
         Dim f As New AuditFilter With {
             .Username = If(cboAuditUser.SelectedIndex > 0, cboAuditUser.SelectedItem, ""),
             .Action = If(cboAuditAction.SelectedIndex > 0, cboAuditAction.SelectedItem, ""),
+            .Group = AuditType,
             .FromDate = Min(dtAudFrom.Value, dtAudTo.Value),
             .ToExclusive = Max(dtAudFrom.Value, dtAudTo.Value).AddDays(1),
             .Search = txtAuditSearch.Text.Trim()}
@@ -1404,9 +1439,9 @@ Public Class ucUserManagement
                 _suppress = True
                 cboAuditUser.Items = {"All users"}.Concat(options.Item1).ToArray()
                 cboAuditUser.SelectedIndex = 0
-                cboAuditAction.Items = {"All actions"}.Concat(options.Item2).ToArray()
-                cboAuditAction.SelectedIndex = 0
                 _suppress = False
+                _auditActions = options.Item2
+                FillAuditActions()
             End If
             _audit = result
             dgvAudit.Rows.Clear()
@@ -1724,7 +1759,7 @@ Public Class ucUserManagement
                 t = ExportService.FromGrid(dgvAudit, "Activity Log", If(_auditMode, "Audit Trail", AppScreens.Title(AppScreen.Users)) & " – Activity log")
                 t.SourceTable = "audit_log"
                 t.FilterLines.Add("Dates: " & range(dtAudFrom, dtAudTo))
-                t.FilterLines.Add("User: " & cboAuditUser.SelectedItem & "  ·  Activity: " & cboAuditAction.SelectedItem)
+                t.FilterLines.Add("Type: " & AuditType & "  ·  User: " & cboAuditUser.SelectedItem & "  ·  Activity: " & cboAuditAction.SelectedItem)
                 If txtAuditSearch.Text.Trim().Length > 0 Then t.FilterLines.Add("Search: """ & txtAuditSearch.Text.Trim() & """")
                 t.TotalsLabel = "Total: " & Formatters.Count(dgvAudit.Rows.Count, "activity", "activities")
                 t.Legend = "From the audit log (append-only). Old → new values of each change are in the Activity log screen."

@@ -14,7 +14,8 @@ End Class
 ''' <summary>The sections of the Settings screen, in the order of its left-hand list.</summary>
 Public Enum SettingsSection
     General
-    Accounting
+    Categories
+    AccountingPeriods
     UserAccess
     Notifications
     Email
@@ -39,7 +40,6 @@ Public NotInheritable Class SettingsRules
     Public Const DefaultTimeFormat As String = "12h"
     Public Shared ReadOnly DateFormats As String() = {"MM/dd/yyyy", "dd/MM/yyyy"}
     Public Shared ReadOnly TimeFormats As String() = {"12h", "24h"}
-    Public Shared ReadOnly Methods As String() = {"Cash", "Accrual"}
     Public Shared ReadOnly Schedules As String() = {"Off", "Daily", "Weekly", "Monthly"}
     Public Shared ReadOnly AppliesTo As String() = {"Operating", "Inventory", "Both"}
     Public Const MaxLogoBytes As Integer = 1024 * 1024
@@ -49,7 +49,8 @@ Public NotInheritable Class SettingsRules
     Public Shared Function SectionTitle(s As SettingsSection) As String
         Select Case s
             Case SettingsSection.General : Return "General"
-            Case SettingsSection.Accounting : Return "Accounting"
+            Case SettingsSection.Categories : Return "Categories"
+            Case SettingsSection.AccountingPeriods : Return "Accounting Periods"
             Case SettingsSection.UserAccess : Return "User & Access"
             Case SettingsSection.Notifications : Return "Notifications"
             Case SettingsSection.Email : Return "Email (SMTP)"
@@ -101,7 +102,7 @@ Public NotInheritable Class SettingsRules
         If Not IsValidTin(s.Tin) Then Return "Enter the TIN as digits with optional dashes (for example 123-456-789-000), or leave it empty."
         If Not DateFormats.Contains(s.DateFormat) Then Return "Choose a date format."
         If Not TimeFormats.Contains(s.TimeFormat) Then Return "Choose a time format."
-        Return Nothing
+        Return FiscalYearProblem(s)
     End Function
 
     ''' <summary>Empty, or 9 to 14 digits with optional dashes / spaces (BIR TIN with branch code).</summary>
@@ -145,24 +146,23 @@ Public NotInheritable Class SettingsRules
         Return Date.DaysInMonth(2001, month)
     End Function
 
-    Public Shared Function AccountingProblem(s As StudioSettings) As String
-        If Not Methods.Contains(s.AccountingMethod) Then Return "Choose Cash or Accrual."
+    Public Shared Function FiscalYearProblem(s As StudioSettings) As String
         If s.FiscalYearStartMonth < 1 OrElse s.FiscalYearStartMonth > 12 Then Return "Choose the month the fiscal year starts."
         If s.FiscalYearStartDay < 1 OrElse s.FiscalYearStartDay > MaxFiscalDay(s.FiscalYearStartMonth) Then
             Return $"The fiscal year start day must be between 1 and {MaxFiscalDay(s.FiscalYearStartMonth)} for that month."
         End If
-        If s.TaxRate < 0D OrElse s.TaxRate > 100D OrElse Decimal.Round(s.TaxRate, 2) <> s.TaxRate Then Return "The tax rate must be between 0 and 100 (up to 2 decimals)."
-        If s.TaxEnabled AndAlso If(s.TaxType, "").Trim().Length = 0 Then Return "Enter the tax type (for example Percentage Tax or VAT), or turn tax off."
-        Dim p As String = TooLong(s.TaxType, 30, "The tax type")
-        If p IsNot Nothing Then Return p
-        If s.CapitalisationThreshold < 0D OrElse s.CapitalisationThreshold > 9999999999.99D Then Return "Enter a capitalisation threshold of ₱0.00 or more."
+        Return Nothing
+    End Function
+
+    ''' <summary>Fixed Assets > Threshold: the smallest equipment expense that can become a fixed asset.</summary>
+    Public Shared Function ThresholdProblem(threshold As Decimal) As String
+        If threshold < 0D OrElse threshold > 9999999999.99D OrElse Decimal.Round(threshold, 2) <> threshold Then Return "Enter a capitalisation threshold of ₱0.00 or more."
         Return Nothing
     End Function
 
     Public Shared Function AccessProblem(s As StudioSettings) As String
         If s.PasswordMinLength < 6 OrElse s.PasswordMinLength > 64 Then Return "The minimum password length must be between 6 and 64."
         If s.MaxFailedLogins < 1 OrElse s.MaxFailedLogins > 20 Then Return "Failed log-ins before locking must be between 1 and 20."
-        If s.AutoLogoutMinutes < 0 OrElse s.AutoLogoutMinutes > 480 Then Return "Auto-logout must be between 0 (off) and 480 minutes."
         If s.OtpExpiryMinutes < 1 OrElse s.OtpExpiryMinutes > 60 Then Return "The reset code must expire after 1 to 60 minutes."
         Return Nothing
     End Function
@@ -232,7 +232,7 @@ Public Enum CategoryKind
     Expense
 End Enum
 
-''' <summary>A revenue or expense category with its ledger account (Settings > Accounting).</summary>
+''' <summary>A revenue or expense category with its ledger account (Settings > Categories).</summary>
 Public Class CategoryRow
     Public Property Kind As CategoryKind
     Public Property Id As Integer

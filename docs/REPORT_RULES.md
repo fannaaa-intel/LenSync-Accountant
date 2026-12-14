@@ -157,7 +157,7 @@ Defaults (seed data, changed in Settings later):
 | Category | Account | Section |
 |---|---|---|
 | Photography Supplies (Inventory purchases of paper, ink, prints, frames) | 5000 Photography Supplies | Cost of Services |
-| Rent, Electricity, Water, Internet, Salaries and Wages, Transportation, Equipment Maintenance, Marketing and Advertising, Office Supplies, Other Operating Expenses | 6000–6990 | Operating Expenses |
+| Rent, Electricity, Water, Internet, Salaries, Transportation, Equipment Maintenance, Marketing and Advertising, Office Supplies, Other Operating Expenses | 6000–6990 | Operating Expenses |
 | Equipment | 6090 Equipment | Operating Expenses when below the capitalisation threshold; otherwise capitalised (§4a) |
 | (depreciation entries) | 6095 Depreciation Expense | Operating Expenses |
 
@@ -170,7 +170,7 @@ Expenses* (Phase 5) and shows in the import summary so the admin can fix the map
 
 A camera is not an expense in the month it is bought; it is used for years.
 
-- **Capitalisation threshold:** `studio_settings.capitalisation_threshold` (default ₱10,000). Categories
+- **Capitalisation threshold:** `studio_settings.capitalisation_threshold` (default ₱10,000; Fixed Assets > Threshold). Categories
   marked `can_capitalise` (Equipment in the seed) can be capitalised.
 - **Capitalise** (administrator, Expenses: right-click the bill): the expense must be approved, not
   deleted or a duplicate, in a category that can be capitalised, at least the threshold, never adjusted,

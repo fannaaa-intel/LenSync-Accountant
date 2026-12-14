@@ -536,17 +536,21 @@ closed-period triggers refuse updates to those rows).
       Staff see the reason on the record, in Edit, and in the dashboard row "Rejected: please correct")_
 
 ### 11.2 Settings and small removals
-- [ ] Migration 006: rename account 6040 and its category to "Salaries"; set auto-logout to 0 (3, 13)
-- [ ] "Salaries" shown on every screen, new report and journal entry line (3)
-- [ ] New Settings sections **Categories** and **Accounting periods**; then remove Accounting (7)
-- [ ] Fiscal year moved to General, equipment threshold to Fixed Assets; Cash/Accrual and tax hidden (7)
-- [ ] Messages that point to Settings > Accounting name the new sections (7)
-- [ ] System information: fixed details removed, refreshes when opened and every minute, no Refresh button (8, 15)
-- [ ] Auto-logout removed: setting, idle watcher and login message; old history rows still readable (13)
-- [ ] Camera icon removed from the sidebar, login and logo preview; different icon for Fixed Assets (9)
-- [ ] Security column removed from the users list and its export (6)
-- [ ] "Remember me" and the saved username removed from login (17)
-- [ ] Activity log filter Add / Edit / Delete / Other, also in Settings > Audit Trail (14)
+- [x] Migration 006: rename account 6040 and its category to "Salaries"; set auto-logout to 0 (3, 13)
+      _(`database/migrations/2026-12-14/006_salaries_and_auto_logout.sql`; transactions store the category id, so no
+      closed-month row is touched. **Not yet run on the live `lensync_accounting_db`**)_
+- [x] "Salaries" shown on every screen, new report and journal entry line (3)
+- [x] New Settings sections **Categories** and **Accounting periods**; then remove Accounting (7)
+- [x] Fiscal year moved to General, equipment threshold to Fixed Assets; Cash/Accrual and tax hidden (7)
+      _(Fixed Assets > **Threshold…**)_
+- [x] Messages that point to Settings > Accounting name the new sections (7)
+- [x] System information: fixed details removed, refreshes when opened and every minute, no Refresh button (8, 15)
+- [x] Auto-logout removed: setting, idle watcher and login message; old history rows still readable (13)
+- [x] Camera icon removed from the sidebar, login and logo preview; different icon for Fixed Assets (9)
+- [x] Security column removed from the users list and its export (6)
+- [x] "Remember me" and the saved username removed from login (17)
+- [x] Activity log filter Add / Edit / Delete / Other, also in Settings > Audit Trail (14)
+      _(tests and manual steps for 11.2: `docs/TESTS_PHASE11_2.md`; the user manual is updated in 11.9)_
 
 ### 11.3 Credit terms
 - [ ] Migration 007: terms on expenses; terms and due date on revenue and the Billing staging table; default terms (30)

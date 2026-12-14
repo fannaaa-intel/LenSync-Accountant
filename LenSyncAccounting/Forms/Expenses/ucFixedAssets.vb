@@ -34,6 +34,7 @@ Public Class ucFixedAssets
     Private ReadOnly btnExport As New RoundedButton()
     Private ReadOnly mnuExport As ContextMenuStrip = ThemedMenu.Create()
     Private ReadOnly btnDepreciate As New RoundedButton()
+    Private ReadOnly btnThreshold As New RoundedButton()
     Private ReadOnly ntcNotice As New NoticeBar()
     Private ReadOnly kpiAssets As New KpiTile()
     Private ReadOnly kpiAccumulated As New KpiTile()
@@ -98,6 +99,8 @@ Public Class ucFixedAssets
                     "Create the month's depreciation entry (Draft): Dr Depreciation Expense / Cr Accumulated Depreciation")
         btnDepreciate.IconGlyph = Icons.Journal
         AddHandler btnDepreciate.Click, Sub(s, e) PostDepreciation()
+        SetupButton(btnThreshold, "Threshold…", RoundedButtonStyle.Secondary, "The smallest equipment expense that can be capitalised")
+        AddHandler btnThreshold.Click, Sub(s, e) EditThreshold()
         ntcNotice.Visible = False
         ntcNotice.Cursor = Cursors.Hand
         AddHandler ntcNotice.Click, Sub(s, e) HideNotice()
@@ -164,7 +167,7 @@ Public Class ucFixedAssets
         AddHandler dgvSchedule.CellFormatting, AddressOf ScheduleFormatting
 
         card.Controls.AddRange(New Control() {swStatus, txtSearch, btnDetails, btnDispose, btnExpense, dgvAssets, dgvSchedule})
-        pnlPage.Controls.AddRange(New Control() {btnDepreciate, btnBack, btnExport, ntcNotice, kpiAssets, kpiAccumulated, kpiBook, kpiDue, card})
+        pnlPage.Controls.AddRange(New Control() {btnDepreciate, btnBack, btnExport, btnThreshold, ntcNotice, kpiAssets, kpiAccumulated, kpiBook, kpiDue, card})
         Controls.Add(pnlPage)
 
         _suppress = True
@@ -178,8 +181,9 @@ Public Class ucFixedAssets
             card.Enabled = False
             btnExport.Visible = False
             btnDepreciate.Visible = False
+            btnThreshold.Visible = False
         End If
-        Dim order As Control() = {btnDepreciate, btnExport, btnBack, kpiDue, card}
+        Dim order As Control() = {btnDepreciate, btnThreshold, btnExport, btnBack, kpiDue, card}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
@@ -273,8 +277,8 @@ Public Class ucFixedAssets
         Dim bh As Integer = Dpi(FieldHeight96)
         Dim by As Integer = y + (hh - bh) \ 2
         Dim right As Integer = x + cw
-        For Each b In New RoundedButton() {btnBack, btnExport, btnDepreciate}
-            If (b Is btnExport OrElse b Is btnDepreciate) AndAlso Not _allowed Then Continue For
+        For Each b In New RoundedButton() {btnBack, btnExport, btnThreshold, btnDepreciate}
+            If b IsNot btnBack AndAlso Not _allowed Then Continue For
             Dim bw As Integer = If(b Is btnExport OrElse b Is btnDepreciate, b.PreferredWidth(Nothing), TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30))
             b.Bounds = New Rectangle(right - bw, by, bw, bh)
             right = b.Left - Dpi(8)
@@ -336,8 +340,8 @@ Public Class ucFixedAssets
         TextRenderer.DrawText(g, AppScreens.Title(AppScreen.FixedAssets), UiTheme.FontGreeting,
                               New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, one)
         y += UiTheme.FontGreeting.Height + Dpi(4)
-        Dim sub_ As String = "Equipment capitalised from expenses, depreciated straight-line every month."
-        If _data IsNot Nothing Then sub_ &= $" Capitalisation threshold {Formatters.Peso(_data.Threshold)}."
+        Dim sub_ As String = "Equipment from expenses, depreciated monthly."
+        If _data IsNot Nothing Then sub_ &= $" Threshold {Formatters.Peso(_data.Threshold)}."
         If _loading Then
             sub_ &= "  ·  Loading…"
         ElseIf _loadedAt.HasValue Then
@@ -536,10 +540,21 @@ Public Class ucFixedAssets
         btnExpense.Enabled = idle AndAlso a IsNot Nothing AndAlso a.ExpenseId.HasValue
         btnExpense.Text = If(a IsNot Nothing AndAlso a.ExpenseNo.Length > 0, "Open " & a.ExpenseNo, "Open Expense")
         btnDepreciate.Enabled = idle
+        btnThreshold.Enabled = idle AndAlso _data IsNot Nothing
         ArrangeCard()
     End Sub
 
 #End Region
+
+    ''' <summary>The capitalisation threshold (studio_settings; it was in Settings > Accounting before Phase 11.2).</summary>
+    Private Sub EditThreshold()
+        If Not _allowed OrElse _busy OrElse _data Is Nothing Then Return
+        Using dlg As New frmEquipmentThreshold(_data.Threshold)
+            If dlg.ShowDialog(FindForm()) <> DialogResult.OK Then Return
+            ShowNotice(MessageKind.Success, $"Equipment of {Formatters.Peso(dlg.Threshold)} or more can now be capitalised. Assets already recorded don't change.")
+        End Using
+        Reload()
+    End Sub
 
 #Region "Export and print"
 

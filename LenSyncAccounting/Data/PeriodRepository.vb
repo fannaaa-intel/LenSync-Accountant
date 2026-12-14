@@ -2,7 +2,7 @@ Imports System.Globalization
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Accounting periods (Settings > Accounting): list, add a month, close, reopen. Administrators only (Session +
+''' Accounting periods (Settings > Accounting Periods): list, add a month, close, reopen. Administrators only (Session +
 ''' database). Closing makes every record dated inside the period read-only (the triggers check fn_period_is_closed).
 ''' Reopening (decided 2026-12-08) needs a reason, goes latest-first and is written to audit_log; the database
 ''' refuses a reopen without reopened_by / reopened_at / reopen_reason, or while a later period is still closed.

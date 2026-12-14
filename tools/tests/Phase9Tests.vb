@@ -15,8 +15,8 @@ Imports MySql.Data.MySqlClient
 ' Every action goes through the real repositories / services.
 '   1. staff are refused every Settings call (and the screen, and the audit-trail export); nothing changes
 '   2. General: saves, only changed fields audited, date format applied, logo checks
-'   3. User & Access: password rules (sign-up, admin reset, My Account), auto-logout
-'   4. Accounting: fiscal year and cash / accrual reach the reports; invalid values refused
+'   3. User & Access: password rules (sign-up, admin reset, My Account)
+'   4. Fiscal year (General) and a stored Accrual method reach the reports; equipment threshold; invalid values refused
 '   5. Notifications and Email (SMTP password encrypted with DPAPI, never in audit_log)
 '   6. Categories: ledger account created, used by the expense form, deactivate, coverage refusals
 '   7. Accounting periods: close in order, reopen latest first with a reason, the database triggers
@@ -83,7 +83,7 @@ Module Phase9Tests
         Dim refusals As New Dictionary(Of String, Action) From {
             {"GetAll", Sub() SettingsRepository.GetAll()},
             {"SaveGeneral", Sub() SettingsRepository.SaveGeneral(s0, False)},
-            {"SaveAccounting", Sub() SettingsRepository.SaveAccounting(s0)},
+            {"SaveEquipmentThreshold", Sub() SettingsRepository.SaveEquipmentThreshold(5000D)},
             {"SaveAccess", Sub() SettingsRepository.SaveAccess(s0)},
             {"SaveNotifications", Sub() SettingsRepository.SaveNotifications(s0)},
             {"SaveEmail", Sub() SettingsRepository.SaveEmail(s0, "x")},
@@ -184,15 +184,14 @@ Module Phase9Tests
         withLogo.Logo?.Dispose()
 
         ' ---------------------------------------------------------------------------------------------
-        Section("3. User & Access: password rules everywhere, auto-logout")
+        Section("3. User & Access: password rules everywhere")
         s = SettingsRepository.GetAll()
         s.PasswordMinLength = 10
         s.PasswordRequireSymbol = True
-        s.AutoLogoutMinutes = 30
         SettingsRepository.SaveAccess(s)
         Dim policy As PasswordPolicy = AuthService.GetSettingsOrDefaults().GetPasswordPolicy()
-        Check($"saved: {policy.Describe()}; auto-logout {AuthService.GetSettingsOrDefaults().AutoLogoutMinutes} min",
-              policy.MinLength = 10 AndAlso policy.RequireSymbol AndAlso AuthService.GetSettingsOrDefaults().AutoLogoutMinutes = 30)
+        Check($"saved: {policy.Describe()}",
+              policy.MinLength = 10 AndAlso policy.RequireSymbol)
         Dim weak As ActionResult = AuthService.SignUp("Nine Tester", "ninetester", "nine@example.com", "Abcdefg12", True)
         Dim strong As ActionResult = AuthService.SignUp("Nine Tester", "ninetester", "nine@example.com", "Abcdefg12!x", True)
         Check("sign-up: a 9-character password without a symbol is refused, a 10+ with a symbol accepted", Not weak.Ok AndAlso strong.Ok, weak.Message & " / " & strong.Message)
@@ -209,12 +208,12 @@ Module Phase9Tests
         Check("a too-short minimum length is refused", SettingsRules.AccessProblem(badAccess) IsNot Nothing AndAlso ExpectRefused(Sub() SettingsRepository.SaveAccess(badAccess)) IsNot Nothing)
 
         ' ---------------------------------------------------------------------------------------------
-        Section("4. Accounting: fiscal year and method reach the reports")
+        Section("4. Fiscal year and method reach the reports; equipment threshold")
         s = SettingsRepository.GetAll()
         s.FiscalYearStartMonth = 4
         s.FiscalYearStartDay = 1
-        s.AccountingMethod = "Accrual"
-        SettingsRepository.SaveAccounting(s)
+        SettingsRepository.SaveGeneral(s, False)
+        Exec("UPDATE studio_settings SET accounting_method = 'Accrual' WHERE id = 1")   ' no screen sets it since Phase 11.2
         Dim o As FinancialService.StatementOptions = FinancialService.OptionsFor(ReportPeriodType.Monthly, New Date(2026, 11, 1), New Date(2026, 11, 30))
         Check("FinancialService.OptionsFor reads fiscal year start April 1 and the requested method Accrual",
               o.FiscalStartMonth = 4 AndAlso o.FiscalStartDay = 1 AndAlso o.RequestedMethod = "Accrual")
@@ -222,12 +221,19 @@ Module Phase9Tests
         Dim rh As Dictionary(Of String, Object) = Row1("SELECT accounting_method, requested_method FROM report_history ORDER BY id DESC LIMIT 1")
         Check($"a generated report records requested_method = Accrual (computed on {rh("accounting_method")}: accrual isn't tracked yet)",
               CStr(rh("requested_method")) = "Accrual" AndAlso st.RequestedBasis = AccountingMethod.Accrual)
-        s.AccountingMethod = "Cash"
-        SettingsRepository.SaveAccounting(s)
+        Exec("UPDATE studio_settings SET accounting_method = 'Cash' WHERE id = 1")
         Dim badFy As StudioSettings = s.CloneWithoutImage()
         badFy.FiscalYearStartMonth = 2
         badFy.FiscalYearStartDay = 30
-        Check("February 30 as the fiscal year start is refused", SettingsRules.AccountingProblem(badFy) IsNot Nothing AndAlso ExpectRefused(Sub() SettingsRepository.SaveAccounting(badFy)) IsNot Nothing)
+        Check("February 30 as the fiscal year start is refused", SettingsRules.FiscalYearProblem(badFy) IsNot Nothing AndAlso ExpectRefused(Sub() SettingsRepository.SaveGeneral(badFy, False)) IsNot Nothing)
+        auditMax = Scalar(Of Long)("SELECT MAX(id) FROM audit_log")
+        Dim oldThreshold As Decimal = s.CapitalisationThreshold
+        SettingsRepository.SaveEquipmentThreshold(7500D)
+        Check("equipment threshold: saved, one audit row naming Fixed Assets; a negative one is refused",
+              SettingsRepository.GetAll().CapitalisationThreshold = 7500D AndAlso
+              Scalar(Of Integer)($"SELECT COUNT(*) FROM audit_log WHERE id > {auditMax} AND action = 'Edit' AND description LIKE 'Fixed Assets >%'") = 1 AndAlso
+              ExpectRefused(Sub() SettingsRepository.SaveEquipmentThreshold(-1D)) IsNot Nothing)
+        SettingsRepository.SaveEquipmentThreshold(oldThreshold)
 
         ' ---------------------------------------------------------------------------------------------
         Section("5. Notifications and Email (SMTP)")

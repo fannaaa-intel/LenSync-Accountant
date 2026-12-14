@@ -682,7 +682,7 @@ Public Class ucDashboard
             rowRejected.SetContent("Rejected: please correct", Icons.Warning, placeholder, "", ActionRow.RowTone.Done)
             rowDuplicates.SetContent("Likely duplicates", Icons.Copy, placeholder, "", ActionRow.RowTone.Done)
             rowJournals.SetContent("Journal entries to post", Icons.Journal, placeholder, "", ActionRow.RowTone.Done)
-            rowDepreciation.SetContent("Depreciation", Icons.Camera, placeholder, "", ActionRow.RowTone.Done)
+            rowDepreciation.SetContent("Depreciation", Icons.Equipment, placeholder, "", ActionRow.RowTone.Done)
             Return
         End If
         SetCountRow(rowBalances, "Balances due", Icons.Document, a.InvoicesWithBalance,
@@ -708,10 +708,10 @@ Public Class ucDashboard
         SetCountRow(rowJournals, "Journal entries to post", Icons.Journal, a.DraftJournalEntries,
                     If(a.DraftJournalEntries > 0, "Drafts don't count until posted", "No drafts waiting"))
         If a.DepreciationDueMonth.HasValue Then
-            rowDepreciation.SetContent("Depreciation not posted for " & FixedAssetRules.MonthName(a.DepreciationDueMonth.Value), Icons.Camera,
+            rowDepreciation.SetContent("Depreciation not posted for " & FixedAssetRules.MonthName(a.DepreciationDueMonth.Value), Icons.Equipment,
                                        Formatters.Peso(a.DepreciationDueAmount) & " due", "!", ActionRow.RowTone.Warning)
         Else
-            rowDepreciation.SetContent("Depreciation", Icons.Camera, "Up to date", "0", ActionRow.RowTone.Done)
+            rowDepreciation.SetContent("Depreciation", Icons.Equipment, "Up to date", "0", ActionRow.RowTone.Done)
         End If
     End Sub
 
