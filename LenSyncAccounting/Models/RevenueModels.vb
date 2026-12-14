@@ -2,8 +2,12 @@
 Public Enum RevenueReview
     ''' <summary>Everything except resolved (soft-deleted) rows.</summary>
     All
-    Unverified
-    Verified
+    ''' <summary>Waiting for the administrator.</summary>
+    Pending
+    ''' <summary>Counts in the totals (is_verified = 1).</summary>
+    Approved
+    ''' <summary>Sent back by the administrator with a reason.</summary>
+    Rejected
     Duplicates
     ''' <summary>Resolved duplicates and other soft-deleted rows.</summary>
     Deleted
@@ -60,7 +64,10 @@ Public Class RevenueRow
     Public Property Status As String = ""
     ''' <summary>Amount of this one billing transaction.</summary>
     Public Property AmountPaid As Decimal
+    ''' <summary>Approved by the administrator (is_verified).</summary>
     Public Property IsVerified As Boolean
+    Public Property IsRejected As Boolean
+    Public Property RejectionReason As String = ""
     Public Property IsDuplicate As Boolean
     Public Property IsDeleted As Boolean
     ''' <summary>Billing reference (e.g. BP-10117): tells apart two rows of the same invoice.</summary>
@@ -73,19 +80,31 @@ Public Class RevenueRow
         End Get
     End Property
 
-    ''' <summary>Verified / Unverified / Likely duplicate / Resolved.</summary>
+    ''' <summary>Pending / Approved / Rejected / Likely duplicate / Resolved.</summary>
     Public ReadOnly Property ReviewText As String
         Get
-            Return RevenueRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+            Return RevenueRules.ReviewText(IsVerified, IsRejected, IsDuplicate, IsDeleted)
         End Get
     End Property
 
-    ''' <summary>Can be verified now: not yet verified, not flagged, not deleted.</summary>
-    Public ReadOnly Property CanVerify As Boolean
+    ''' <summary>Waiting for the administrator: not approved, rejected, flagged or deleted. Only these can be rejected.</summary>
+    Public ReadOnly Property IsPending As Boolean
+        Get
+            Return CanApprove AndAlso Not IsRejected
+        End Get
+    End Property
+
+    ''' <summary>Can be approved now (Pending, or Rejected when the administrator changes their mind).</summary>
+    Public ReadOnly Property CanApprove As Boolean
         Get
             Return Not IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted
         End Get
     End Property
+
+    ''' <summary>Staff may flag only Pending records as duplicates; the administrator may flag any.</summary>
+    Public Function CanFlag(isAdmin As Boolean) As Boolean
+        Return Not IsDeleted AndAlso Not IsDuplicate AndAlso (isAdmin OrElse IsPending)
+    End Function
 End Class
 
 ''' <summary>Review-state wording shared by the grid, the details dialog and the audit text.</summary>
@@ -93,35 +112,44 @@ Public NotInheritable Class RevenueRules
     Private Sub New()
     End Sub
 
-    Public Const TextVerified As String = "Verified"
-    Public Const TextUnverified As String = "Unverified"
+    Public Const TextApproved As String = "Approved"
+    Public Const TextPending As String = "Pending"
+    Public Const TextRejected As String = "Rejected"
     Public Const TextDuplicate As String = "Likely duplicate"
     Public Const TextResolved As String = "Resolved"
 
-    Public Shared Function ReviewText(isVerified As Boolean, isDuplicate As Boolean, isDeleted As Boolean) As String
+    ''' <summary>Longest rejection_reason.</summary>
+    Public Const MaxRejectionLength As Integer = 255
+
+    Public Shared Function ReviewText(isVerified As Boolean, isRejected As Boolean, isDuplicate As Boolean, isDeleted As Boolean) As String
         If isDeleted Then Return TextResolved
         If isDuplicate Then Return TextDuplicate
-        Return If(isVerified, TextVerified, TextUnverified)
+        Return ApprovalText(isVerified, isRejected)
+    End Function
+
+    ''' <summary>Pending / Approved / Rejected.</summary>
+    Public Shared Function ApprovalText(isVerified As Boolean, isRejected As Boolean) As String
+        Return If(isVerified, TextApproved, If(isRejected, TextRejected, TextPending))
     End Function
 End Class
 
 ''' <summary>The five summary cards. Each says which records it counts.</summary>
 Public Class RevenueSummary
-    ''' <summary>ReportRules revenue for the range: verified transactions + posted journal lines (same as the dashboard).</summary>
+    ''' <summary>ReportRules revenue for the range: approved transactions + posted journal lines (same as the dashboard).</summary>
     Public Property TotalRevenue As Decimal
     ''' <summary>Part of TotalRevenue that comes from posted journal entries.</summary>
     Public Property JournalAdjustments As Decimal
-    ''' <summary>Verified payments received in the range (amount_paid on payment_date).</summary>
+    ''' <summary>Approved payments received in the range (amount_paid on payment_date).</summary>
     Public Property PaymentsReceived As Decimal
     Public Property PaymentsCount As Integer
-    ''' <summary>All open invoices from v_invoice_balances (any date, verified or not): the dashboard's Receivables.</summary>
+    ''' <summary>All open invoices from v_invoice_balances (any date, approved or not): the dashboard's Receivables.</summary>
     Public Property Outstanding As Decimal
     Public Property OpenInvoices As Integer
-    ''' <summary>Verified payments (cash basis) or verified invoices (accrual basis) in the range.</summary>
+    ''' <summary>Approved payments (cash basis) or approved invoices (accrual basis) in the range.</summary>
     Public Property Transactions As Integer
     ''' <summary>Revenue of those transactions (journal lines left out), for the average.</summary>
     Public Property TransactionRevenue As Decimal
-    ''' <summary>Rows in the range not counted yet: unverified, and flagged as likely duplicates.</summary>
+    ''' <summary>Rows in the range not counted yet: pending, and flagged as likely duplicates.</summary>
     Public Property UnverifiedInRange As Integer
     Public Property DuplicatesInRange As Integer
 
@@ -185,6 +213,10 @@ Public Class RevenueDetail
     Public Property IsVerified As Boolean
     Public Property VerifiedBy As String = ""
     Public Property VerifiedAt As DateTime?
+    Public Property IsRejected As Boolean
+    Public Property RejectedBy As String = ""
+    Public Property RejectedAt As DateTime?
+    Public Property RejectionReason As String = ""
     Public Property IsDuplicate As Boolean
     Public Property DuplicateOfNo As String = ""
     Public Property DuplicateNote As String = ""
@@ -200,7 +232,7 @@ Public Class RevenueDetail
 
     Public ReadOnly Property ReviewText As String
         Get
-            Return RevenueRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+            Return RevenueRules.ReviewText(IsVerified, IsRejected, IsDuplicate, IsDeleted)
         End Get
     End Property
 End Class
@@ -263,7 +295,7 @@ Public Class BillingImportResult
     End Property
 End Class
 
-''' <summary>Outcome of Verify on several rows: what was done and why the rest weren't.</summary>
+''' <summary>Outcome of Approve on several rows: what was done and why the rest weren't.</summary>
 Public Class RevenueActionResult
     Public Property Done As New List(Of String)
     Public Property Refused As New List(Of String)

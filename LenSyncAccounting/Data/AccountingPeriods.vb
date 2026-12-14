@@ -29,7 +29,7 @@ Public NotInheritable Class AccountingPeriods
 
     ''' <summary>
     ''' "EXP-000012 is dated Sep 5, 2026, in September 2026, a closed accounting period. Closed periods are
-    ''' read-only, so it can't be verified. ..." subject = what is dated; verb completes "so it can't be ...".
+    ''' read-only, so it can't be approved. ..." subject = what is dated; verb completes "so it can't be ...".
     ''' </summary>
     Public Shared Function ClosedMessage(subject As String, d As Date, periodName As String, verb As String) As String
         Dim period As String = If(String.IsNullOrEmpty(periodName), "a closed accounting period", periodName & ", a closed accounting period")

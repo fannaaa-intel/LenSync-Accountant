@@ -13,8 +13,8 @@ End Enum
 ''' <summary>
 ''' View of one expense record (Expenses screen: Details, Purchase record / Receipt, Payments, Adjustments,
 ''' History): the full record in three columns, where it came from (the Inventory System's purchase record through
-''' IntegrationService, or the operating expense's receipt), its payments (record / verify: Admin and Staff; void:
-''' administrator), its adjustments (journal entries) and its audit trail with the old → new values. Fixed-size
+''' IntegrationService, or the operating expense's receipt), its payments (record: Admin and Staff; approve, reject,
+''' void: administrator), its adjustments (journal entries) and its audit trail with the old → new values. Fixed-size
 ''' modal; everything loads off the UI thread. Changed is True after a payment action (the caller reloads).
 ''' </summary>
 Public Class frmExpenseDetails
@@ -44,7 +44,8 @@ Public Class frmExpenseDetails
     Private ReadOnly dgvPayments As New ThemedGrid()
     Private ReadOnly lblPayments As New Label()
     Private ReadOnly btnRecord As New RoundedButton()
-    Private ReadOnly btnVerifyPay As New RoundedButton()
+    Private ReadOnly btnApprovePay As New RoundedButton()   ' administrators only, like Reject and Void
+    Private ReadOnly btnRejectPay As New RoundedButton()
     Private ReadOnly btnVoidPay As New RoundedButton()
     Private ReadOnly dgvAdjust As New ThemedGrid()
     Private ReadOnly pnlHistory As New Panel()
@@ -85,7 +86,7 @@ Public Class frmExpenseDetails
         dgvPayments.AddColumn("colMethod", "Method", 11, 90)
         dgvPayments.AddColumn("colRef", "Reference", 12, 90)
         dgvPayments.AddColumn("colOrigin", "Origin", 15, 110)
-        dgvPayments.AddColumn("colBy", "Recorded / verified by", 16, 120)
+        dgvPayments.AddColumn("colBy", "Recorded / approved by", 16, 120)
         dgvPayments.AddColumn("colState", "Status", 11, 90)
         AddHandler dgvPayments.CellPainting, AddressOf PillCellPainting
         AddHandler dgvPayments.CellFormatting, AddressOf PaymentFormatting
@@ -96,17 +97,22 @@ Public Class frmExpenseDetails
         btnRecord.Text = "Record payment…"
         btnRecord.ButtonStyle = RoundedButtonStyle.Primary
         AddHandler btnRecord.Click, Sub(s, e) RecordPayment()
-        btnVerifyPay.Text = "Verify payment"
-        btnVerifyPay.ButtonStyle = RoundedButtonStyle.Secondary
-        AddHandler btnVerifyPay.Click, Sub(s, e) VerifyPayment()
+        btnApprovePay.Text = "Approve payment"
+        btnApprovePay.ButtonStyle = RoundedButtonStyle.Secondary
+        btnApprovePay.Visible = Session.IsAdmin
+        AddHandler btnApprovePay.Click, Sub(s, e) ApprovePayment()
+        btnRejectPay.Text = "Reject payment…"
+        btnRejectPay.ButtonStyle = RoundedButtonStyle.Secondary
+        btnRejectPay.Visible = Session.IsAdmin
+        AddHandler btnRejectPay.Click, Sub(s, e) RejectPayment()
         btnVoidPay.Text = "Void payment…"
         btnVoidPay.ButtonStyle = RoundedButtonStyle.Danger
         btnVoidPay.Visible = Session.IsAdmin
         AddHandler btnVoidPay.Click, Sub(s, e) VoidPayment()
-        pnlPayments.Controls.AddRange(New Control() {dgvPayments, lblPayments, btnRecord, btnVerifyPay, btnVoidPay})
+        pnlPayments.Controls.AddRange(New Control() {dgvPayments, lblPayments, btnRecord, btnApprovePay, btnRejectPay, btnVoidPay})
 
         dgvAdjust.AccessibleName = "Adjustments"
-        dgvAdjust.EmptyText = "No adjustments. An administrator can correct a verified record with Adjust."
+        dgvAdjust.EmptyText = "No adjustments. An administrator can correct an approved record with Adjust."
         dgvAdjust.AddColumn("colEntry", "Journal Entry", 12, 100)
         dgvAdjust.AddColumn("colDate", "Entry Date", 11, 96, GetType(Date), "MMM d, yyyy")
         dgvAdjust.AddColumn("colType", "Type", 13, 110)
@@ -146,7 +152,7 @@ Public Class frmExpenseDetails
         ResumeLayout(False)
     End Sub
 
-    ''' <summary>Shows the record. Returns True when a payment was recorded, verified or voided (reload the list).</summary>
+    ''' <summary>Shows the record. Returns True when a payment was recorded, approved or voided (reload the list).</summary>
     Public Shared Function ShowFor(owner As IWin32Window, id As Integer, Optional tab As ExpenseDetailsTab = ExpenseDetailsTab.Details) As Boolean
         Using dlg As New frmExpenseDetails(id, tab)
             dlg.ShowDialog(owner)
@@ -195,8 +201,8 @@ Public Class frmExpenseDetails
         pnlPayments.Bounds = content
         Dim bh As Integer = Dpi(40)
         Dim bx As Integer = content.Width
-        For Each b In New RoundedButton() {btnVoidPay, btnVerifyPay, btnRecord}
-            If b Is btnVoidPay AndAlso Not Session.IsAdmin Then Continue For
+        For Each b In New RoundedButton() {btnVoidPay, btnRejectPay, btnApprovePay, btnRecord}
+            If b IsNot btnRecord AndAlso Not Session.IsAdmin Then Continue For
             Dim bw As Integer = TextRenderer.MeasureText(b.Text, b.Font).Width + Dpi(30)
             b.Bounds = New Rectangle(bx - bw, content.Height - bh, bw, bh)
             bx = b.Left - Dpi(8)
@@ -306,7 +312,7 @@ Public Class frmExpenseDetails
             Return
         End If
         Text = "Expense record " & d.TransactionNo
-        Dim live As Integer = _payments.Where(Function(p) Not p.IsVoided).Count()
+        Dim live As Integer = _payments.Where(Function(p) Not p.IsVoided AndAlso Not p.IsRejected).Count()
         swTabs.Items = {"Details", If(d.IsOperating, "Receipt", "Purchase record"),
                         "Payments" & If(live > 0, $" ({live})", ""),
                         "Adjustments" & If(_adjustments.Count > 0, $" ({_adjustments.Count})", ""), "History"}
@@ -401,8 +407,8 @@ Public Class frmExpenseDetails
             payment.Add(New DetailField("Unit price", Formatters.Peso(d.UnitPrice)))
         End If
         payment.Add(New DetailField("Total amount", Formatters.Peso(d.TotalAmount), UiTheme.Danger))
-        payment.Add(New DetailField("Paid (verified)", Formatters.Peso(d.AmountPaid)))
-        If d.PendingAmount > 0D Then payment.Add(New DetailField("To verify", Formatters.Peso(d.PendingAmount), UiTheme.DarkGold))
+        payment.Add(New DetailField("Paid (approved)", Formatters.Peso(d.AmountPaid)))
+        If d.PendingAmount > 0D Then payment.Add(New DetailField("Pending", Formatters.Peso(d.PendingAmount), UiTheme.DarkGold))
         payment.Add(New DetailField("Balance", Formatters.Peso(d.Balance), If(d.Balance > 0D, UiTheme.Danger, UiTheme.TextPrimary)))
         payment.Add(New DetailField("Payment status", d.StatusText))
         payment.Add(New DetailField("Last method", OrDash(d.MethodName)))
@@ -417,11 +423,16 @@ Public Class frmExpenseDetails
         End If
 
         Dim review As New List(Of DetailField) From {DetailField.Heading("Review")}
-        Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
-        review.Add(New DetailField("Review", d.ReviewText & If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", " (not in totals yet)"), reviewColor))
+        Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate OrElse d.IsRejected, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
+        review.Add(New DetailField("Review", d.ReviewText & If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", If(d.IsRejected, " (not in any total)", " (not in totals yet)")), reviewColor))
         If d.IsVerified Then
-            review.Add(New DetailField("Verified by", OrDash(d.VerifiedBy)))
-            review.Add(New DetailField("Verified on", WhenText(d.VerifiedAt)))
+            review.Add(New DetailField("Approved by", OrDash(d.VerifiedBy)))
+            review.Add(New DetailField("Approved on", WhenText(d.VerifiedAt)))
+        End If
+        If d.IsRejected Then
+            review.Add(New DetailField("Reason", d.RejectionReason, UiTheme.Danger, wrap:=True) With {.MaxLines = 14})
+            review.Add(New DetailField("Rejected by", OrDash(d.RejectedBy)))
+            review.Add(New DetailField("Rejected on", WhenText(d.RejectedAt)))
         End If
         If d.IsDuplicate Then
             review.Add(New DetailField("Duplicate of", OrDash(d.DuplicateOfNo)))
@@ -506,8 +517,8 @@ Public Class frmExpenseDetails
         Dim note As New List(Of DetailField) From {
             DetailField.Heading("About operating expenses"),
             New DetailField("Entered", "Here, with Add Operating Expense", wrap:=True),
-            New DetailField("Counts", If(d.IsVerified, "In the totals (verified)", "After someone verifies it"), wrap:=True),
-            New DetailField("Corrections", If(d.IsVerified, "Adjust (administrator)", "Edit (administrator)"), wrap:=True)}
+            New DetailField("Counts", If(d.IsVerified, "In the totals (approved)", "After the administrator approves it"), wrap:=True),
+            New DetailField("Corrections", If(d.IsVerified, "Adjust (administrator)", "Edit (whoever added it, or the administrator)"), wrap:=True)}
         Return New List(Of List(Of DetailField)) From {receipt, note}
     End Function
 
@@ -519,24 +530,28 @@ Public Class frmExpenseDetails
         dgvPayments.Rows.Clear()
         For Each p In _payments
             Dim by As String = p.RecordedBy & If(p.IsVerified AndAlso p.VerifiedBy.Length > 0 AndAlso p.VerifiedBy <> p.RecordedBy, " / " & p.VerifiedBy, "")
+            If p.IsRejected Then by = "Rejected by " & p.RejectedBy
             If p.IsVoided Then by = "Voided by " & p.VoidedBy
             Dim i As Integer = dgvPayments.Rows.Add(p.PaymentNo, p.PaymentDate, p.Amount, OrDash(p.MethodName), OrDash(p.ReferenceNo), p.OriginText,
                                                     OrDash(by), p.StateText)
             dgvPayments.Rows(i).Tag = p
+            If p.IsRejected Then dgvPayments.Rows(i).Cells(7).ToolTipText = "Rejected: " & p.RejectionReason
             If p.IsVoided Then dgvPayments.Rows(i).Cells(7).ToolTipText = "Void: " & p.VoidReason
             If p.Notes.Length > 0 Then dgvPayments.Rows(i).Cells(0).ToolTipText = p.Notes
         Next
         dgvPayments.ClearSelection()
-        Dim firstToVerify As DataGridViewRow = dgvPayments.Rows.Cast(Of DataGridViewRow)().FirstOrDefault(Function(r) CType(r.Tag, ExpensePayment).CanVerify)
-        If firstToVerify IsNot Nothing Then
-            dgvPayments.CurrentCell = firstToVerify.Cells(0)
-            firstToVerify.Selected = True
+        Dim firstPending As DataGridViewRow = dgvPayments.Rows.Cast(Of DataGridViewRow)().FirstOrDefault(Function(r) CType(r.Tag, ExpensePayment).IsPending)
+        If firstPending IsNot Nothing Then
+            dgvPayments.CurrentCell = firstPending.Cells(0)
+            firstPending.Selected = True
         End If
         Dim d As ExpenseDetail = _detail
         If d IsNot Nothing Then
-            lblPayments.Text = $"Paid (verified) {Formatters.Peso(d.AmountPaid)}  ·  to verify {Formatters.Peso(d.PendingAmount)}  ·  " &
+            ' A rejected payment's reason is what whoever recorded it needs to see first.
+            Dim rejected As ExpensePayment = _payments.LastOrDefault(Function(p) p.IsRejected AndAlso Not p.IsVoided)
+            lblPayments.Text = If(rejected Is Nothing, "", $"{rejected.PaymentNo} rejected: {rejected.RejectionReason}  ·  ") & $"Paid (approved) {Formatters.Peso(d.AmountPaid)}  ·  pending {Formatters.Peso(d.PendingAmount)}  ·  " &
                                $"left to pay {Formatters.Peso(d.OpenAmount)}" &
-                               If(d.IsVerified, "", "  ·  the bill isn't verified yet: nothing counts until it is")
+                               If(d.IsVerified, "", "  ·  the bill isn't approved yet: nothing counts until it is")
         End If
         UpdatePaymentButtons()
     End Sub
@@ -550,7 +565,10 @@ Public Class frmExpenseDetails
         Dim p As ExpensePayment = SelectedPayment()
         Dim d As ExpenseDetail = _detail
         btnRecord.Enabled = Not _busy AndAlso d IsNot Nothing AndAlso d.CanRecordPayment
-        btnVerifyPay.Enabled = Not _busy AndAlso p IsNot Nothing AndAlso p.CanVerify AndAlso d IsNot Nothing AndAlso Not d.IsDeleted AndAlso Not d.IsDuplicate
+        btnApprovePay.Enabled = Not _busy AndAlso Session.IsAdmin AndAlso p IsNot Nothing AndAlso p.IsPending AndAlso
+                                d IsNot Nothing AndAlso Not d.IsDeleted AndAlso Not d.IsDuplicate AndAlso Not d.IsRejected
+        ' The payment that came with a Pending bill is decided with the bill.
+        btnRejectPay.Enabled = btnApprovePay.Enabled AndAlso (d.IsVerified OrElse Not p.IsInitial)
         btnVoidPay.Enabled = Not _busy AndAlso Session.IsAdmin AndAlso p IsNot Nothing AndAlso p.CanVoid
     End Sub
 
@@ -560,6 +578,8 @@ Public Class frmExpenseDetails
         If p Is Nothing Then Return
         If p.IsVoided Then
             e.CellStyle.ForeColor = UiTheme.TextDisabled
+        ElseIf p.IsRejected Then
+            e.CellStyle.BackColor = UiTheme.RowDuplicate
         ElseIf Not p.IsVerified Then
             e.CellStyle.BackColor = UiTheme.RowUnverified
         End If
@@ -573,17 +593,34 @@ Public Class frmExpenseDetails
         ReloadAfterChange()
     End Sub
 
-    Private Sub VerifyPayment()
+    Private Sub ApprovePayment()
         Dim p As ExpensePayment = SelectedPayment()
-        If p Is Nothing OrElse Not p.CanVerify Then Return
-        If Not frmMessage.Confirm(Me, "Verify payment",
-                                  $"Verify {p.PaymentNo}: {Formatters.Peso(p.Amount)} paid {p.PaymentDate.ToString("MMM d, yyyy", Formatters.Culture)}" &
+        If p Is Nothing OrElse Not p.IsPending OrElse Not Session.IsAdmin Then Return
+        If Not frmMessage.Confirm(Me, "Approve payment",
+                                  $"Approve {p.PaymentNo}: {Formatters.Peso(p.Amount)} paid {p.PaymentDate.ToString("MMM d, yyyy", Formatters.Culture)}" &
                                   If(p.MethodName.Length > 0, " by " & p.MethodName, "") & If(p.ReferenceNo.Length > 0, " (ref. " & p.ReferenceNo & ")", "") &
-                                  "? Check it against the receipt first. Once verified it counts as paid.", "Verify", "Cancel") Then Return
+                                  "? Check it against the receipt first. Once approved it counts as paid.", "Approve", "Cancel") Then Return
         Dim id As Integer = p.Id
-        RunPaymentAction("Verify payment",
+        RunPaymentAction("Approve payment",
             Function()
-                Dim r As ExpenseActionResult = ExpenseRepository.VerifyPayments({id})
+                Dim r As ExpenseActionResult = ExpenseRepository.ApprovePayments({id})
+                If r.Refused.Count > 0 Then Throw New ExpenseActionException(r.Refused(0))
+                Return Nothing
+            End Function)
+    End Sub
+
+    Private Sub RejectPayment()
+        Dim p As ExpensePayment = SelectedPayment()
+        If p Is Nothing OrElse Not p.IsPending OrElse Not Session.IsAdmin Then Return
+        Dim reason As String = frmTextPrompt.Ask(Me, "Expenses · " & p.PaymentNo, "Reject payment",
+                                                 $"{p.PaymentNo} ({Formatters.Peso(p.Amount)}) will not count as paid. It is kept (Status: Rejected) with your reason, " &
+                                                 "and this can't be undone: record the right payment instead.",
+                                                 "Reason", "e.g. Amount doesn't match the receipt", "Reject", required:=True, destructive:=True)
+        If reason Is Nothing Then Return
+        Dim id As Integer = p.Id
+        RunPaymentAction("Reject payment",
+            Function()
+                Dim r As ExpenseActionResult = ExpenseRepository.RejectPayments({id}, reason)
                 If r.Refused.Count > 0 Then Throw New ExpenseActionException(r.Refused(0))
                 Return Nothing
             End Function)

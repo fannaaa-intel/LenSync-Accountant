@@ -3,7 +3,7 @@
 -- database/schema.sql : creates every table, view, function and trigger.
 --
 -- RE-RUNNABLE: drops and recreates all LenSync objects, so ALL DATA IN THEM IS LOST.
--- Run order: schema.sql, then seed.sql.
+-- Run order: schema.sql, then seed.sql. Includes migrations 001-005.
 -- Target: XAMPP MariaDB 10.4+ (also MySQL 8). InnoDB, utf8mb4.
 --
 -- Rules the database enforces by itself (the app checks them too):
@@ -17,6 +17,8 @@
 --   * One active depreciation run per month; depreciation never goes past cost - salvage value.
 --   * Users are never hard-deleted (soft delete: is_deleted = 1), and the last active administrator
 --     can't be deactivated, suspended, demoted or deleted (migration 003).
+--   * Income, expenses and bill payments are Pending, Approved (is_verified = 1) or Rejected (is_rejected = 1,
+--     with who, when and why). Rejected ones count nowhere; a rejected payment is final (migration 005).
 --   * A closed period is reopened only with reopened_by / reopened_at / reopen_reason, latest closed period
 --     first; closed periods keep their dates and can't be deleted; periods never overlap (migration 004).
 -- =====================================================================================================
@@ -482,7 +484,7 @@ CREATE TABLE inventory_purchases (
 -- Income imported from the Billing System, one row per billing transaction.
 -- Cash basis: revenue = amount_paid on payment_date. Accrual: revenue = invoice_total on invoice_date
 -- (once per invoice). Receivables per invoice: see v_invoice_balances.
--- Only is_verified = 1, is_deleted = 0, is_duplicate = 0 rows reach Financial Reports.
+-- Only Approved rows (is_verified = 1, is_deleted = 0, is_duplicate = 0) reach Financial Reports.
 CREATE TABLE revenue_transactions (
     id                   INT AUTO_INCREMENT PRIMARY KEY,
     transaction_no       VARCHAR(20)   NOT NULL,                   -- REV-000001
@@ -508,6 +510,10 @@ CREATE TABLE revenue_transactions (
     is_verified          TINYINT(1)    NOT NULL DEFAULT 0,
     verified_by          INT           NULL,
     verified_at          DATETIME      NULL,
+    is_rejected          TINYINT(1)    NOT NULL DEFAULT 0,         -- sent back by the administrator (Phase 11.1)
+    rejected_by          INT           NULL,
+    rejected_at          DATETIME      NULL,
+    rejection_reason     VARCHAR(255)  NULL,
     is_duplicate         TINYINT(1)    NOT NULL DEFAULT 0,         -- flagged as a likely duplicate
     duplicate_of_id      INT           NULL,
     duplicate_note       VARCHAR(255)  NULL,
@@ -546,6 +552,9 @@ CREATE TABLE revenue_transactions (
                                         OR (payment_status = 'Unpaid'         AND amount_paid = 0 AND balance_after = invoice_total)),
     CONSTRAINT ck_revenue_paydate   CHECK (amount_paid = 0 OR payment_date IS NOT NULL),
     CONSTRAINT ck_revenue_verified  CHECK (is_verified = 0 OR verified_at IS NOT NULL),
+    CONSTRAINT fk_revenue_rejecter FOREIGN KEY (rejected_by) REFERENCES users (id),
+    CONSTRAINT ck_revenue_rejected CHECK (is_rejected = 0 OR (is_verified = 0 AND rejected_by IS NOT NULL
+                                              AND rejected_at IS NOT NULL AND rejection_reason IS NOT NULL AND rejection_reason <> '')),
     CONSTRAINT ck_revenue_deleted   CHECK (is_deleted = 0 OR deleted_at IS NOT NULL)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
@@ -575,6 +584,10 @@ CREATE TABLE expense_transactions (
     is_verified            TINYINT(1)    NOT NULL DEFAULT 0,
     verified_by            INT           NULL,
     verified_at            DATETIME      NULL,
+    is_rejected            TINYINT(1)    NOT NULL DEFAULT 0,         -- sent back by the administrator (Phase 11.1)
+    rejected_by            INT           NULL,
+    rejected_at            DATETIME      NULL,
+    rejection_reason       VARCHAR(255)  NULL,
     is_duplicate           TINYINT(1)    NOT NULL DEFAULT 0,
     duplicate_of_id        INT           NULL,
     duplicate_note         VARCHAR(255)  NULL,
@@ -606,6 +619,9 @@ CREATE TABLE expense_transactions (
     CONSTRAINT ck_expense_amounts   CHECK (quantity > 0 AND unit_price >= 0 AND total_amount >= 0),
     CONSTRAINT ck_expense_due       CHECK (due_date IS NULL OR due_date >= expense_date),
     CONSTRAINT ck_expense_verified  CHECK (is_verified = 0 OR verified_at IS NOT NULL),
+    CONSTRAINT fk_expense_rejecter FOREIGN KEY (rejected_by) REFERENCES users (id),
+    CONSTRAINT ck_expense_rejected CHECK (is_rejected = 0 OR (is_verified = 0 AND rejected_by IS NOT NULL
+                                              AND rejected_at IS NOT NULL AND rejection_reason IS NOT NULL AND rejection_reason <> '')),
     CONSTRAINT ck_expense_deleted   CHECK (is_deleted = 0 OR deleted_at IS NOT NULL)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
@@ -636,6 +652,10 @@ CREATE TABLE expense_payments (
     is_verified             TINYINT(1)    NOT NULL DEFAULT 0,
     verified_by             INT           NULL,
     verified_at             DATETIME      NULL,
+    is_rejected             TINYINT(1)    NOT NULL DEFAULT 0,         -- sent back by the administrator (Phase 11.1)
+    rejected_by             INT           NULL,
+    rejected_at             DATETIME      NULL,
+    rejection_reason        VARCHAR(255)  NULL,
     is_voided               TINYINT(1)    NOT NULL DEFAULT 0,
     voided_by               INT           NULL,
     voided_at               DATETIME      NULL,
@@ -654,6 +674,9 @@ CREATE TABLE expense_payments (
     CONSTRAINT ck_payment_source   CHECK (source IN ('Inventory', 'LenSync')),
     CONSTRAINT ck_payment_ref      CHECK (source = 'LenSync' OR source_ref IS NOT NULL),
     CONSTRAINT ck_payment_verified CHECK (is_verified = 0 OR verified_at IS NOT NULL),
+    CONSTRAINT fk_payment_rejecter FOREIGN KEY (rejected_by) REFERENCES users (id),
+    CONSTRAINT ck_payment_rejected CHECK (is_rejected = 0 OR (is_verified = 0 AND rejected_by IS NOT NULL
+                                              AND rejected_at IS NOT NULL AND rejection_reason IS NOT NULL AND rejection_reason <> '')),
     CONSTRAINT ck_payment_voided   CHECK (is_voided = 0 OR (voided_at IS NOT NULL AND voided_by IS NOT NULL
                                                              AND void_reason IS NOT NULL AND void_reason <> ''))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
@@ -913,7 +936,7 @@ CREATE TABLE audit_log (
     id            BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id       INT          NULL,
     username      VARCHAR(50)  NULL,                               -- snapshot, survives user changes
-    action        VARCHAR(30)  NOT NULL,                           -- Add, Edit, Delete, Verify, Post, Reverse, Login...
+    action        VARCHAR(30)  NOT NULL,                           -- Add, Edit, Delete, Approve, Reject, Post, Reverse, Login...
     table_name    VARCHAR(64)  NULL,
     record_id     BIGINT       NULL,
     old_values    LONGTEXT     NULL,                               -- JSON
@@ -971,7 +994,8 @@ CREATE TABLE document_sequences (
 --    Deleted rows and rows flagged as likely duplicates are left out.
 -- =====================================================================================================
 
--- Receivables: per invoice, total billed minus everything paid so far.
+-- Receivables: per invoice, total billed minus everything paid so far (Pending and Approved; Rejected records
+-- are left out, so a rejected payment doesn't lower what the customer owes).
 CREATE VIEW v_invoice_balances AS
 SELECT r.invoice_no,
        MIN(r.invoice_date)                    AS invoice_date,
@@ -987,10 +1011,11 @@ SELECT r.invoice_no,
 FROM revenue_transactions r
 WHERE r.is_deleted = 0
   AND r.is_duplicate = 0
+  AND r.is_rejected = 0
 GROUP BY r.invoice_no;
 
 -- Per bill: what was paid, what is still owed and the payment status, computed from its payments
--- (Phase 7.5). Only verified, non-voided payments count: amount_paid, balance and payment_status use them.
+-- (Phase 7.5). Only approved (is_verified), non-voided, non-rejected payments count: amount_paid, balance and payment_status use them.
 -- pending_amount = recorded but not verified yet; open_amount = what can still be recorded as paid;
 -- recorded_status = the status if every recorded payment were verified (what was entered, shown for bills
 -- that aren't verified yet).
@@ -1012,7 +1037,7 @@ SELECT e.id                                                                     
        MAX(CASE WHEN p.is_verified = 1 THEN p.payment_date END)                   AS last_payment_date,
        SUBSTRING_INDEX(GROUP_CONCAT(p.payment_method_id ORDER BY p.payment_date DESC, p.id DESC), ',', 1) AS last_method_id
 FROM expense_transactions e
-LEFT JOIN expense_payments p ON p.expense_transaction_id = e.id AND p.is_voided = 0
+LEFT JOIN expense_payments p ON p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_rejected = 0
 GROUP BY e.id, e.total_amount;
 
 -- Payables: per supplier / payee, what is still owed on verified bills (balances from v_expense_balances:
@@ -1102,7 +1127,7 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This expense record is in a closed accounting period and cannot be changed.';
     END IF;
     IF NEW.total_amount < (SELECT COALESCE(SUM(amount), 0) FROM expense_payments
-                           WHERE expense_transaction_id = NEW.id AND is_voided = 0) THEN
+                           WHERE expense_transaction_id = NEW.id AND is_voided = 0 AND is_rejected = 0) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The total amount cannot be less than the payments recorded against this bill.';
     END IF;
 END$$
@@ -1135,7 +1160,7 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A payment cannot be dated before the bill it pays.';
     END IF;
     SELECT COALESCE(SUM(amount), 0) INTO v_paid
-      FROM expense_payments WHERE expense_transaction_id = NEW.expense_transaction_id AND is_voided = 0;
+      FROM expense_payments WHERE expense_transaction_id = NEW.expense_transaction_id AND is_voided = 0 AND is_rejected = 0;
     IF v_paid + NEW.amount > v_total THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The payment is more than the balance of the bill.';
     END IF;
@@ -1157,6 +1182,9 @@ BEGIN
     END IF;
     IF NEW.is_verified < OLD.is_verified THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A verified payment cannot be un-verified. Void it instead.';
+    END IF;
+    IF OLD.is_rejected = 1 AND (NEW.is_rejected = 0 OR NEW.is_verified = 1) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A rejected payment cannot be approved. Record the right payment instead.';
     END IF;
 END$$
 

@@ -97,7 +97,7 @@ Module Phase5Tests
             "AND NOT EXISTS (SELECT 1 FROM expense_adjustments a WHERE a.expense_transaction_id = e.id) ORDER BY e.id DESC LIMIT 1")
 
         ' ---------------------------------------------------------------------------------------------
-        Section("2. Staff: refused for Edit, Delete and Adjust; can Add and Verify")
+        Section("2. Staff: refused for Delete, Adjust, Approve and editing others' expenses; can Add")
         LogIn(staff)
         Dim tmpRoot As String = attachDir
         AttachmentService.Root = tmpRoot
@@ -109,7 +109,7 @@ Module Phase5Tests
             .NewAttachmentPath = receipt}
 
         Dim msg As String = ExpectRefused(Sub() ExpenseRepository.UpdateOperating(verifiedId, inputA))
-        Check("staff is refused UpdateOperating", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"), msg)
+        Check("staff is refused UpdateOperating on an expense they didn't add", msg IsNot Nothing AndAlso msg.StartsWith("You can edit only"), msg)
         msg = ExpectRefused(Sub() ExpenseRepository.SoftDelete(dupId, "staff tries"))
         Check("staff is refused SoftDelete", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"), msg)
         msg = ExpectRefused(Sub() ExpenseRepository.CreateAdjustment(New ExpenseAdjustmentInput With {
@@ -135,13 +135,16 @@ Module Phase5Tests
               File.Exists(Path.Combine(tmpRoot, relA.Replace("/"c, Path.DirectorySeparatorChar))) AndAlso
               AttachmentService.FullPath(relA).StartsWith(tmpRoot, StringComparison.OrdinalIgnoreCase))
 
-        Dim vr As ExpenseActionResult = ExpenseRepository.Verify({invId})
-        Check($"staff verifies the imported {lastRef} row", vr.Done.Count = 1 AndAlso
+        msg = ExpectRefused(Sub() ExpenseRepository.Approve({invId}))
+        Check("staff is refused Approve", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"), msg)
+        LogIn(admin)
+        Dim vr As ExpenseActionResult = ExpenseRepository.Approve({invId})
+        Check($"the administrator approves the imported {lastRef} row", vr.Done.Count = 1 AndAlso
               Scalar(Of Integer)($"SELECT is_verified FROM expense_transactions WHERE id = {invId}") = 1, String.Join(" ", vr.Refused))
-        Dim again As ExpenseActionResult = ExpenseRepository.Verify({invId})
-        Check("verifying it again is refused", again.Done.Count = 0 AndAlso again.Refused.Count = 1)
-        Dim vdup As ExpenseActionResult = ExpenseRepository.Verify({dupId})
-        Check("a flagged duplicate can't be verified", vdup.Done.Count = 0 AndAlso vdup.Refused.Count = 1)
+        Dim again As ExpenseActionResult = ExpenseRepository.Approve({invId})
+        Check("approving it again is refused", again.Done.Count = 0 AndAlso again.Refused.Count = 1)
+        Dim vdup As ExpenseActionResult = ExpenseRepository.Approve({dupId})
+        Check("a flagged duplicate can't be approved", vdup.Done.Count = 0 AndAlso vdup.Refused.Count = 1)
 
         ' ---------------------------------------------------------------------------------------------
         Section("3. Edit rules (admin)")
@@ -149,7 +152,7 @@ Module Phase5Tests
         msg = ExpectRefused(Sub() ExpenseRepository.UpdateOperating(invId, inputA))
         Check("Edit is refused on an Inventory row", msg IsNot Nothing AndAlso msg.Contains("Inventory System"), msg)
         msg = ExpectRefused(Sub() ExpenseRepository.UpdateOperating(verifiedId, inputA))
-        Check("Edit is refused on a verified row", msg IsNot Nothing AndAlso msg.Contains("is verified"), msg)
+        Check("Edit is refused on a verified row", msg IsNot Nothing AndAlso msg.Contains("is approved"), msg)
         Dim same As New OperatingExpenseInput With {
             .ExpenseDate = inputA.ExpenseDate, .ExpenseName = inputA.ExpenseName, .CategoryId = inputA.CategoryId, .Amount = inputA.Amount,
             .PaymentStatus = inputA.PaymentStatus, .MethodId = inputA.MethodId, .ReferenceNo = inputA.ReferenceNo, .Payee = inputA.Payee}
@@ -185,9 +188,9 @@ Module Phase5Tests
         msg = ExpectRefused(Sub() ExpenseRepository.SoftDelete(verifiedId, "test"))
         Check("a verified expense can't be deleted", msg IsNot Nothing AndAlso msg.Contains("Adjust"), msg)
 
-        ExpenseRepository.Verify({idA})
+        ExpenseRepository.Approve({idA})
         msg = ExpectRefused(Sub() ExpenseRepository.UpdateOperating(idA, inputA))
-        Check("once verified, the new expense can't be edited", msg IsNot Nothing AndAlso msg.Contains("is verified"), msg)
+        Check("once verified, the new expense can't be edited", msg IsNot Nothing AndAlso msg.Contains("is approved"), msg)
 
         ' ---------------------------------------------------------------------------------------------
         Section("4. Adjust creates a Draft journal entry; totals don't move")
@@ -288,7 +291,7 @@ Module Phase5Tests
             "SELECT e.id FROM expense_transactions e JOIN accounting_periods ap ON ap.status = 'Closed' " &
             "AND e.expense_date BETWEEN ap.start_date AND ap.end_date WHERE e.source = 'Operating' AND e.is_deleted = 0 ORDER BY e.id LIMIT 1")
         Dim auditBefore As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log")
-        Dim cv As ExpenseActionResult = ExpenseRepository.Verify({closedOp})
+        Dim cv As ExpenseActionResult = ExpenseRepository.Approve({closedOp})
         Check($"Verify on a {closedName} row is refused with the closed-period message", cv.Done.Count = 0 AndAlso cv.Refused.Count = 1 AndAlso
               cv.Refused(0).Contains("closed accounting period") AndAlso cv.Refused(0).Contains(closedName), String.Join(" ", cv.Refused))
         msg = ExpectRefused(Sub() ExpenseRepository.UpdateOperating(closedOp, inputA))
@@ -326,7 +329,7 @@ Module Phase5Tests
 
         ' ---------------------------------------------------------------------------------------------
         Section("9. Audit trail")
-        For Each action In {"Add", "Edit", "Delete", "Verify", "Flag Duplicate", "Adjust", "Post", "Reverse", "Void"}
+        For Each action In {"Add", "Edit", "Delete", "Approve", "Flag Duplicate", "Adjust", "Post", "Reverse", "Void"}
             Dim c As Integer = Scalar(Of Integer)($"SELECT COUNT(*) FROM audit_log WHERE table_name = 'expense_transactions' AND action = '{action}' " &
                                                   $"AND id > {auditStart}")
             Check($"audit_log has {action} rows for expenses ({c})", c > 0)
@@ -337,7 +340,7 @@ Module Phase5Tests
         Console.WriteLine("   history: " & history)
         ' Phase 7.5: the history also lists the bill's payments. The edit changed the amount of a Paid bill, so its
         ' payment was replaced (old one voided, new one recorded); Verify also verified the new payment.
-        Const expectedHistory As String = "Add/staff1, Record Payment/staff1, Void/admin, Edit/admin, Record Payment/admin, Verify/admin, Verify/admin"
+        Const expectedHistory As String = "Add/staff1, Record Payment/staff1, Void/admin, Edit/admin, Record Payment/admin, Approve/admin, Approve/admin"
         Check($"{added.Item2} history: {expectedHistory}", history = expectedHistory, history)
 
         ' ---------------------------------------------------------------------------------------------

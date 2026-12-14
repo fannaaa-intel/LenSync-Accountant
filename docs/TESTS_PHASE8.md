@@ -20,7 +20,7 @@ so a test can check a stored hash).
 
 ## What changed in the database (migration 003)
 
-`database/migrations/003_user_management_guards.sql` (also in `schema.sql` §9). No table changes, only two
+`database/migrations/2026-12-08/003_user_management_guards.sql` (also in `schema.sql` §9). No table changes, only two
 triggers, the database's own safety net for the rules the app checks:
 
 - `trg_users_bu`: refuses an update that leaves no active, non-deleted administrator (status away from

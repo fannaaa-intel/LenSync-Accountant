@@ -22,6 +22,9 @@ Public NotInheritable Class AuditService
         Public Const ResetPassword As String = "Reset Password"
         Public Const Lock As String = "Lock"
         Public Const Import As String = "Import"
+        ''' <summary>The administrator sent a Pending record back, with a reason (Phase 11.1). Approving one is logged as
+        ''' Approve; rows written before Phase 11.1 say Verify.</summary>
+        Public Const Reject As String = "Reject"
         Public Const Verify As String = "Verify"
         Public Const FlagDuplicate As String = "Flag Duplicate"
         Public Const UnflagDuplicate As String = "Unflag Duplicate"
@@ -42,7 +45,7 @@ Public NotInheritable Class AuditService
         Public Const Dispose As String = "Dispose"
         ''' <summary>A depreciation run (Draft journal entry) was created for a month.</summary>
         Public Const Depreciate As String = "Depreciate"
-        ''' <summary>User Management (Phase 8): a Pending sign-up was approved.</summary>
+        ''' <summary>A Pending sign-up (Phase 8), income record, expense or bill payment (Phase 11.1) was approved.</summary>
         Public Const Approve As String = "Approve"
         Public Const Activate As String = "Activate"
         Public Const Deactivate As String = "Deactivate"

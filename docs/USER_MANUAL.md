@@ -41,7 +41,8 @@ LenSync keeps its records in a **MySQL database** on the studio's computer. The 
 
 ### 1.2 Create the LenSync database
 
-LenSync comes with two files in its `database` folder:
+LenSync comes with two files for this. Open the `database` folder, then `full_install`, then the folder with the
+newest date:
 
 | File | What it does |
 |---|---|

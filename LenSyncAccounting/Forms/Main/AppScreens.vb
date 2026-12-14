@@ -24,7 +24,7 @@ Public NotInheritable Class NavContexts
     Public Const RevenueTile As String = "Total Revenue tile"
     Public Const ReceivablesTile As String = "Receivables tile"
     Public Const BalancesDue As String = "Needs attention: balances due"
-    Public Const ImportsToVerify As String = "Needs attention: imports to verify"
+    Public Const ImportsToVerify As String = "Needs attention: waiting for approval"
     Public Const LikelyDuplicates As String = "Needs attention: likely duplicates"
     Public Const RefreshFromBilling As String = "Quick action: Refresh from Billing"
     Public Const ExpensesTile As String = "Total Expenses tile"
@@ -33,7 +33,9 @@ Public NotInheritable Class NavContexts
     Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
     Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
     Public Const JournalsToPost As String = "Needs attention: journal entries to post"
-    Public Const PaymentsToVerify As String = "Needs attention: payments to verify"
+    Public Const PaymentsToVerify As String = "Needs attention: payments waiting for approval"
+    Public Const MyRejectedExpenses As String = "Needs attention: my rejected expenses"
+    Public Const MyRejectedPayments As String = "Needs attention: my rejected payments"
     Public Const DepreciationDue As String = "Needs attention: depreciation not posted"
     Public Const GenerateReport As String = "Quick action: Generate report"
 
@@ -111,15 +113,15 @@ Public NotInheritable Class AppScreens
     Public Shared Function Description(screen As AppScreen) As String
         Select Case screen
             Case AppScreen.Income
-                Return "Payments imported from the Billing System: refresh, verify, flag duplicates, and totals by service, package and payment method."
+                Return "Payments imported from the Billing System: refresh, approve, flag duplicates, and totals by service, package and payment method."
             Case AppScreen.Expenses
-                Return "Purchases from the Inventory System and operating expenses: add, verify, adjust (through journal entries) and search."
+                Return "Purchases from the Inventory System and operating expenses: add, approve, adjust (through journal entries) and search."
             Case AppScreen.JournalEntries
                 Return "Adjustments and corrections: review Draft entries, post them, and reverse posted ones."
             Case AppScreen.FixedAssets
                 Return "Equipment capitalised from expenses: register, monthly straight-line depreciation and disposal."
             Case AppScreen.Reports
-                Return "Income Statement for any period, built only from verified transactions and posted journal entries."
+                Return "Income Statement for any period, built only from approved transactions and posted journal entries."
             Case AppScreen.Users
                 Return "Approve sign-ups, add and edit users, unlock accounts, reset passwords and view activity."
             Case AppScreen.Settings

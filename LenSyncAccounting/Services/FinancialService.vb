@@ -454,7 +454,7 @@ Public NotInheritable Class FinancialService
 
 #Region "Excluded items and closed periods"
 
-    ''' <summary>Unverified transactions, likely duplicates and draft journal entries dated in the statement's period. Administrator only.</summary>
+    ''' <summary>Pending transactions, likely duplicates and draft journal entries dated in the statement's period. Administrator only.</summary>
     Public Shared Function GetExcludedItems(st As IncomeStatement) As List(Of ExcludedItem)
         RequireAdmin()
         Using conn = Db.GetConnection()
@@ -482,7 +482,7 @@ Public NotInheritable Class FinancialService
 
     Private Shared Function Summarize(items As List(Of ExcludedItem)) As ExcludedSummary
         Return New ExcludedSummary With {
-            .Unverified = items.Where(Function(i) i.Reason = "Unverified").Count(),
+            .Unverified = items.Where(Function(i) i.Reason = RevenueRules.TextPending).Count(),
             .LikelyDuplicates = items.Where(Function(i) i.Reason = "Likely duplicate").Count(),
             .DraftJournals = items.Where(Function(i) i.Reason = "Draft journal entry").Count()}
     End Function

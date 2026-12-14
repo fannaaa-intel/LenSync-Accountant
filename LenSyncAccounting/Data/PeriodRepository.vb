@@ -93,7 +93,7 @@ Public NotInheritable Class PeriodRepository
         End Using
     End Function
 
-    ''' <summary>What is still unverified / draft inside the period (the Close confirmation shows it).</summary>
+    ''' <summary>What is still pending / draft inside the period (the Close confirmation shows it).</summary>
     Public Shared Function GetCloseCheck(id As Integer) As PeriodCloseCheck
         SettingsGuard.RequireAdminNow("close accounting periods")
         Using conn = Db.GetConnection()
@@ -111,9 +111,10 @@ Public NotInheritable Class PeriodRepository
                             Return Convert.ToInt32(cmd.ExecuteScalar())
                         End Using
                     End Function
-        c.UnverifiedRevenue = count("SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_verified = 0 AND payment_date BETWEEN @s AND @e")
-        c.UnverifiedExpenses = count("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_verified = 0 AND expense_date BETWEEN @s AND @e")
-        c.UnverifiedPayments = count("SELECT COUNT(*) FROM expense_payments WHERE is_voided = 0 AND is_verified = 0 AND payment_date BETWEEN @s AND @e")
+        c.UnverifiedRevenue = count("SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_verified = 0 AND is_rejected = 0 AND payment_date BETWEEN @s AND @e")
+        c.UnverifiedExpenses = count("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_verified = 0 AND is_rejected = 0 AND expense_date BETWEEN @s AND @e")
+        c.UnverifiedPayments = count("SELECT COUNT(*) FROM expense_payments p WHERE p.is_voided = 0 AND p.is_verified = 0 AND p.is_rejected = 0 AND p.payment_date BETWEEN @s AND @e " &
+                                     "AND NOT EXISTS (SELECT 1 FROM expense_transactions e WHERE e.id = p.expense_transaction_id AND e.is_rejected = 1)")
         c.DraftJournals = count("SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft' AND entry_date BETWEEN @s AND @e")
         Return c
     End Function
@@ -133,8 +134,8 @@ Public NotInheritable Class PeriodRepository
 
     ''' <summary>
     ''' Closes a period: everything dated in it becomes read-only. Refused when the period hasn't ended yet or an
-    ''' earlier period is still open (close them in order). Unverified / draft items don't block closing (the
-    ''' confirmation lists them) but can't be verified or posted afterwards.
+    ''' earlier period is still open (close them in order). Pending / draft items don't block closing (the
+    ''' confirmation lists them) but can't be approved or posted afterwards.
     ''' </summary>
     Public Shared Sub Close(id As Integer, notes As String)
         SettingsGuard.RequireAdmin("close accounting periods")

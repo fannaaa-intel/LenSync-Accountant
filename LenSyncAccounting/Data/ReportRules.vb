@@ -9,11 +9,11 @@ End Enum
 ''' Services/FinancialService and the Income / Expense repositories use it; the totals themselves are
 ''' computed by FinancialService so the dashboard, the summary cards and Financial Reports always agree.
 ''' What counts:
-'''   * revenue / expense transactions that are verified, not deleted and not flagged as duplicates;
+'''   * revenue / expense transactions that are Approved (is_verified = 1), not deleted and not flagged as duplicates;
 '''   * lines of POSTED journal entries on Revenue, Cost of Services and Operating Expense accounts
 '''     (Draft and Void entries never count).
-''' Cash basis: revenue = amount_paid on payment_date; expenses = each verified, non-voided payment of a
-''' verified bill (expense_payments), on its payment_date (Phase 7.5).
+''' Cash basis: revenue = amount_paid on payment_date; expenses = each approved, non-voided payment of a
+''' approved bill (expense_payments), on its payment_date (Phase 7.5).
 ''' Accrual (expenses = total_amount on expense_date) exists for expenses only (ExpenseFactsSql); the full
 ''' statement stays cash only (REPORT_RULES.md §3): asking FactsSql for accrual throws NotSupportedException.
 ''' Capitalised expenses (turned into fixed assets) are never expenses on either basis: their cost reaches the
@@ -39,7 +39,7 @@ Public NotInheritable Class ReportRules
     Public Const ReportableExpense As String = "e.is_verified = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0"
     ''' <summary>Not turned into a fixed asset (use with alias e).</summary>
     Public Const NotCapitalised As String = "NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id)"
-    ''' <summary>A payment that counts (alias p): verified and not voided.</summary>
+    ''' <summary>A payment that counts (alias p): approved and not voided.</summary>
     Public Const CountedPayment As String = "p.is_verified = 1 AND p.is_voided = 0"
 
     Public Const AccrualNotSupported As String =
@@ -95,7 +95,7 @@ Public NotInheritable Class ReportRules
 
     ''' <summary>
     ''' The expense transactions that count in [@from, @to) on either basis, with the fact columns. Cash: each
-    ''' verified, non-voided payment of a verified bill, on its payment date. Accrual: the bill's total on its
+    ''' approved, non-voided payment of an approved bill, on its payment date. Accrual: the bill's total on its
     ''' expense date. Capitalised expenses are left out on both. Parameters @from, @to.
     ''' </summary>
     Public Shared Function ExpenseFactsSql(method As AccountingMethod) As String
@@ -123,27 +123,27 @@ Public NotInheritable Class ReportRules
     End Function
 
     ''' <summary>
-    ''' Items dated in [@from, @to) that are NOT counted but should be looked at: unverified transactions and
-    ''' payments, likely duplicates, and Draft journal entries on income / expense accounts. Same dates and amounts as the facts
+    ''' Items dated in [@from, @to) that are NOT counted but should be looked at: Pending transactions and
+    ''' payments (Rejected ones are already decided, so they aren't listed), likely duplicates, and Draft journal entries on income / expense accounts. Same dates and amounts as the facts
     ''' they would become. Columns: reason, source, source_id, ref_no, item_date, description, party, amount.
     ''' </summary>
     Public Shared Function ExcludedItemsSql(method As AccountingMethod) As String
         RequireCash(method)
-        Return "SELECT IF(r.is_duplicate = 1, 'Likely duplicate', 'Unverified') AS reason, 'Income' AS source, r.id AS source_id, " &
+        Return "SELECT IF(r.is_duplicate = 1, 'Likely duplicate', 'Pending') AS reason, 'Income' AS source, r.id AS source_id, " &
                "       r.transaction_no AS ref_no, r.payment_date AS item_date, " &
                "       CONCAT(r.invoice_no, ' · ', COALESCE(NULLIF(r.package_name, ''), r.service_name)) AS description, " &
                "       r.customer_name AS party, r.amount_paid AS amount " &
                "FROM revenue_transactions r " &
-               "WHERE r.is_deleted = 0 AND (r.is_verified = 0 OR r.is_duplicate = 1) AND r.amount_paid > 0 " &
+               "WHERE r.is_deleted = 0 AND r.is_rejected = 0 AND (r.is_verified = 0 OR r.is_duplicate = 1) AND r.amount_paid > 0 " &
                "  AND r.payment_date >= @from AND r.payment_date < @to " &
                "UNION ALL " &
-               "SELECT IF(e.is_duplicate = 1, 'Likely duplicate', 'Unverified'), 'Expense', e.id, e.transaction_no, p.payment_date, " &
+               "SELECT IF(e.is_duplicate = 1, 'Likely duplicate', 'Pending'), 'Expense', e.id, e.transaction_no, p.payment_date, " &
                "       CONCAT(e.expense_name, ' · ', p.payment_no), COALESCE(e.supplier_name, ''), p.amount " &
                "FROM expense_payments p " &
                "JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
                "JOIN expense_categories ec ON ec.id = e.expense_category_id " &
                "JOIN ledger_accounts la ON la.id = ec.account_id " &
-               "WHERE p.is_voided = 0 AND e.is_deleted = 0 AND " & NotCapitalised & " " &
+               "WHERE p.is_voided = 0 AND p.is_rejected = 0 AND e.is_deleted = 0 AND e.is_rejected = 0 AND " & NotCapitalised & " " &
                "  AND (p.is_verified = 0 OR e.is_verified = 0 OR e.is_duplicate = 1) " &
                "  AND la.account_type IN ('Cost of Services', 'Operating Expense') " &
                "  AND p.payment_date >= @from AND p.payment_date < @to " &
@@ -193,7 +193,7 @@ Public NotInheritable Class ReportRules
         Return RevenueBreakdownSql(method, RevenueDimension.Service, withLimit:=True)
     End Function
 
-    ''' <summary>Count and revenue of the verified payments in [@from, @to), journal lines left out. Columns: transactions, amount.</summary>
+    ''' <summary>Count and revenue of the approved payments in [@from, @to), journal lines left out. Columns: transactions, amount.</summary>
     Public Shared Function TransactionRevenueSql(method As AccountingMethod) As String
         Return "SELECT COUNT(*) AS transactions, COALESCE(SUM(f.amount), 0) AS amount " &
                "FROM (" & FactsSql(method) & ") f WHERE f.source = 'Income'"

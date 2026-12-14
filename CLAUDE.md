@@ -38,9 +38,11 @@ LenSyncAccounting/
 │  ├─ PHASES.md              build plan and checklist; tick items as they're done
 │  └─ mockups/               UI mockups referenced by SPEC.md
 ├─ database/
-│  ├─ schema.sql             full CREATE script (re-runnable: DROP IF EXISTS)
-│  ├─ seed.sql               default admin, categories, sample data
-│  └─ migrations/            NNN_description.sql for changes after Phase 1
+│  ├─ README.md              which files to import; latest version; keep it up to date
+│  ├─ full_install/yyyy-mm-dd/   one folder only, dated by the latest change (new laptops)
+│  │  ├─ schema.sql          full CREATE script (re-runnable: DROP IF EXISTS, erases data)
+│  │  └─ seed.sql            default admin, categories, sample data
+│  └─ migrations/yyyy-mm-dd/ NNN_description.sql for changes after Phase 1 (existing databases)
 ├─ LenSyncAccounting.sln
 └─ LenSyncAccounting/    the VB.NET project
    ├─ Forms/
@@ -92,7 +94,8 @@ Slim 88 px navy icon sidebar + a 4-column grid of rounded tiles with a big navy 
 |---|---|---|
 | Dashboard | ✓ | ✓ |
 | Income (Revenue) Monitoring | ✓ | ✓ |
-| Expense Monitoring | ✓ | ✓ (edit/delete/adjust need admin) |
+| Expense Monitoring | ✓ | ✓ (add; edit only their own Pending/Rejected expense; delete/adjust need admin) |
+| Approve / Reject (income, expenses, bill payments) | ✓ | ✗ |
 | Financial Reports | ✓ | ✗ |
 | User Management | ✓ | ✗ |
 | Settings | ✓ | ✗ |
@@ -112,7 +115,8 @@ hide the sidebar button **and** re-check `Session.IsAdmin` when the screen opens
 - "Refresh" imports new rows into `revenue_transactions` / `expense_transactions`, skipping
   ones already imported (match on source reference) and flagging likely duplicates.
 - Reports and dashboard totals are computed from the database, never typed in by users.
-  Only verified/posted transactions count in Financial Reports.
+  Only Approved transactions (`is_verified = 1`) and posted journal entries count in Financial Reports.
+- Statuses: Pending / Approved / Rejected (`is_rejected = 1`, with a reason); Posted is for journal entries only.
 
 ## Coding conventions
 - **Always parameterized SQL** (`@param`). No string-concatenated queries.
@@ -132,5 +136,6 @@ hide the sidebar button **and** re-check `Session.IsAdmin` when the screen opens
 ## How to work in this repo
 - Read `docs/PHASES.md` first and work on the current phase only. Tick checklist items when done.
 - Check `docs/SPEC.md` for field lists and buttons of the screen you're building.
-- Any schema change after Phase 1: add a file in `database/migrations/` **and** update schema.sql.
+- Any schema change after Phase 1: add `database/migrations/<date>/NNN_description.sql`, update
+  schema.sql (and seed.sql if needed), rename their `full_install` folder to the same date, and update `database/README.md`.
 - After changing code, build with MSBuild if available and fix errors before finishing.

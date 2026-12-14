@@ -4,7 +4,7 @@ Imports MySql.Data.MySqlClient
 ''' <summary>
 ''' The fixed-asset register and straight-line depreciation (Phase 7.5). ADMINISTRATOR ONLY, checked here and
 ''' not only by hiding buttons.
-'''   Capitalise:  a verified equipment expense of at least the threshold (studio_settings) becomes an asset. It
+'''   Capitalise:  an approved equipment expense of at least the threshold (studio_settings) becomes an asset. It
 '''                leaves the P&amp;L on both bases (ReportRules.NotCapitalised); its payments still reduce payables.
 '''   Depreciate:  one run per month (DB-enforced), as a Draft journal entry Dr Depreciation Expense /
 '''                Cr Accumulated Depreciation that an admin posts in Journal Entries. Missed months are caught up
@@ -277,7 +277,7 @@ Public NotInheritable Class FixedAssetRepository
         If assetNo.Length > 0 Then Return $"{c.TransactionNo} is already fixed asset {assetNo}."
         If deleted Then Return $"{c.TransactionNo} was deleted; it can't be capitalised."
         If duplicate Then Return $"{c.TransactionNo} is flagged as a likely duplicate; it can't be capitalised."
-        If Not verified Then Return $"{c.TransactionNo} isn't verified yet. Verify it first; only expenses in the books can be capitalised."
+        If Not verified Then Return $"{c.TransactionNo} isn't approved yet. Approve it first; only expenses in the books can be capitalised."
         If Not categoryCanCapitalise Then
             Return $"{c.CategoryName} expenses can't be capitalised. Only categories marked ""can be capitalised"" in Settings (such as Equipment) can."
         End If

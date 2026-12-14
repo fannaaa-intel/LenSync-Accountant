@@ -2,7 +2,7 @@ Imports MySql.Data.MySqlClient
 
 ''' <summary>
 ''' Record payment (Admin and Staff, Phase 7.5): one payment against a bill (partial payments allowed). The
-''' payment starts unverified; paid, balance, payables and cash-basis expenses change once someone verifies it
+''' payment starts pending; paid, balance, payables and cash-basis expenses change once the administrator approves it
 ''' (Payments tab of the details). Payments are never edited: a wrong one is voided by the administrator.
 ''' </summary>
 Public Class frmRecordPayment
@@ -56,7 +56,7 @@ Public Class frmRecordPayment
         lblSub.AutoEllipsis = True
         lblSub.Text = "Loading…"
 
-        tips.SetToolTip(dtpDate, "The day the money was paid. Cash-basis expenses count on this date once the payment is verified.")
+        tips.SetToolTip(dtpDate, "The day the money was paid. Cash-basis expenses count on this date once the payment is approved.")
         txtAmount.TextAlign = HorizontalAlignment.Right
         txtAmount.MaxLength = 16
         txtAmount.PlaceholderText = "0.00"
@@ -143,7 +143,7 @@ Public Class frmRecordPayment
         y += lblTitle.PreferredHeight
         lblSub.Bounds = New Rectangle(pad, y, inner, UiTheme.FontBody.Height + Dpi(4))
         y = lblSub.Bottom + Dpi(10)
-        ' Bill facts (painted): total · verified paid · to verify · left to pay.
+        ' Bill facts (painted): total · approved paid · to approve · left to pay.
         _factsTop = y
         y += FactsHeight() + Dpi(14)
 
@@ -188,8 +188,8 @@ Public Class frmRecordPayment
         g.SmoothingMode = Drawing2D.SmoothingMode.Default
         Dim facts As (String, String, Color)() = {
             ("Bill total", Formatters.Peso(_detail.TotalAmount), UiTheme.TextPrimary),
-            ("Paid (verified)", Formatters.Peso(_detail.AmountPaid), UiTheme.Success),
-            ("To verify", Formatters.Peso(_detail.PendingAmount), If(_detail.PendingAmount > 0D, UiTheme.DarkGold, UiTheme.TextMuted)),
+            ("Paid (approved)", Formatters.Peso(_detail.AmountPaid), UiTheme.Success),
+            ("Pending", Formatters.Peso(_detail.PendingAmount), If(_detail.PendingAmount > 0D, UiTheme.DarkGold, UiTheme.TextMuted)),
             ("Left to pay", Formatters.Peso(_detail.OpenAmount), If(_detail.OpenAmount > 0D, UiTheme.Danger, UiTheme.Success))}
         Dim cw As Integer = inner \ facts.Length
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
@@ -221,9 +221,11 @@ Public Class frmRecordPayment
                 _loadError = $"{_detail.TransactionNo} was deleted; payments can't be recorded against it."
             ElseIf _detail.IsDuplicate Then
                 _loadError = $"{_detail.TransactionNo} is flagged as a likely duplicate. Record the payment against the real bill."
+            ElseIf _detail.IsRejected Then
+                _loadError = $"{_detail.TransactionNo} was rejected ({_detail.RejectionReason}). Correct it first; payments can be recorded once it is Pending again."
             ElseIf _detail.OpenAmount <= 0D Then
                 _loadError = $"{_detail.TransactionNo} is fully paid: payments of {Formatters.Peso(_detail.AmountPaid + _detail.PendingAmount)} are recorded" &
-                             If(_detail.PendingAmount > 0D, $" ({Formatters.Peso(_detail.PendingAmount)} still to verify in the Payments tab).", ".")
+                             If(_detail.PendingAmount > 0D, $" ({Formatters.Peso(_detail.PendingAmount)} still to approve in the Payments tab).", ".")
             End If
         Catch ex As MySqlException
             AppLog.Error("Record payment load failed.", ex)
@@ -251,7 +253,7 @@ Public Class frmRecordPayment
         txtAmount.Text = Formatters.AmountInput(_detail.OpenAmount)
         dtpDate.SetDate(If(Date.Today < _detail.ExpenseDate, _detail.ExpenseDate, Date.Today))
         If Not _detail.IsVerified Then
-            ShowNotice(MessageKind.Info, $"{_detail.TransactionNo} isn't verified yet. The payment is saved, but it counts only once both the bill and the payment are verified.")
+            ShowNotice(MessageKind.Info, $"{_detail.TransactionNo} isn't approved yet. The payment is saved, but it counts only once both the bill and the payment are approved.")
         End If
         btnSave.Enabled = True
         UpdateReferenceLabel()

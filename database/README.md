@@ -1,0 +1,74 @@
+# LenSync database files
+
+**Latest version: 2026-12-14, migration 005.** The newest date folder is always the latest.
+
+```
+database/
+├─ full_install/
+│  └─ 2026-12-14/           for a NEW laptop: the whole database, includes migrations 001–005
+│     ├─ schema.sql         import 1st
+│     └─ seed.sql           import 2nd
+└─ migrations/              for a laptop that ALREADY has LenSync data
+   ├─ 2026-12-07/
+   │  └─ 001_report_history_snapshot.sql
+   ├─ 2026-12-08/
+   │  ├─ 002_bill_payments_and_depreciation.sql
+   │  ├─ 003_user_management_guards.sql
+   │  └─ 004_settings_periods_backup.sql
+   └─ 2026-12-14/
+      └─ 005_approval_workflow.sql
+```
+
+## Which files do I import?
+
+| This laptop has | Import | Existing data |
+|---|---|---|
+| No `lensync_accounting_db` yet | Newest `full_install` folder: `schema.sql`, then `seed.sql`. **No migrations.** | – |
+| `lensync_accounting_db`, but an older version | Only the migrations it doesn't have yet, in number order | Kept |
+| `lensync_accounting_db`, and you want to start over | Newest `full_install` folder, as above | **Erased** |
+
+**Warning:** `schema.sql` and `seed.sql` erase all LenSync data on that laptop. Never use them to update a database
+that has real records. Other databases in XAMPP aren't affected.
+
+## How to import
+
+**phpMyAdmin:** start MySQL in XAMPP, open phpMyAdmin, click **Import**, choose the file, click **Import**. One file at a
+time, in order.
+
+**Command line** (PowerShell, from the project folder; change the path for other files):
+
+```
+C:\xampp\mysql\bin\mysql.exe -uroot --default-character-set=utf8mb4 -e "source database/full_install/2026-12-14/schema.sql"
+C:\xampp\mysql\bin\mysql.exe -uroot --default-character-set=utf8mb4 -e "source database/full_install/2026-12-14/seed.sql"
+```
+
+## Which migrations does this laptop have?
+
+Open `lensync_accounting_db` in phpMyAdmin, click **SQL**, and run this. 1 = already there, 0 = missing.
+Import the missing ones in number order, and never import one that shows 1. Back up first.
+
+```sql
+SELECT
+ (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
+   AND table_name = 'report_history' AND column_name = 'report_no')           AS migration_001,
+ (SELECT COUNT(*) FROM information_schema.tables   WHERE table_schema = 'lensync_accounting_db'
+   AND table_name = 'expense_payments')                                       AS migration_002,
+ (SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = 'lensync_accounting_db'
+   AND trigger_name = 'trg_users_bd')                                         AS migration_003,
+ (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
+   AND table_name = 'accounting_periods' AND column_name = 'reopen_reason')   AS migration_004,
+ (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
+   AND table_name = 'expense_transactions' AND column_name = 'is_rejected')   AS migration_005;
+```
+
+## Moving your real data to another laptop
+
+These files hold only the structure and sample data, not your records. Use **Settings > Backup & Restore** in LenSync
+to make a backup, then restore it on the other laptop.
+
+## When the database changes (for developers)
+
+1. Add `migrations/<today, yyyy-mm-dd>/NNN_description.sql`. The number keeps counting up across folders.
+2. Make the same change in `schema.sql` and `seed.sql`, and rename their folder to the same date. Keep only **one**
+   `full_install` folder; older versions are in git.
+3. Update this file: the latest version, the folder list and the check above.

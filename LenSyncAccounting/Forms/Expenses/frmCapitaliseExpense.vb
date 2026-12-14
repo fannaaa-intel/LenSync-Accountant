@@ -1,7 +1,7 @@
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Capitalise (administrator, Phase 7.5): turns a verified equipment expense of at least the capitalisation
+''' Capitalise (administrator, Phase 7.5): turns an approved equipment expense of at least the capitalisation
 ''' threshold (Settings) into a fixed asset. From then on it is not an expense on either basis; its cost reaches
 ''' the P&amp;L month by month as Depreciation Expense (Fixed Assets > Post depreciation). Its payments still reduce
 ''' what the studio owes the supplier.

@@ -24,6 +24,8 @@ Public NotInheritable Class DashboardRepository
         Public Property FiscalStartMonth As Integer = 1
         Public Property FiscalStartDay As Integer = 1
         Public Property IncludeAdminItems As Boolean
+        ''' <summary>Whose rejected records to list in Needs attention (Nothing = nobody's).</summary>
+        Public Property UserId As Integer?
     End Class
 
     Public Shared Function Load(o As Options) As DashboardData
@@ -43,7 +45,7 @@ Public NotInheritable Class DashboardRepository
             data.Trend = ToPoints(days, trendBuckets)
             data.TopServices = LoadTopServices(conn, o.Method, range)
             data.Recent = LoadRecent(conn, range)
-            data.Attention = LoadAttention(conn, o.IncludeAdminItems)
+            data.Attention = LoadAttention(conn, o.IncludeAdminItems, o.UserId)
         End Using
         Return data
     End Function
@@ -131,15 +133,15 @@ Public NotInheritable Class DashboardRepository
     End Function
 
     ' Money movements: revenue rows with a payment, and expenses. Deleted and duplicate-flagged rows are left out;
-    ' unverified ones are shown (marked) because they are real activity, but they are not in any total.
+    ' Pending and Rejected ones are shown (marked) because they are real activity, but they are not in any total.
     Private Const MovementsSql As String =
         "SELECT 1 AS is_revenue, r.transaction_no, COALESCE(NULLIF(r.package_name, ''), r.service_name) AS name, " &
-        "       r.customer_name AS party, r.payment_date AS tx_date, r.amount_paid AS amount, r.is_verified, r.imported_at AS stamp " &
+        "       r.customer_name AS party, r.payment_date AS tx_date, r.amount_paid AS amount, r.is_verified, r.is_rejected, r.imported_at AS stamp " &
         "FROM revenue_transactions r " &
         "WHERE r.is_deleted = 0 AND r.is_duplicate = 0 AND r.amount_paid > 0 {0} " &
         "UNION ALL " &
         "SELECT 0, e.transaction_no, e.expense_name, COALESCE(e.supplier_name, ''), e.expense_date, e.total_amount, " &
-        "       e.is_verified, e.created_at " &
+        "       e.is_verified, e.is_rejected, e.created_at " &
         "FROM expense_transactions e " &
         "WHERE e.is_deleted = 0 AND e.is_duplicate = 0 {1} " &
         "ORDER BY tx_date DESC, stamp DESC LIMIT @limit"
@@ -191,13 +193,14 @@ Public NotInheritable Class DashboardRepository
                     .Party = If(IsDBNull(r("party")), "", Convert.ToString(r("party"))),
                     .TransactionDate = Convert.ToDateTime(r("tx_date")),
                     .SignedAmount = If(isRevenue, amount, -amount),
-                    .IsVerified = Convert.ToBoolean(r("is_verified"))})
+                    .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsRejected = Convert.ToBoolean(r("is_rejected"))})
             End While
         End Using
         Return list
     End Function
 
-    Private Shared Function LoadAttention(conn As MySqlConnection, includeAdmin As Boolean) As AttentionCounts
+    Private Shared Function LoadAttention(conn As MySqlConnection, includeAdmin As Boolean, userId As Integer?) As AttentionCounts
         Dim a As New AttentionCounts()
         Const sql As String =
             "SELECT (SELECT COUNT(*) FROM v_invoice_balances WHERE balance > 0) AS open_invoices, " &
@@ -205,13 +208,13 @@ Public NotInheritable Class DashboardRepository
             "       (SELECT COALESCE(SUM(open_bills), 0) FROM v_supplier_payables) AS open_bills, " &
             "       (SELECT COALESCE(SUM(balance), 0) FROM v_supplier_payables) AS payables, " &
             "       (SELECT COALESCE(SUM(overdue_balance), 0) FROM v_supplier_payables) AS overdue, " &
-            "       (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0) AS unverified_rev, " &
-            "       (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0) AS unverified_exp, " &
+            "       (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0 AND is_rejected = 0) AS unverified_rev, " &
+            "       (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0 AND is_rejected = 0) AS unverified_exp, " &
             "       (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 1) AS duplicate_rev, " &
             "       (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 1) AS duplicate_exp, " &
             "       (SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft') AS draft_journals, " &
             "       (SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
-            "         WHERE p.is_voided = 0 AND p.is_verified = 0 AND e.is_deleted = 0 AND e.is_duplicate = 0 " &
+            "         WHERE p.is_voided = 0 AND p.is_verified = 0 AND p.is_rejected = 0 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_rejected = 0 " &
             "           AND (e.is_verified = 1 OR p.is_initial = 0)) AS unverified_pay"
         Using cmd As New MySqlCommand(sql, conn)
             Using r = cmd.ExecuteReader()
@@ -230,6 +233,7 @@ Public NotInheritable Class DashboardRepository
                 End If
             End Using
         End Using
+        If userId.HasValue Then LoadMyRejected(conn, userId.Value, a)
         If includeAdmin Then
             ' Depreciation: the last full month should have its run (Draft or Posted) once any asset owes some.
             Dim lastMonth As Date = FixedAssetRules.MonthStart(Date.Today).AddMonths(-1)
@@ -241,6 +245,32 @@ Public NotInheritable Class DashboardRepository
         End If
         Return a
     End Function
+
+    ''' <summary>
+    ''' What the administrator sent back to this user: rejected operating expenses they added, and rejected payments
+    ''' they recorded as long as nothing was recorded on that bill since (the row goes away once it is handled).
+    ''' </summary>
+    Private Shared Sub LoadMyRejected(conn As MySqlConnection, userId As Integer, a As AttentionCounts)
+        Const sql As String =
+            "SELECT 'E' AS kind, e.transaction_no AS ref_no, e.rejection_reason AS reason, e.rejected_at AS at_time FROM expense_transactions e " &
+            "WHERE e.source = 'Operating' AND e.created_by = @u AND e.is_rejected = 1 AND e.is_deleted = 0 AND e.is_duplicate = 0 " &
+            "UNION ALL " &
+            "SELECT 'P', CONCAT(p.payment_no, ' (', e.transaction_no, ')'), p.rejection_reason, p.rejected_at " &
+            "FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
+            "WHERE p.recorded_by = @u AND p.is_rejected = 1 AND p.is_voided = 0 AND e.is_deleted = 0 " &
+            "  AND NOT EXISTS (SELECT 1 FROM expense_payments n WHERE n.expense_transaction_id = e.id AND n.is_voided = 0 " &
+            "                  AND n.is_rejected = 0 AND n.id > p.id AND n.recorded_at >= p.rejected_at) " &
+            "ORDER BY at_time DESC"
+        Using cmd As New MySqlCommand(sql, conn)
+            cmd.Parameters.AddWithValue("@u", userId)
+            Using r = cmd.ExecuteReader()
+                While r.Read()
+                    If Convert.ToString(r("kind")) = "E" Then a.MyRejectedExpenses += 1 Else a.MyRejectedPayments += 1
+                    If a.MyLatestRejection.Length = 0 Then a.MyLatestRejection = $"{r("ref_no")}: {r("reason")}"
+                End While
+            End Using
+        End Using
+    End Sub
 
 #End Region
 

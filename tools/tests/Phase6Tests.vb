@@ -94,13 +94,13 @@ Module Phase6Tests
         grid.Sort(grid.Columns("colTotal"), System.ComponentModel.ListSortDirection.Descending)
         Dim data As RevenuePageData = rev.Data
         Console.WriteLine($"   income rows on screen: {grid.Rows.Count} (filter {rev.CurrentFilter.FromDate:yyyy-MM-dd}..{rev.CurrentFilter.ToExclusive:yyyy-MM-dd}, review {rev.CurrentFilter.Review})")
-        Check("the Income grid has verified rows to export", grid.Rows.Count > 1 AndAlso rev.CurrentFilter.Review = RevenueReview.Verified)
+        Check("the Income grid has verified rows to export", grid.Rows.Count > 1 AndAlso rev.CurrentFilter.Review = RevenueReview.Approved)
 
         Dim table As ExportTable = rev.BuildExportTable()
         Check("table: one row per grid row, visible columns only", table.Rows.Count = grid.Rows.Count AndAlso
               table.Columns.Count = grid.Columns.Cast(Of DataGridViewColumn)().Count(Function(c) c.Visible))
         Check("filter lines name the period, tab, filters and sort",
-              table.FilterLines.Any(Function(l) l.StartsWith("Period: ")) AndAlso table.FilterLines.Any(Function(l) l.Contains("Review = Verified")) AndAlso
+              table.FilterLines.Any(Function(l) l.StartsWith("Period: ")) AndAlso table.FilterLines.Any(Function(l) l.Contains("Review = Approved")) AndAlso
               table.FilterLines.Any(Function(l) l.StartsWith("Sorted by Total, largest first")), String.Join(" | ", table.FilterLines))
         Dim fileName As String = rev.ExportFileName()
         Check("default file name Income_<from>_to_<to>", Regex.IsMatch(fileName, "^Income_\d{4}-\d{2}-\d{2}_to_\d{4}-\d{2}-\d{2}$"), fileName)
@@ -136,7 +136,7 @@ Module Phase6Tests
                   tTotal = invoices.Sum(Function(r) r.InvoiceTotal) AndAlso tPaid = invoices.Sum(Function(r) r.InvoicePaid) AndAlso
                   tBal = invoices.Sum(Function(r) r.InvoiceBalance), $"{tTotal} / {tPaid} / {tBal}")
             Check("totals: Paid + Balance = Total", tPaid + tBal = tTotal)
-            Dim revCell As IXLCell = ws.Column(1).CellsUsed().FirstOrDefault(Function(c) c.GetString() = "Revenue (verified)")
+            Dim revCell As IXLCell = ws.Column(1).CellsUsed().FirstOrDefault(Function(c) c.GetString() = "Revenue (approved)")
             Check("summary repeats the screen's Revenue figure", revCell IsNot Nothing AndAlso
                   revCell.CellRight().GetString().StartsWith(Formatters.Peso(data.Summary.TotalRevenue)), revCell?.CellRight().GetString())
             Dim outCell As IXLCell = ws.Column(1).CellsUsed().FirstOrDefault(Function(c) c.GetString().StartsWith("Outstanding"))
@@ -215,7 +215,7 @@ Module Phase6Tests
             Dim got As Decimal = CDec(ws.Cell(tr, HeaderCol(ws, hr, "Total")).GetDouble())
             Check($"Expenses row count matches the screen ({eGrid.Rows.Count})", tr - hr - 1 = eGrid.Rows.Count, $"xlsx {tr - hr - 1}")
             Check("Expenses totals row matches the rows on screen", got = expected, $"{got} vs {expected}")
-            Dim totCell As IXLCell = ws.Column(1).CellsUsed().FirstOrDefault(Function(c) c.GetString() = "Total Expenses (verified)")
+            Dim totCell As IXLCell = ws.Column(1).CellsUsed().FirstOrDefault(Function(c) c.GetString() = "Total Expenses (approved)")
             Check("summary repeats Total Expenses", totCell IsNot Nothing AndAlso totCell.CellRight().GetString().StartsWith(Formatters.Peso(exp.Data.Summary.TotalExpenses)))
         End Using
         Dim expPdf As String = Path.Combine(_out, eName & ".pdf")

@@ -22,7 +22,7 @@ End Enum
 ''' <summary>How a row is marked, the same way the screens tint their grid rows.</summary>
 Public Enum ExportRowMark
     None
-    ''' <summary>Gold: imported / entered but not verified yet (not in any total).</summary>
+    ''' <summary>Gold: imported / entered but not approved yet (not in any total).</summary>
     Unverified
     ''' <summary>Red tint: flagged as a likely duplicate.</summary>
     Duplicate
@@ -108,7 +108,7 @@ Public Class ExportTable
     ''' <summary>Totals row values by column index (amount columns). Empty = no totals row.</summary>
     Public ReadOnly Property Totals As New Dictionary(Of Integer, Decimal)
     Public Property TotalsLabel As String = "Total"
-    ''' <summary>Explains the row marks, e.g. "Gold rows: unverified …". Empty = none.</summary>
+    ''' <summary>Explains the row marks, e.g. "Gold rows: pending …". Empty = none.</summary>
     Public Property Legend As String = ""
 
     Public Function ColumnIndex(header As String) As Integer

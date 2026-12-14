@@ -9,8 +9,12 @@ End Enum
 Public Enum ExpenseReview
     ''' <summary>Everything except deleted rows.</summary>
     All
-    Unverified
-    Verified
+    ''' <summary>Waiting for the administrator.</summary>
+    Pending
+    ''' <summary>Counts in the totals (is_verified = 1).</summary>
+    Approved
+    ''' <summary>Sent back by the administrator with a reason.</summary>
+    Rejected
     Duplicates
     ''' <summary>Soft-deleted rows.</summary>
     Deleted
@@ -22,10 +26,12 @@ Public Enum ExpenseStatusFilter
     Paid
     PartiallyPaid
     Unpaid
-    ''' <summary>Something still owed on a verified bill (not deleted, not flagged): exactly the bills behind Payables.</summary>
+    ''' <summary>Something still owed on an approved bill (not deleted, not flagged): exactly the bills behind Payables.</summary>
     WithBalance
-    ''' <summary>Bills with a payment that needs its own check (not the one that came with a bill still to verify).</summary>
+    ''' <summary>Bills with a payment that needs its own check (not the one that came with a bill still to approve).</summary>
     PaymentToVerify
+    ''' <summary>Bills with a rejected payment (not voided).</summary>
+    PaymentRejected
 End Enum
 
 ''' <summary>Filters of the Expenses screen. Dates: [FromDate, ToExclusive) on the expense (purchase) date.</summary>
@@ -58,20 +64,25 @@ Public Class ExpenseRow
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
     Public Property TotalAmount As Decimal
-    ''' <summary>Verified, non-voided payments (v_expense_balances).</summary>
+    ''' <summary>Approved, non-voided payments (v_expense_balances).</summary>
     Public Property AmountPaid As Decimal
-    ''' <summary>Payments recorded but not verified yet.</summary>
+    ''' <summary>Payments recorded but not approved yet.</summary>
     Public Property PendingAmount As Decimal
-    ''' <summary>Total − verified payments.</summary>
+    ''' <summary>Total − approved payments.</summary>
     Public Property Balance As Decimal
     ''' <summary>Method of the latest payment ("" when nothing was paid).</summary>
     Public Property MethodName As String = ""
-    ''' <summary>From verified payments: Paid / Partially Paid / Unpaid.</summary>
+    ''' <summary>From approved payments: Paid / Partially Paid / Unpaid.</summary>
     Public Property PaymentStatus As String = ""
-    ''' <summary>As if every recorded payment were verified (what was entered).</summary>
+    ''' <summary>As if every recorded payment were approved (what was entered).</summary>
     Public Property RecordedStatus As String = ""
     Public Property UnverifiedPayments As Integer
+    ''' <summary>Approved by the administrator (is_verified).</summary>
     Public Property IsVerified As Boolean
+    Public Property IsRejected As Boolean
+    Public Property RejectionReason As String = ""
+    ''' <summary>users.id of who typed it (imports: who opened the screen).</summary>
+    Public Property CreatedById As Integer?
     Public Property IsDuplicate As Boolean
     Public Property IsDeleted As Boolean
     Public Property HasAttachment As Boolean
@@ -90,14 +101,14 @@ Public Class ExpenseRow
         End Get
     End Property
 
-    ''' <summary>Verified / Unverified / Likely duplicate / Deleted.</summary>
+    ''' <summary>Pending / Approved / Rejected / Likely duplicate / Deleted.</summary>
     Public ReadOnly Property ReviewText As String
         Get
-            Return ExpenseRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+            Return ExpenseRules.ReviewText(IsVerified, IsRejected, IsDuplicate, IsDeleted)
         End Get
     End Property
 
-    ''' <summary>The grid's status: what was recorded until the bill is verified, then what verified payments say.</summary>
+    ''' <summary>The grid's status: what was recorded until the bill is approved, then what approved payments say.</summary>
     Public ReadOnly Property StatusText As String
         Get
             Return If(IsVerified, PaymentStatus, RecordedStatus)
@@ -113,31 +124,50 @@ Public Class ExpenseRow
     ''' <summary>Record payment: a bill that isn't deleted or flagged, with something left to pay.</summary>
     Public ReadOnly Property CanRecordPayment As Boolean
         Get
-            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso TotalAmount - AmountPaid - PendingAmount > 0D
+            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso Not IsRejected AndAlso TotalAmount - AmountPaid - PendingAmount > 0D
         End Get
     End Property
 
-    Public ReadOnly Property CanVerify As Boolean
+    ''' <summary>Waiting for the administrator: not approved, rejected, flagged or deleted. Only these can be rejected.</summary>
+    Public ReadOnly Property IsPending As Boolean
+        Get
+            Return CanApprove AndAlso Not IsRejected
+        End Get
+    End Property
+
+    ''' <summary>Can be approved now (Pending, or Rejected when the administrator changes their mind).</summary>
+    Public ReadOnly Property CanApprove As Boolean
         Get
             Return Not IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted
         End Get
     End Property
 
-    ''' <summary>Edit: operating expenses that aren't verified (or deleted) yet. Imported and verified rows go through Adjust.</summary>
+    ''' <summary>Staff may flag only Pending records as duplicates; the administrator may flag any.</summary>
+    Public Function CanFlag(isAdmin As Boolean) As Boolean
+        Return Not IsDeleted AndAlso Not IsDuplicate AndAlso (isAdmin OrElse IsPending)
+    End Function
+
+    ''' <summary>The administrator edits any operating expense not in the books; staff only their own Pending or Rejected one.</summary>
+    Public Function CanEditBy(isAdmin As Boolean, userId As Integer) As Boolean
+        If Not CanEdit Then Return False
+        Return isAdmin OrElse (Not IsDuplicate AndAlso CreatedById.HasValue AndAlso CreatedById.Value = userId)
+    End Function
+
+    ''' <summary>Edit: operating expenses that aren't approved (or deleted) yet. Imported and approved rows go through Adjust.</summary>
     Public ReadOnly Property CanEdit As Boolean
         Get
             Return IsOperating AndAlso Not IsVerified AndAlso Not IsDeleted
         End Get
     End Property
 
-    ''' <summary>Adjust: verified records in the books, with no adjustment waiting to be posted.</summary>
+    ''' <summary>Adjust: approved records in the books, with no adjustment waiting to be posted.</summary>
     Public ReadOnly Property CanAdjust As Boolean
         Get
             Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso DraftAdjustments = 0 AndAlso Not IsCapitalised
         End Get
     End Property
 
-    ''' <summary>Capitalise (admin): verified, in a category that can be capitalised, not adjusted, not already an asset (threshold checked on open).</summary>
+    ''' <summary>Capitalise (admin): approved, in a category that can be capitalised, not adjusted, not already an asset (threshold checked on open).</summary>
     Public ReadOnly Property CanCapitalise As Boolean
         Get
             Return IsVerified AndAlso Not IsDuplicate AndAlso Not IsDeleted AndAlso CategoryCanCapitalise AndAlso Not IsCapitalised AndAlso
@@ -145,7 +175,7 @@ Public Class ExpenseRow
         End Get
     End Property
 
-    ''' <summary>Delete (soft): records not in the books (unverified or flagged) and never adjusted.</summary>
+    ''' <summary>Delete (soft): records not in the books (pending or flagged) and never adjusted.</summary>
     Public ReadOnly Property CanDelete As Boolean
         Get
             Return Not IsDeleted AndAlso Not IsVerified AndAlso PostedAdjustments = 0 AndAlso DraftAdjustments = 0
@@ -190,6 +220,10 @@ Public NotInheritable Class ExpenseRules
 
     Public Const TextDeleted As String = "Deleted"
 
+    ''' <summary>Staff edit rules (Phase 11.1): only their own expense, only while it is Pending or Rejected.</summary>
+    Public Const NotYourExpense As String = "You can edit only the operating expenses you added yourself. Ask the administrator to correct this one."
+    Public Const DuplicateNotEditable As String = "This expense is flagged as a likely duplicate, so only the administrator can edit it."
+
     Public Const AdjustReclassification As String = "Reclassification"
     Public Const AdjustAmount As String = "Amount Correction"
     Public Const AdjustBoth As String = "Both"
@@ -202,31 +236,31 @@ Public NotInheritable Class ExpenseRules
     Public Const MaxReasonLength As Integer = 500
     Public Const MaxAmount As Decimal = 9999999999.99D
 
-    Public Shared Function ReviewText(isVerified As Boolean, isDuplicate As Boolean, isDeleted As Boolean) As String
+    Public Shared Function ReviewText(isVerified As Boolean, isRejected As Boolean, isDuplicate As Boolean, isDeleted As Boolean) As String
         If isDeleted Then Return TextDeleted
         If isDuplicate Then Return RevenueRules.TextDuplicate
-        Return If(isVerified, RevenueRules.TextVerified, RevenueRules.TextUnverified)
+        Return RevenueRules.ApprovalText(isVerified, isRejected)
     End Function
 End Class
 
 ''' <summary>The seven summary cards. Each says which records it counts.</summary>
 Public Class ExpenseSummary
-    ''' <summary>ReportRules expenses for the range (cost of services + operating expenses): verified transactions + posted journal lines. Same as the dashboard.</summary>
+    ''' <summary>ReportRules expenses for the range (cost of services + operating expenses): approved transactions + posted journal lines. Same as the dashboard.</summary>
     Public Property TotalExpenses As Decimal
     ''' <summary>Part of TotalExpenses that comes from posted journal entries.</summary>
     Public Property JournalAdjustments As Decimal
-    ''' <summary>Verified, fully paid expenses in the range (total amount).</summary>
+    ''' <summary>Approved, fully paid expenses in the range (total amount).</summary>
     Public Property PaidAmount As Decimal
     Public Property PaidCount As Integer
-    ''' <summary>Verified, partially paid expenses in the range (total amount) and what is still owed on them.</summary>
+    ''' <summary>Approved, partially paid expenses in the range (total amount) and what is still owed on them.</summary>
     Public Property PartialAmount As Decimal
     Public Property PartialCount As Integer
     Public Property PartialOwed As Decimal
-    ''' <summary>All open bills from v_supplier_payables (any date, verified or not): the dashboard's Payables.</summary>
+    ''' <summary>All open bills from v_supplier_payables (any date, approved or not): the dashboard's Payables.</summary>
     Public Property Payables As Decimal
     Public Property OpenBills As Integer
     Public Property OverduePayables As Decimal
-    ''' <summary>Verified expense transactions in the range (journal lines left out).</summary>
+    ''' <summary>Approved expense transactions in the range (journal lines left out).</summary>
     Public Property Transactions As Integer
     ''' <summary>What those transactions add to the totals (cash: amount paid; accrual: total amount).</summary>
     Public Property TransactionExpense As Decimal
@@ -276,11 +310,11 @@ Public Class ExpenseDetail
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
     Public Property TotalAmount As Decimal
-    ''' <summary>Verified, non-voided payments.</summary>
+    ''' <summary>Approved, non-voided payments.</summary>
     Public Property AmountPaid As Decimal
-    ''' <summary>Recorded, not verified yet.</summary>
+    ''' <summary>Recorded, not approved yet.</summary>
     Public Property PendingAmount As Decimal
-    ''' <summary>Total − verified payments.</summary>
+    ''' <summary>Total − approved payments.</summary>
     Public Property Balance As Decimal
     ''' <summary>What can still be recorded as paid: total − every non-voided payment.</summary>
     Public Property OpenAmount As Decimal
@@ -300,6 +334,11 @@ Public Class ExpenseDetail
     Public Property IsVerified As Boolean
     Public Property VerifiedBy As String = ""
     Public Property VerifiedAt As DateTime?
+    Public Property IsRejected As Boolean
+    Public Property RejectedBy As String = ""
+    Public Property RejectedAt As DateTime?
+    Public Property RejectionReason As String = ""
+    Public Property CreatedById As Integer?
     Public Property IsDuplicate As Boolean
     Public Property DuplicateOfNo As String = ""
     Public Property DuplicateNote As String = ""
@@ -328,7 +367,7 @@ Public Class ExpenseDetail
 
     Public ReadOnly Property ReviewText As String
         Get
-            Return ExpenseRules.ReviewText(IsVerified, IsDuplicate, IsDeleted)
+            Return ExpenseRules.ReviewText(IsVerified, IsRejected, IsDuplicate, IsDeleted)
         End Get
     End Property
 
@@ -340,17 +379,19 @@ Public Class ExpenseDetail
 
     Public ReadOnly Property CanRecordPayment As Boolean
         Get
-            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso OpenAmount > 0D
+            Return Not IsDeleted AndAlso Not IsDuplicate AndAlso Not IsRejected AndAlso OpenAmount > 0D
         End Get
     End Property
 
-    ''' <summary>Why Edit isn't possible (written for the user), or Nothing when it is.</summary>
-    Public Function EditBlockedReason() As String
+    ''' <summary>Why Edit isn't possible for this user (written for them), or Nothing when it is.</summary>
+    Public Function EditBlockedReason(isAdmin As Boolean, userId As Integer) As String
+        If Not isAdmin AndAlso IsOperating AndAlso Not (CreatedById.HasValue AndAlso CreatedById.Value = userId) Then Return ExpenseRules.NotYourExpense
+        If Not isAdmin AndAlso IsDuplicate Then Return ExpenseRules.DuplicateNotEditable
         If Not IsOperating Then
-            Return $"{TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust once it is verified."
+            Return $"{TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust once it is approved."
         End If
         If IsDeleted Then Return $"{TransactionNo} was deleted; it can't be edited."
-        If IsVerified Then Return $"{TransactionNo} is verified and already counts in the books, so it can't be edited. Correct it with Adjust instead."
+        If IsVerified Then Return $"{TransactionNo} is approved and already counts in the books, so it can't be edited. Correct it with Adjust instead."
         If ClosedPeriodName.Length > 0 Then Return $"{TransactionNo} is in {ClosedPeriodName}, a closed accounting period, so it can't be edited."
         Return Nothing
     End Function
@@ -440,6 +481,7 @@ Public Class ExpenseBookState
     Public Property AmountPaid As Decimal
     Public Property MethodAccountId As Integer?
     Public Property IsVerified As Boolean
+    Public Property IsRejected As Boolean
     Public Property IsDuplicate As Boolean
     Public Property IsDeleted As Boolean
     Public Property CategoryId As Integer
@@ -580,6 +622,10 @@ Public Class ExpensePayment
     Public Property IsVerified As Boolean
     Public Property VerifiedBy As String = ""
     Public Property VerifiedAt As DateTime?
+    Public Property IsRejected As Boolean
+    Public Property RejectedBy As String = ""
+    Public Property RejectedAt As DateTime?
+    Public Property RejectionReason As String = ""
     Public Property IsVoided As Boolean
     Public Property VoidedBy As String = ""
     Public Property VoidedAt As DateTime?
@@ -587,11 +633,11 @@ Public Class ExpensePayment
     ''' <summary>Name of the closed accounting period the payment date is in ("" when open).</summary>
     Public Property ClosedPeriodName As String = ""
 
-    ''' <summary>Verified / To verify / Void.</summary>
+    ''' <summary>Pending / Approved / Rejected / Void.</summary>
     Public ReadOnly Property StateText As String
         Get
             If IsVoided Then Return JournalRules.StatusVoid
-            Return If(IsVerified, RevenueRules.TextVerified, "To verify")
+            Return RevenueRules.ApprovalText(IsVerified, IsRejected)
         End Get
     End Property
 
@@ -603,9 +649,10 @@ Public Class ExpensePayment
         End Get
     End Property
 
-    Public ReadOnly Property CanVerify As Boolean
+    ''' <summary>Waiting for the administrator: can be approved or rejected. A rejected payment is final.</summary>
+    Public ReadOnly Property IsPending As Boolean
         Get
-            Return Not IsVoided AndAlso Not IsVerified AndAlso ClosedPeriodName.Length = 0
+            Return Not IsVoided AndAlso Not IsVerified AndAlso Not IsRejected AndAlso ClosedPeriodName.Length = 0
         End Get
     End Property
 
@@ -626,7 +673,7 @@ Public Class ExpensePaymentInput
     Public Property Notes As String = ""
 End Class
 
-''' <summary>Outcome of Verify on several rows.</summary>
+''' <summary>Outcome of Approve on several rows.</summary>
 Public Class ExpenseActionResult
     Public Property Done As New List(Of String)
     Public Property Refused As New List(Of String)

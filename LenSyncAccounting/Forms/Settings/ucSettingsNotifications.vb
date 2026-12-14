@@ -7,7 +7,7 @@ Public Class ucSettingsNotifications
 
     Private ReadOnly tglBalances As New ToggleSwitch With {.Text = "Customer balances due"}
     Private ReadOnly tglPayables As New ToggleSwitch With {.Text = "Unpaid supplier bills"}
-    Private ReadOnly tglUnverified As New ToggleSwitch With {.Text = "Imports and payments to verify"}
+    Private ReadOnly tglUnverified As New ToggleSwitch With {.Text = "Imports and payments to approve"}
     Private ReadOnly tglDuplicates As New ToggleSwitch With {.Text = "Likely duplicates"}
     Private ReadOnly btnSave As RoundedButton = NewButton("Save changes", RoundedButtonStyle.Primary)
     Private ReadOnly ntc As New NoticeBar()
@@ -17,7 +17,7 @@ Public Class ucSettingsNotifications
         Dim card As SettingsCard = AddCard("Dashboard alerts", "Shown in the dashboard's ""Needs attention"" tile for everyone who logs in.")
         card.AddToggle(tglBalances, "Invoices from the Billing System with a balance still to collect.")
         card.AddToggle(tglPayables, "Supplier bills not fully paid (overdue ones in red).")
-        card.AddToggle(tglUnverified, "Imported income, expenses and bill payments nobody has verified yet: they don't count in reports until verified.")
+        card.AddToggle(tglUnverified, "Imported income, expenses and bill payments the administrator hasn't approved yet: they don't count in reports until approved.")
         card.AddToggle(tglDuplicates, "Imports flagged as likely duplicates.")
         card.AddHint("Journal entries to post and depreciation due always show for the administrator. A low-cash alert needs cash balances, which LenSync doesn't keep yet.")
         card.AddNotice(ntc)

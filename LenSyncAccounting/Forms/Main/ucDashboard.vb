@@ -56,6 +56,7 @@ Public Class ucDashboard
     Private ReadOnly rowBills As New ActionRow()
     Private ReadOnly rowVerify As New ActionRow()
     Private ReadOnly rowDuplicates As New ActionRow()
+    Private ReadOnly rowRejected As New ActionRow()      ' staff only: what the administrator sent back to them
     Private ReadOnly rowJournals As New ActionRow()      ' admin only
     Private ReadOnly rowDepreciation As New ActionRow()  ' admin only
     Private ReadOnly rowAddExpense As New ActionRow()
@@ -312,6 +313,7 @@ Public Class ucDashboard
     End Sub
 
     Private Sub BuildRows()
+        If Not _isAdmin Then attentionRows.Add(rowRejected)   ' first: it waits for this person
         attentionRows.AddRange({rowBalances, rowBills, rowVerify, rowDuplicates})
         If _isAdmin Then attentionRows.AddRange({rowJournals, rowDepreciation})
         actionRows.AddRange({rowAddExpense, rowRefreshBilling})
@@ -351,6 +353,11 @@ Public Class ucDashboard
                 Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
                 Dim target As AppScreen = If(a.DuplicateRevenue = 0 AndAlso a.DuplicateExpenses > 0, AppScreen.Expenses, AppScreen.Income)
                 Go(target, NavContexts.LikelyDuplicates)
+            End Sub
+        AddHandler rowRejected.Click,
+            Sub(s, e)
+                Dim a As AttentionCounts = If(_data?.Attention, New AttentionCounts())
+                Go(AppScreen.Expenses, If(a.MyRejectedExpenses = 0 AndAlso a.MyRejectedPayments > 0, NavContexts.MyRejectedPayments, NavContexts.MyRejectedExpenses))
             End Sub
         AddHandler rowJournals.Click, Sub(s, e) Go(AppScreen.JournalEntries, NavContexts.JournalsToPost)
         AddHandler rowDepreciation.Click, Sub(s, e) Go(AppScreen.FixedAssets, NavContexts.DepreciationDue)
@@ -513,6 +520,7 @@ Public Class ucDashboard
 
         Dim period As DashboardPeriod = SelectedPeriod
         Dim includeAdmin As Boolean = Session.IsAdmin
+        Dim userId As Integer? = If(Session.IsLoggedIn, Session.CurrentUser.Id, CType(Nothing, Integer?))
         Dim today As Date = Date.Today
         Dim result As DashboardData = Nothing
         Dim studio As String = Nothing
@@ -526,7 +534,7 @@ Public Class ucDashboard
                     Dim d As DashboardData = DashboardRepository.Load(New DashboardRepository.Options With {
                         .Period = period, .Today = today, .Method = FinancialService.Basis(s.AccountingMethod),
                         .FiscalStartMonth = s.FiscalYearStartMonth, .FiscalStartDay = s.FiscalYearStartDay,
-                        .IncludeAdminItems = includeAdmin})
+                        .IncludeAdminItems = includeAdmin, .UserId = userId})
                     Return Tuple.Create(s, d)
                 End Function)
             studio = loaded.Item1.StudioName
@@ -607,7 +615,7 @@ Public Class ucDashboard
         chartTrend.ChartAreas("main").AxisY.LabelStyle.Format = If(peak >= 10000D, "₱#,##0,K;-₱#,##0,K;₱0", "₱#,##0")
 
         tileTop.Note = Capitalize(r.Caption)
-        barsTop.SetItems(d.TopServices, $"No verified income {r.Caption}.")
+        barsTop.SetItems(d.TopServices, $"No approved income {r.Caption}.")
         UpdateTopTitle()
         SetAttentionRows(a)
         ShowRecentOrSearch()
@@ -634,7 +642,7 @@ Public Class ucDashboard
 
     ''' <summary>
     ''' Settings > Notifications: shows or hides the four alert rows (balances due, unpaid supplier bills, items to
-    ''' verify, likely duplicates). The administrator's journal / depreciation rows always show.
+    ''' approve, likely duplicates). The administrator's journal / depreciation rows always show.
     ''' </summary>
     Public Sub ApplyNotifications(s As StudioSettings)
         If s Is Nothing Then Return
@@ -670,7 +678,8 @@ Public Class ucDashboard
         If a Is Nothing Then
             rowBalances.SetContent("Balances due", Icons.Document, placeholder, "", ActionRow.RowTone.Done)
             rowBills.SetContent("Unpaid supplier bills", Icons.Bell, placeholder, "", ActionRow.RowTone.Done)
-            rowVerify.SetContent("Imports to verify", Icons.CheckList, placeholder, "", ActionRow.RowTone.Done)
+            rowVerify.SetContent("Waiting for approval", Icons.CheckList, placeholder, "", ActionRow.RowTone.Done)
+            rowRejected.SetContent("Rejected: please correct", Icons.Warning, placeholder, "", ActionRow.RowTone.Done)
             rowDuplicates.SetContent("Likely duplicates", Icons.Copy, placeholder, "", ActionRow.RowTone.Done)
             rowJournals.SetContent("Journal entries to post", Icons.Journal, placeholder, "", ActionRow.RowTone.Done)
             rowDepreciation.SetContent("Depreciation", Icons.Camera, placeholder, "", ActionRow.RowTone.Done)
@@ -683,12 +692,15 @@ Public Class ucDashboard
                                              Formatters.Peso(a.PayableBalance) & " owed",
                                             "Nothing owed"),
                     If(a.OverduePayables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
-        ' Imports plus payments recorded against bills: nothing counts until someone verifies it.
+        Dim rejected As Integer = a.MyRejectedExpenses + a.MyRejectedPayments
+        SetCountRow(rowRejected, "Rejected: please correct", Icons.Warning, rejected,
+                    If(rejected > 0, a.MyLatestRejection, "Nothing was sent back to you"), ActionRow.RowTone.Danger)
+        ' Pending income, expenses and bill payments: nothing counts until the administrator approves it.
         Dim unverified As Integer = a.UnverifiedRevenue + a.UnverifiedExpenses + a.UnverifiedPayments
-        SetCountRow(rowVerify, If(a.UnverifiedPayments > 0, "Imports and payments to verify", "Imports to verify"), Icons.CheckList, unverified,
+        SetCountRow(rowVerify, "Waiting for approval", Icons.CheckList, unverified,
                     If(unverified > 0, $"{a.UnverifiedRevenue} income · {a.UnverifiedExpenses} expense" &
                                        If(a.UnverifiedPayments > 0, $" · {a.UnverifiedPayments} payment" & If(a.UnverifiedPayments = 1, "", "s"), ""),
-                       "All verified"),
+                       "Nothing is waiting"),
                     ActionRow.RowTone.Normal)
         Dim dups As Integer = a.DuplicateRevenue + a.DuplicateExpenses
         SetCountRow(rowDuplicates, "Likely duplicates", Icons.Copy, dups,

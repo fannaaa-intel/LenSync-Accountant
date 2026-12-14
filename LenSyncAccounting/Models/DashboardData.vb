@@ -136,7 +136,9 @@ Public Class RecentTransaction
     Public Property TransactionDate As Date
     ''' <summary>Positive for income, negative for spending.</summary>
     Public Property SignedAmount As Decimal
+    ''' <summary>Approved by the administrator (is_verified).</summary>
     Public Property IsVerified As Boolean
+    Public Property IsRejected As Boolean
 End Class
 
 ''' <summary>Open work shown in "Needs attention" (not limited to the selected period).</summary>
@@ -152,8 +154,14 @@ Public Class AttentionCounts
     Public Property DuplicateExpenses As Integer
     ''' <summary>Draft journal entries. Only filled for administrators.</summary>
     Public Property DraftJournalEntries As Integer
-    ''' <summary>Payments waiting for their own check (the payment that came with an unverified bill is verified with the bill).</summary>
+    ''' <summary>Payments waiting for their own check (the payment that came with a Pending bill is decided with the bill).</summary>
     Public Property UnverifiedPayments As Integer
+    ''' <summary>Rejected operating expenses the logged-in user added: to correct and save again.</summary>
+    Public Property MyRejectedExpenses As Integer
+    ''' <summary>Rejected payments the logged-in user recorded, with nothing recorded on that bill since.</summary>
+    Public Property MyRejectedPayments As Integer
+    ''' <summary>"EXP-000055: No receipt attached" for the newest of them ("" when none).</summary>
+    Public Property MyLatestRejection As String = ""
     ''' <summary>Last full month when depreciation is due but no run covers it (administrators only), else Nothing.</summary>
     Public Property DepreciationDueMonth As Date?
     Public Property DepreciationDueAmount As Decimal

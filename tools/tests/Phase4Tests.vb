@@ -107,9 +107,9 @@ Module Phase4Tests
         Check("no audit row was written", Scalar(Of Integer)("SELECT COUNT(*) FROM audit_log") = auditBefore)
         ' The closed-period check runs before the state checks, so these get the closed-period message
         ' (not "already verified" / "not flagged").
-        Dim v As RevenueActionResult = RevenueRepository.Verify({sepId})
+        Dim v As RevenueActionResult = RevenueRepository.Approve({sepId})
         Check($"Verify on a {closedName} row is refused with the closed-period message", v.Done.Count = 0 AndAlso v.Refused.Count = 1 AndAlso
-              v.Refused(0).Contains("closed accounting period") AndAlso v.Refused(0).Contains("can't be verified"), String.Join(" ", v.Refused))
+              v.Refused(0).Contains("closed accounting period") AndAlso v.Refused(0).Contains("can't be approved"), String.Join(" ", v.Refused))
         msg = ExpectRefused(Sub() RevenueRepository.UnflagDuplicate(sepId))
         Check($"Unflag on a {closedName} row is refused with the closed-period message",
               msg IsNot Nothing AndAlso msg.Contains("closed accounting period") AndAlso msg.Contains("can't be unflagged"), msg)
@@ -130,25 +130,34 @@ Module Phase4Tests
         Check("staff is refused", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"))
         Check("the seeded duplicate is still not deleted", Scalar(Of Integer)($"SELECT is_deleted FROM revenue_transactions WHERE id = {rev117}") = 0)
 
-        Section("5. Staff can verify, flag and unflag (with audit rows)")
+        Section("5. Only the administrator approves; staff flag and unflag Pending rows (with audit rows)")
         Dim newId As Integer = Scalar(Of Integer)($"SELECT id FROM revenue_transactions WHERE source_ref = '{waiting(0)}'")
-        Dim vr As RevenueActionResult = RevenueRepository.Verify({newId})
-        Check("staff verifies an imported row", vr.Done.Count = 1 AndAlso
+        msg = ExpectRefused(Sub() RevenueRepository.Approve({newId}))
+        Check("staff is refused Approve", msg IsNot Nothing AndAlso msg.StartsWith("Only the administrator"), msg)
+        LogIn(admin)
+        Dim vr As RevenueActionResult = RevenueRepository.Approve({newId})
+        Check("the administrator approves an imported row", vr.Done.Count = 1 AndAlso
               Scalar(Of Integer)($"SELECT is_verified FROM revenue_transactions WHERE id = {newId}") = 1)
-        Dim again As RevenueActionResult = RevenueRepository.Verify({newId})
-        Check("verifying it again is refused (already verified)", again.Done.Count = 0 AndAlso again.Refused.Count = 1)
+        Dim again As RevenueActionResult = RevenueRepository.Approve({newId})
+        Check("approving it again is refused (already approved)", again.Done.Count = 0 AndAlso again.Refused.Count = 1)
+        LogIn(staff)
+        msg = ExpectRefused(Sub() RevenueRepository.FlagDuplicate(newId, ""))
+        Check("staff can't flag an Approved row as a duplicate (it would leave the totals)", msg IsNot Nothing AndAlso msg.Contains("is approved") AndAlso
+              Scalar(Of Integer)($"SELECT is_verified = 1 AND is_duplicate = 0 FROM revenue_transactions WHERE id = {newId}") = 1, msg)
+        LogIn(admin)
         RevenueRepository.FlagDuplicate(newId, "")
-        Check("flag makes it a duplicate and unverified", Scalar(Of Integer)(
+        Check("the administrator's flag makes it a duplicate and no longer approved", Scalar(Of Integer)(
               $"SELECT is_duplicate = 1 AND is_verified = 0 FROM revenue_transactions WHERE id = {newId}") = 1)
-        Dim verifyDup As RevenueActionResult = RevenueRepository.Verify({newId})
-        Check("a flagged row can't be verified", verifyDup.Done.Count = 0)
+        Dim verifyDup As RevenueActionResult = RevenueRepository.Approve({newId})
+        Check("a flagged row can't be approved", verifyDup.Done.Count = 0)
+        LogIn(staff)
         RevenueRepository.UnflagDuplicate(newId)
-        Check("unflag clears the flag", Scalar(Of Integer)($"SELECT is_duplicate FROM revenue_transactions WHERE id = {newId}") = 0)
+        Check("staff unflags it: Pending again", Scalar(Of Integer)($"SELECT is_duplicate FROM revenue_transactions WHERE id = {newId}") = 0)
         Dim history As List(Of AuditEntry) = RevenueRepository.GetHistory(newId)
         Dim actions As String = String.Join(", ", history.Select(Function(h) h.Action & "/" & h.Username))
         Console.WriteLine("   history: " & actions)
-        Check("history has Import, Verify, Flag Duplicate, Unflag Duplicate (staff1)",
-              actions = "Import/admin, Verify/staff1, Flag Duplicate/staff1, Unflag Duplicate/staff1", actions)
+        Check("history has Import, Approve, Flag Duplicate (admin) and Unflag Duplicate (staff1)",
+              actions = "Import/admin, Approve/admin, Flag Duplicate/admin, Unflag Duplicate/staff1", actions)
 
         Section($"6. Admin resolves the {CopyRef} duplicate (soft delete)")
         LogIn(admin)

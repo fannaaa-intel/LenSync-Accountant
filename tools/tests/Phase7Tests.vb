@@ -95,9 +95,9 @@ Module Phase7Tests
         Dim annualSt As IncomeStatement = FinancialService.BuildIncomeStatement(FinancialService.OptionsFor(ReportPeriodType.Annual, year.Item1, year.Item2))
         CompareWithSql("fiscal year", annualSt)
         Dim excludedSql As Integer = Scalar(Of Integer)(
-            $"SELECT (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND (is_verified = 0 OR is_duplicate = 1) AND amount_paid > 0 {Range("payment_date", month)}) + " &
+            $"SELECT (SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_rejected = 0 AND (is_verified = 0 OR is_duplicate = 1) AND amount_paid > 0 {Range("payment_date", month)}) + " &
             "(SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
-            "  WHERE p.is_voided = 0 AND e.is_deleted = 0 AND (p.is_verified = 0 OR e.is_verified = 0 OR e.is_duplicate = 1) " &
+            "  WHERE p.is_voided = 0 AND p.is_rejected = 0 AND e.is_deleted = 0 AND e.is_rejected = 0 AND (p.is_verified = 0 OR e.is_verified = 0 OR e.is_duplicate = 1) " &
             $"   AND NOT EXISTS (SELECT 1 FROM fixed_assets fa WHERE fa.expense_transaction_id = e.id) {Range("p.payment_date", month)}) + " &
             $"(SELECT COUNT(*) FROM journal_entries WHERE status = 'Draft' {Range("entry_date", month)})")
         Check($"warning counts what was left out ({monthSt.Excluded.Total} = SQL {excludedSql})", monthSt.Excluded.Total = excludedSql AndAlso
@@ -214,7 +214,7 @@ Module Phase7Tests
         Check($"an unverified expense ({newExp.Item2}, ₱777.77) changes nothing", SameTotals(base, s1))
         Check("…but is counted in the warning", s1.Excluded.Unverified = base.Excluded.Unverified + 1)
         Dim excluded As List(Of ExcludedItem) = FinancialService.GetExcludedItems(s1)
-        Check("…and listed by the warning's link", excluded.Any(Function(x) x.RefNo = newExp.Item2 AndAlso x.Reason = "Unverified" AndAlso x.Amount = 777.77D))
+        Check("…and listed by the warning's link", excluded.Any(Function(x) x.RefNo = newExp.Item2 AndAlso x.Reason = "Pending" AndAlso x.Amount = 777.77D))
         ExpenseRepository.SoftDelete(newExp.Item1, "Phase 7 test: entered twice")
         Dim s2 As IncomeStatement = Build(month)
         Check("soft-deleting it changes nothing, and it leaves the warning", SameTotals(base, s2) AndAlso s2.Excluded.Unverified = base.Excluded.Unverified)
@@ -236,7 +236,7 @@ Module Phase7Tests
         If unvId > 0 Then
             Dim q0 As IncomeStatement = Build(quarter)
             Dim unvAmt As Decimal = Scalar(Of Decimal)($"SELECT amount_paid FROM revenue_transactions WHERE id = {unvId}")
-            Dim vr As RevenueActionResult = RevenueRepository.Verify({unvId})
+            Dim vr As RevenueActionResult = RevenueRepository.Approve({unvId})
             Dim q1 As IncomeStatement = Build(quarter)
             Check($"verifying an unverified payment (₱{unvAmt:#,##0.00}) adds exactly that to the quarter's revenue and net income",
                   vr.Done.Count = 1 AndAlso q1.TotalRevenue = q0.TotalRevenue + unvAmt AndAlso q1.NetIncome = q0.NetIncome + unvAmt AndAlso
@@ -247,7 +247,7 @@ Module Phase7Tests
         Dim exp2 As Tuple(Of Integer, String) = ExpenseRepository.AddOperating(New OperatingExpenseInput With {
             .ExpenseDate = today, .ExpenseName = "Phase 7 test: water refill", .CategoryId = opCat.Id, .Amount = 123.45D,
             .PaymentStatus = ExpenseRules.StatusPaid, .MethodId = pay.Id, .Payee = "Test water station"})
-        Dim ev As ExpenseActionResult = ExpenseRepository.Verify({exp2.Item1})
+        Dim ev As ExpenseActionResult = ExpenseRepository.Approve({exp2.Item1})
         Dim s4 As IncomeStatement = Build(month)
         Check($"verifying a new expense ({exp2.Item2}, ₱123.45) adds exactly that to Operating Expenses",
               ev.Done.Count = 1 AndAlso s4.OperatingExpenses = base.OperatingExpenses + 123.45D AndAlso s4.NetIncome = base.NetIncome - 123.45D AndAlso
@@ -389,7 +389,7 @@ Module Phase7Tests
         Dim big As Tuple(Of Integer, String) = ExpenseRepository.AddOperating(New OperatingExpenseInput With {
             .ExpenseDate = today, .ExpenseName = "Phase 7 test: new studio lighting", .CategoryId = opCat.Id, .Amount = 5000000D,
             .PaymentStatus = ExpenseRules.StatusPaid, .MethodId = pay.Id, .Payee = "Test supplier"})
-        ExpenseRepository.Verify({big.Item1})
+        ExpenseRepository.Approve({big.Item1})
         Dim loss As IncomeStatement = FinancialService.Generate(FinancialService.OptionsFor(ReportPeriodType.Monthly, month.Item1, month.Item2))
         Check($"a net loss is labelled Net Loss ({Formatters.StatementPeso(loss.NetIncome)})", loss.IsLoss AndAlso
               loss.FindLine(FinancialService.KeyNetIncome).Label = "Net Loss" AndAlso Formatters.StatementPeso(loss.NetIncome).StartsWith("(₱"))

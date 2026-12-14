@@ -357,12 +357,17 @@ Public Class frmRevenueDetails
             New DetailField("Status", d.InvoiceStatus)}
 
         Dim review As New List(Of DetailField) From {DetailField.Heading("Review")}
-        Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
+        Dim reviewColor As Color = If(d.IsDeleted, UiTheme.TextMuted, If(d.IsDuplicate OrElse d.IsRejected, UiTheme.Danger, If(d.IsVerified, UiTheme.Success, UiTheme.DarkGold)))
         review.Add(New DetailField("Review", d.ReviewText &
-                             If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", " (not in totals yet)"), reviewColor))
+                             If(d.IsVerified OrElse d.IsDuplicate OrElse d.IsDeleted, "", If(d.IsRejected, " (not in any total)", " (not in totals yet)")), reviewColor))
         If d.IsVerified Then
-            review.Add(New DetailField("Verified by", OrDash(d.VerifiedBy)))
-            review.Add(New DetailField("Verified on", WhenText(d.VerifiedAt)))
+            review.Add(New DetailField("Approved by", OrDash(d.VerifiedBy)))
+            review.Add(New DetailField("Approved on", WhenText(d.VerifiedAt)))
+        End If
+        If d.IsRejected Then
+            review.Add(New DetailField("Reason", d.RejectionReason, UiTheme.Danger, wrap:=True) With {.MaxLines = 14})
+            review.Add(New DetailField("Rejected by", OrDash(d.RejectedBy)))
+            review.Add(New DetailField("Rejected on", WhenText(d.RejectedAt)))
         End If
         If d.IsDuplicate Then
             review.Add(New DetailField("Duplicate of", OrDash(d.DuplicateOfNo)))

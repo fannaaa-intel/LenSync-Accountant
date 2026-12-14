@@ -3,7 +3,7 @@ Imports System.Drawing.Drawing2D
 
 ''' <summary>
 ''' White rounded card listing the Daily / Weekly / Monthly / Annual totals one under another (label,
-''' date range, amount on the right), under a title and a muted caption ("Verified only · cash basis").
+''' date range, amount on the right), under a title and a muted caption ("Approved only · cash basis").
 ''' The row matching the screen's date filter is tinted with a gold marker. Clicking a row raises
 ''' SegmentClicked with its index.
 ''' </summary>
@@ -38,7 +38,7 @@ Public Class PeriodTotalsStrip
         End Set
     End Property
 
-    ''' <summary>The four totals, and a muted caption shown next to the title ("Verified only").</summary>
+    ''' <summary>The four totals, and a muted caption shown next to the title ("Approved only").</summary>
     Public Sub SetItems(items As IEnumerable(Of RevenuePeriodTotal), caption As String)
         _items = If(items, Enumerable.Empty(Of RevenuePeriodTotal)).ToList()
         _caption = If(caption, "")

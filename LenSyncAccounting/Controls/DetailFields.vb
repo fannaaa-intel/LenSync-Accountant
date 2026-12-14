@@ -5,6 +5,8 @@ Public NotInheritable Class DetailField
     Public ReadOnly Color As Color
     Public ReadOnly IsHeading As Boolean
     Public ReadOnly Wrap As Boolean
+    ''' <summary>Most lines a wrapped value may take (longer text ends with …).</summary>
+    Public Property MaxLines As Integer = 3
 
     Public Sub New(label As String, value As String, Optional color As Color = Nothing, Optional wrap As Boolean = False,
                    Optional isHeading As Boolean = False)
@@ -67,7 +69,7 @@ Public NotInheritable Class DetailFieldColumns
                 Dim valueW As Integer = Math.Max(10, colW - labelW)
                 Dim h As Integer = lineH
                 If f.Wrap Then
-                    h = Math.Min(lineH * 3, TextRenderer.MeasureText(g, f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height)
+                    h = Math.Min(lineH * f.MaxLines + UiHelper.Dpi(4), TextRenderer.MeasureText(g, f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height)
                     h = Math.Max(lineH, h)
                 End If
                 TextRenderer.DrawText(g, f.Label, UiTheme.FontSmall, New Rectangle(x, y + (lineH - UiTheme.FontSmall.Height) \ 2, labelW - UiHelper.Dpi(8), UiTheme.FontSmall.Height),
@@ -96,7 +98,7 @@ Public NotInheritable Class DetailFieldColumns
                     Continue For
                 End If
                 Dim h As Integer = lineH
-                If f.Wrap Then h = Math.Max(lineH, Math.Min(lineH * 3, TextRenderer.MeasureText(f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height))
+                If f.Wrap Then h = Math.Max(lineH, Math.Min(lineH * f.MaxLines + UiHelper.Dpi(4), TextRenderer.MeasureText(f.Value, UiTheme.FontBody, New Size(valueW, 0), wrapFlags).Height))
                 y += h + UiHelper.Dpi(7)
             Next
             best = Math.Max(best, y)

@@ -4,7 +4,7 @@ Imports System.Drawing.Drawing2D
 ''' <summary>
 ''' Read-only record grid in the app theme: light header strip, horizontal row lines only, full-row select,
 ''' no row headers, double-buffered. Columns fill the width by weight. DrawPill paints status badges
-''' (Paid / Unpaid / Verified...) in CellPainting handlers.
+''' (Paid / Unpaid / Approved...) in CellPainting handlers.
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
 Public Class ThemedGrid
@@ -305,13 +305,13 @@ Public Class ThemedGrid
     ''' <summary>Badge colors for payment and review states (one place, so every screen matches).</summary>
     Public Shared Function PillColors(text As String) As Tuple(Of Color, Color)
         Select Case text
-            Case "Paid", RevenueRules.TextVerified, JournalRules.StatusPosted
+            Case "Paid", RevenueRules.TextApproved, JournalRules.StatusPosted
                 Return Tuple.Create(UiTheme.SuccessSoft, UiTheme.Success)
-            Case "Partially Paid", RevenueRules.TextUnverified, JournalRules.StatusDraft
+            Case "Partially Paid", RevenueRules.TextPending, JournalRules.StatusDraft
                 Return Tuple.Create(UiTheme.LightGold, UiTheme.DarkGold)
             Case JournalRules.TextReversed, JournalRules.TypeReversal
                 Return Tuple.Create(UiTheme.InfoSoft, UiTheme.SecondaryBlue)
-            Case "Unpaid", RevenueRules.TextDuplicate
+            Case "Unpaid", RevenueRules.TextDuplicate, RevenueRules.TextRejected
                 Return Tuple.Create(UiTheme.DangerSoft, UiTheme.Danger)
             Case Else
                 Return Tuple.Create(UiTheme.PageBackground, UiTheme.TextMuted)

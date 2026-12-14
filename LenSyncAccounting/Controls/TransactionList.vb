@@ -3,8 +3,8 @@ Imports System.Drawing.Drawing2D
 
 ''' <summary>
 ''' Recent transactions: arrow icon (green in / red out), name, "ref · customer or supplier · date",
-''' and the signed amount in green / red. Unverified rows get a small muted "Unverified" tag
-''' (they are not in any total until verified). Shows as many rows as fit.
+''' and the signed amount in green / red. Pending rows get a small "Pending" or "Rejected" tag
+''' (they are not in any total until approved). Shows as many rows as fit.
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
 Public Class TransactionList
@@ -81,10 +81,10 @@ Public Class TransactionList
                                       one Or TextFormatFlags.VerticalCenter)
             Else
                 TextRenderer.DrawText(g, amountText, UiTheme.FontBodyBold, New Rectangle(Width - amountW, textTop, amountW, nameH), accent, one)
-                Const tag As String = "Unverified"
+                Dim tag As String = RevenueRules.ApprovalText(row.IsVerified, row.IsRejected)
                 Dim tagW As Integer = UiHelper.TextWidth(g, tag, UiTheme.FontSmall)
                 TextRenderer.DrawText(g, tag, UiTheme.FontSmall, New Rectangle(Width - tagW, textTop + nameH + UiHelper.Dpi(2), tagW, subH),
-                                      UiTheme.DarkGold, one)
+                                      If(row.IsRejected, UiTheme.Danger, UiTheme.DarkGold), one)
             End If
 
             If i < _rows.Count - 1 AndAlso y + rowH * 2 <= Height Then

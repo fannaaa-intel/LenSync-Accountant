@@ -105,7 +105,7 @@ Public Class frmReportLineDetails
         End Using
     End Sub
 
-    ''' <summary>Unverified transactions, likely duplicates and draft journal entries dated in the report's period.</summary>
+    ''' <summary>Pending transactions, likely duplicates and draft journal entries dated in the report's period.</summary>
     Public Shared Sub ShowExcluded(owner As IWin32Window, st As IncomeStatement)
         Using dlg As New frmReportLineDetails(st, Nothing)
             dlg.ShowDialog(owner)
@@ -131,7 +131,7 @@ Public Class frmReportLineDetails
 
     ''' <summary>
     ''' Line mode: the journal-lines pane shows whenever the list has journal rows. Excluded mode (mostly
-    ''' unverified transactions): only while a draft journal row is selected, so it is never an empty box.
+    ''' pending transactions): only while a draft journal row is selected, so it is never an empty box.
     ''' </summary>
     Private ReadOnly Property ShowJournalPane As Boolean
         Get
@@ -205,14 +205,14 @@ Public Class frmReportLineDetails
             subtitle = _error
             subColor = UiTheme.Danger
         ElseIf _line Is Nothing Then
-            subtitle = "Dated in the report's period but left out: not verified yet, flagged as a likely duplicate, or a draft journal entry. " &
+            subtitle = "Dated in the report's period but left out: not approved yet, flagged as a likely duplicate, or a draft journal entry. " &
                        "Listed as they are now."
         ElseIf st.FromHistory Then
             subtitle = "As counted when the report was saved (" & st.GeneratedAt.ToString("MMM d, yyyy h:mm tt", Formatters.Culture) & ")."
         ElseIf _line.Key = FinancialService.KeyGrossProfit OrElse _line.Key = FinancialService.KeyNetIncome Then
             subtitle = "Income rows add, expense rows subtract (shown negative), so the rows add up to the line."
         Else
-            subtitle = "Verified transactions and posted journal lines in " & ReportPeriods.DatesText(st.StartDate, st.EndDate) & "."
+            subtitle = "Approved transactions and posted journal lines in " & ReportPeriods.DatesText(st.StartDate, st.EndDate) & "."
         End If
         TextRenderer.DrawText(g, subtitle, UiTheme.FontBody, New Rectangle(pad, y, w, UiTheme.FontBody.Height), subColor, OneLine)
 

@@ -26,7 +26,7 @@ Public Enum StatementLineKind
 End Enum
 
 ''' <summary>
-''' One amount that counts (docs/REPORT_RULES.md §2): a verified payment, a verified expense or a posted journal
+''' One amount that counts (docs/REPORT_RULES.md §2): an approved payment, an approved expense or a posted journal
 ''' line. Statement lines, drill-downs and the history snapshot are all built from these.
 ''' </summary>
 <DataContract>
@@ -89,9 +89,9 @@ Public Class StatementLine
     End Property
 End Class
 
-''' <summary>Something dated in the period that is NOT in the totals (unverified, likely duplicate, draft journal entry).</summary>
+''' <summary>Something dated in the period that is NOT in the totals (pending, likely duplicate, draft journal entry).</summary>
 Public Class ExcludedItem
-    ''' <summary>Unverified / Likely duplicate / Draft journal entry.</summary>
+    ''' <summary>Pending / Likely duplicate / Draft journal entry.</summary>
     Public Property Reason As String = ""
     Public Property Source As String = ""
     Public Property SourceId As Integer
@@ -116,18 +116,18 @@ Public Class ExcludedSummary
     End Property
 
     ''' <summary>
-    ''' "14 unverified items in this period are not included." when everything left out is unverified;
-    ''' otherwise "3 items in this period are not included (1 unverified transaction, 2 draft journal entries)."
+    ''' "14 pending items in this period are not included." when everything left out is pending;
+    ''' otherwise "3 items in this period are not included (1 pending transaction, 2 draft journal entries)."
     ''' "" when nothing was left out.
     ''' </summary>
     Public Function WarningText() As String
         If Total = 0 Then Return ""
         Dim verb As String = If(Total = 1, "is", "are")
         If Unverified = Total Then
-            Return $"{Formatters.Count(Total, "unverified item", "unverified items")} in this period {verb} not included."
+            Return $"{Formatters.Count(Total, "pending item", "pending items")} in this period {verb} not included."
         End If
         Dim parts As New List(Of String)
-        If Unverified > 0 Then parts.Add(Formatters.Count(Unverified, "unverified transaction", "unverified transactions"))
+        If Unverified > 0 Then parts.Add(Formatters.Count(Unverified, "pending transaction", "pending transactions"))
         If LikelyDuplicates > 0 Then parts.Add(Formatters.Count(LikelyDuplicates, "likely duplicate", "likely duplicates"))
         If DraftJournals > 0 Then parts.Add(Formatters.Count(DraftJournals, "draft journal entry", "draft journal entries"))
         Return $"{Formatters.Count(Total, "item", "items")} in this period {verb} not included ({String.Join(", ", parts)})."

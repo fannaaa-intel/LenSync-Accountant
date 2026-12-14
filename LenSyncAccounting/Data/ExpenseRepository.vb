@@ -4,14 +4,17 @@ Imports MySql.Data.MySqlClient
 ''' <summary>
 ''' Reads and changes expense_transactions for the Expenses screen (Phase 5). Never reads inventory_purchases:
 ''' imports go through IntegrationService.
-''' Money totals follow ReportRules (verified, not deleted, not duplicate + posted journal lines), so they
+''' Money totals follow ReportRules (approved, not deleted, not duplicate + posted journal lines), so they
 ''' match the dashboard and Financial Reports. Payables come from v_supplier_payables, like the dashboard tile.
 '''
 ''' Who may do what (checked here, not only by hiding buttons):
-'''   Admin and Staff: add operating expenses, verify, flag / unflag duplicates.
-'''   Admin only:      edit (unverified operating expenses), soft delete (records not in the books yet),
-'''                    adjust (verified records, through a Draft journal entry an admin then posts).
-''' Imported and verified rows are never edited: their corrections go through an Expense Adjustment.
+'''   Admin and Staff: add operating expenses, record payments, flag Pending records as duplicates, unflag.
+'''   Staff:           edit their OWN operating expense while it is Pending or Rejected (a Rejected one goes back
+'''                    to Pending).
+'''   Admin only:      approve and reject (expenses and payments), edit any operating expense not in the books,
+'''                    flag Approved records, soft delete (records not in the books yet), void payments,
+'''                    adjust (approved records, through a Draft journal entry an admin then posts).
+''' Imported and approved rows are never edited: their corrections go through an Expense Adjustment.
 ''' Every action checks the closed-period rule first, changes the row and writes the audit_log row in ONE
 ''' transaction. Call everything off the UI thread.
 ''' </summary>
@@ -131,7 +134,8 @@ Public NotInheritable Class ExpenseRepository
         "       e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, ec.name AS category_name, e.expense_date, e.due_date, " &
         "       e.quantity, e.unit_price, e.total_amount, b.amount_paid, b.pending_amount, b.balance, COALESCE(pm.name, '') AS method, " &
         "       b.payment_status, b.recorded_status, b.unverified_payments, COALESCE(fa.asset_no, '') AS asset_no, ec.can_capitalise, " &
-        "       e.is_verified, e.is_duplicate, e.is_deleted, (e.attachment_path IS NOT NULL AND e.attachment_path <> '') AS has_attachment, " &
+        "       e.is_verified, e.is_rejected, COALESCE(e.rejection_reason, '') AS rejection_reason, e.created_by, " &
+        "       e.is_duplicate, e.is_deleted, (e.attachment_path IS NOT NULL AND e.attachment_path <> '') AS has_attachment, " &
         "       (SELECT COUNT(*) FROM expense_adjustments a JOIN journal_entries j ON j.id = a.journal_entry_id " &
         "         WHERE a.expense_transaction_id = e.id AND j.status = 'Posted' " &
         "           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = j.id AND rv.status = 'Posted')) AS posted_adj, " &
@@ -152,22 +156,26 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function LoadRows(conn As MySqlConnection, filter As ExpenseFilter, ByRef truncated As Boolean) As List(Of ExpenseRow)
         Dim where As New List(Of String) From {"e.expense_date >= @from AND e.expense_date < @to"}
         Select Case filter.Review
-            Case ExpenseReview.Unverified : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 0")
-            Case ExpenseReview.Verified : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1")
+            Case ExpenseReview.Pending : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 0 AND e.is_rejected = 0")
+            Case ExpenseReview.Rejected : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_rejected = 1")
+            Case ExpenseReview.Approved : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1")
             Case ExpenseReview.Duplicates : where.Add("e.is_deleted = 0 AND e.is_duplicate = 1")
             Case ExpenseReview.Deleted : where.Add("e.is_deleted = 1")
             Case Else : where.Add("e.is_deleted = 0")
         End Select
         Select Case filter.Status
-            ' The status the grid shows: verified payments once the bill is verified, recorded ones before.
+            ' The status the grid shows: approved payments once the bill is approved, recorded ones before.
             Case ExpenseStatusFilter.Paid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Paid'")
             Case ExpenseStatusFilter.PartiallyPaid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Partially Paid'")
             Case ExpenseStatusFilter.Unpaid : where.Add("IF(e.is_verified = 1, b.payment_status, b.recorded_status) = 'Unpaid'")
             Case ExpenseStatusFilter.WithBalance : where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_verified = 1 AND b.balance > 0")   ' = v_supplier_payables
-            ' A payment that needs its own check: the payment that came with an unverified bill is verified with the bill.
+            ' A payment that needs its own check: the payment that came with a pending bill is approved with the bill.
             Case ExpenseStatusFilter.PaymentToVerify
-                where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND EXISTS (SELECT 1 FROM expense_payments up WHERE up.expense_transaction_id = e.id " &
-                          "AND up.is_voided = 0 AND up.is_verified = 0 AND (e.is_verified = 1 OR up.is_initial = 0))")
+                where.Add("e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_rejected = 0 AND EXISTS (SELECT 1 FROM expense_payments up WHERE up.expense_transaction_id = e.id " &
+                          "AND up.is_voided = 0 AND up.is_verified = 0 AND up.is_rejected = 0 AND (e.is_verified = 1 OR up.is_initial = 0))")
+            Case ExpenseStatusFilter.PaymentRejected
+                where.Add("e.is_deleted = 0 AND EXISTS (SELECT 1 FROM expense_payments up WHERE up.expense_transaction_id = e.id " &
+                          "AND up.is_voided = 0 AND up.is_rejected = 1)")
         End Select
         Select Case filter.Source
             Case ExpenseSource.Inventory : where.Add("e.source = 'Inventory'")
@@ -214,6 +222,9 @@ Public NotInheritable Class ExpenseRepository
                         .AssetNo = Convert.ToString(r("asset_no")),
                         .CategoryCanCapitalise = Convert.ToBoolean(r("can_capitalise")),
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
+                        .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                        .RejectionReason = Convert.ToString(r("rejection_reason")),
+                        .CreatedById = NullableInt(r("created_by")),
                         .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                         .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                         .HasAttachment = Convert.ToInt32(r("has_attachment")) = 1,
@@ -252,7 +263,7 @@ Public NotInheritable Class ExpenseRepository
         End Using
         s.JournalAdjustments = s.TotalExpenses - s.TransactionExpense
 
-        ' Paid / Partially paid: verified bills of the range by status (their full amount).
+        ' Paid / Partially paid: approved bills of the range by status (their full amount).
         Using cmd As New MySqlCommand(
             "SELECT b.payment_status, COUNT(*) AS n, COALESCE(SUM(e.total_amount), 0) AS total, COALESCE(SUM(b.balance), 0) AS owed " &
             "FROM expense_transactions e JOIN v_expense_balances b ON b.expense_id = e.id " &
@@ -304,13 +315,13 @@ Public NotInheritable Class ExpenseRepository
         End Using
 
         Using cmd As New MySqlCommand(
-            "SELECT COALESCE(SUM(is_verified = 0 AND is_duplicate = 0), 0) AS unverified, COALESCE(SUM(is_duplicate = 1), 0) AS dups " &
+            "SELECT COALESCE(SUM(is_verified = 0 AND is_rejected = 0 AND is_duplicate = 0), 0) AS pending, COALESCE(SUM(is_duplicate = 1), 0) AS dups " &
             "FROM expense_transactions WHERE is_deleted = 0 AND expense_date >= @from AND expense_date < @to", conn)
             cmd.Parameters.AddWithValue("@from", fromDate.Date)
             cmd.Parameters.AddWithValue("@to", toExclusive.Date)
             Using r = cmd.ExecuteReader()
                 r.Read()
-                s.UnverifiedInRange = Convert.ToInt32(r("unverified"))
+                s.UnverifiedInRange = Convert.ToInt32(r("pending"))
                 s.DuplicatesInRange = Convert.ToInt32(r("dups"))
             End Using
         End Using
@@ -344,10 +355,10 @@ Public NotInheritable Class ExpenseRepository
             "SELECT e.*, ec.name AS category_name, ec.can_capitalise, la.name AS account_name, la.account_type, COALESCE(pm.name, '') AS method_name, " &
         "       b.amount_paid, b.pending_amount, b.balance, b.open_amount, b.payment_status, b.recorded_status, b.last_method_id, " &
         "       COALESCE(fa.asset_no, '') AS asset_no, " &
-        "       (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 0) AS later_payments, " &
-        "       (SELECT COALESCE(SUM(p.amount), 0) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 1) AS initial_paid, " &
-        "       (SELECT MIN(p.payment_method_id) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_initial = 1) AS initial_method, " &
-            "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(du.full_name, '') AS deleted_by_name, " &
+        "       (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_rejected = 0 AND p.is_initial = 0) AS later_payments, " &
+        "       (SELECT COALESCE(SUM(p.amount), 0) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_rejected = 0 AND p.is_initial = 1) AS initial_paid, " &
+        "       (SELECT MIN(p.payment_method_id) FROM expense_payments p WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_rejected = 0 AND p.is_initial = 1) AS initial_method, " &
+            "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(du.full_name, '') AS deleted_by_name, COALESCE(ju.full_name, '') AS rejected_by_name, " &
             "       COALESCE(cu.full_name, '') AS created_by_name, COALESCE(uu.full_name, '') AS updated_by_name, " &
             "       COALESCE(o.transaction_no, '') AS duplicate_of_no, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
@@ -359,6 +370,7 @@ Public NotInheritable Class ExpenseRepository
             "LEFT JOIN payment_methods pm ON pm.id = b.last_method_id " &
             "LEFT JOIN fixed_assets fa ON fa.expense_transaction_id = e.id " &
             "LEFT JOIN users vu ON vu.id = e.verified_by " &
+            "LEFT JOIN users ju ON ju.id = e.rejected_by " &
             "LEFT JOIN users du ON du.id = e.deleted_by " &
             "LEFT JOIN users cu ON cu.id = e.created_by " &
             "LEFT JOIN users uu ON uu.id = e.updated_by " &
@@ -406,6 +418,11 @@ Public NotInheritable Class ExpenseRepository
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
                         .VerifiedBy = Str(r("verified_by_name")),
                         .VerifiedAt = NullableDateTime(r("verified_at")),
+                        .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                        .RejectedBy = Str(r("rejected_by_name")),
+                        .RejectedAt = NullableDateTime(r("rejected_at")),
+                        .RejectionReason = Str(r("rejection_reason")),
+                        .CreatedById = NullableInt(r("created_by")),
                         .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                         .DuplicateOfNo = Str(r("duplicate_of_no")),
                         .DuplicateNote = Str(r("duplicate_note")),
@@ -554,7 +571,7 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function LoadBookState(conn As MySqlConnection, tx As MySqlTransaction, id As Integer, lockRow As Boolean) As ExpenseBookState
         Dim sql As String =
             "SELECT e.id, e.transaction_no, e.expense_name, e.expense_date, b.payment_status, e.total_amount, b.amount_paid, " &
-            "       e.is_verified, e.is_duplicate, e.is_deleted, e.expense_category_id, pm.account_id AS method_account, " &
+            "       e.is_verified, e.is_rejected, e.is_duplicate, e.is_deleted, e.expense_category_id, pm.account_id AS method_account, " &
             "       (SELECT accounting_method FROM studio_settings WHERE id = 1) AS accounting_method, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
             "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
@@ -582,6 +599,7 @@ Public NotInheritable Class ExpenseRepository
                     .TotalAmount = Convert.ToDecimal(r("total_amount")),
                     .AmountPaid = Convert.ToDecimal(r("amount_paid")),
                     .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsRejected = Convert.ToBoolean(r("is_rejected")),
                     .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                     .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                     .CategoryId = Convert.ToInt32(r("expense_category_id")),
@@ -691,7 +709,7 @@ Public NotInheritable Class ExpenseRepository
 
 #End Region
 
-#Region "Actions: verify, flag, unflag (Admin and Staff)"
+#Region "Actions: approve, reject (admin); flag, unflag"
 
     Private NotInheritable Class RowState
         Public Id As Integer
@@ -702,12 +720,21 @@ Public NotInheritable Class ExpenseRepository
         Public TotalAmount As Decimal
         Public ExpenseDate As Date
         Public IsVerified As Boolean
+        Public IsRejected As Boolean
+        Public RejectionReason As String
+        Public CreatedById As Integer?
         Public IsDuplicate As Boolean
         Public IsDeleted As Boolean
         Public DuplicateNote As String
         Public ClosedPeriod As String
         Public PostedAdjustments As Integer
         Public DraftAdjustments As Integer
+
+        Public ReadOnly Property ApprovalText As String
+            Get
+                Return RevenueRules.ApprovalText(IsVerified, IsRejected)
+            End Get
+        End Property
 
         Public ReadOnly Property IsClosed As Boolean
             Get
@@ -722,37 +749,37 @@ Public NotInheritable Class ExpenseRepository
         End Property
     End Class
 
-    ''' <summary>Verifies each row (Admin and Staff). Rows that can't be verified are listed in Refused with the reason.</summary>
-    Public Shared Function Verify(ids As IEnumerable(Of Integer)) As ExpenseActionResult
+    ''' <summary>
+    ''' Approves each expense: it counts in the totals from now on. ADMIN ONLY, checked here as well as by hiding
+    ''' the button. Pending rows, and Rejected ones when the administrator changes their mind. Rows that can't be
+    ''' approved are listed in Refused with the reason.
+    ''' </summary>
+    Public Shared Function Approve(ids As IEnumerable(Of Integer)) As ExpenseActionResult
+        RequireAdmin("approve expenses", ids.FirstOrDefault(), "Only the administrator (owner) can approve expenses.")
         Dim result As New ExpenseActionResult()
         For Each id In ids.Distinct()
             Try
-                Dim st As RowState = RunAction(id, "verified",
+                Dim st As RowState = RunAction(id, "approved",
                     Sub(conn, tx, s)
-                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be verified.")
+                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be approved.")
                         If s.IsDuplicate Then
                             Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate. Unflag it first if it is a real expense.")
                         End If
-                        If s.IsVerified Then Throw New ExpenseActionException($"{s.TransactionNo} is already verified.")
-                        Execute(conn, tx, "UPDATE expense_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                        If s.IsVerified Then Throw New ExpenseActionException($"{s.TransactionNo} is already approved.")
+                        Execute(conn, tx, "UPDATE expense_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW(), " &
+                                          "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL WHERE id = @id",
                                 "@u", Session.CurrentUser.Id, "@id", s.Id)
-                        ' The payment that came with the bill is checked with it (same receipt); later payments are verified on their own.
+                        ' The payment that came with the bill is checked with it (same receipt); later payments are approved on their own.
                         Dim initial As List(Of ExpensePayment) = LoadPayments(conn, tx, s.Id).
-                            Where(Function(p) p.IsInitial AndAlso Not p.IsVoided AndAlso Not p.IsVerified).ToList()
+                            Where(Function(p) p.IsInitial AndAlso p.IsPending).ToList()
                         For Each p In initial
-                            If p.ClosedPeriodName.Length > 0 Then Continue For
-                            ExecuteAny(conn, tx, "UPDATE expense_payments SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
-                                       "@u", Session.CurrentUser.Id, "@id", p.Id)
-                            AuditService.Log(conn, tx, AuditService.Actions.Verify, ExpenseRules.PaymentTable, p.Id,
-                                             AuditService.Values("is_verified", False),
-                                             AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username),
-                                             $"Verified {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}) with the bill.")
+                            MarkPaymentApproved(conn, tx, p, $"Approved {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}) with the bill.")
                         Next
                         Dim paidText As String = If(initial.Count = 0, "", $" and its payment of {Formatters.Peso(initial.Sum(Function(p) p.Amount))}")
-                        AuditService.Log(conn, tx, AuditService.Actions.Verify, Table, s.Id,
-                                         AuditService.Values("is_verified", False),
-                                         AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username, "verified_at", DateTime.Now),
-                                         $"Verified {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}){paidText}: now counts in the totals.")
+                        AuditService.Log(conn, tx, AuditService.Actions.Approve, Table, s.Id,
+                                         AuditService.Values("status", s.ApprovalText),
+                                         AuditService.Values("status", RevenueRules.TextApproved, "approved_by", Session.CurrentUser.Username, "approved_at", DateTime.Now),
+                                         $"Approved {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}){paidText}: now counts in the totals.")
                     End Sub)
                 result.Done.Add(st.TransactionNo)
             Catch ex As ExpenseActionException
@@ -763,14 +790,61 @@ Public NotInheritable Class ExpenseRepository
     End Function
 
     ''' <summary>
-    ''' Flags a row as a likely duplicate (Admin and Staff). It leaves the totals: a verified row becomes
-    ''' unverified. Rows with adjustments can't be flagged (the adjustment would be left hanging).
+    ''' Rejects each Pending expense with a reason. ADMIN ONLY. The row stays but counts nowhere; whoever typed an
+    ''' operating expense sees the reason, corrects it and it goes back to Pending. The payment that came with the
+    ''' bill stays with it. Rows that can't be rejected are listed in Refused.
+    ''' </summary>
+    Public Shared Function Reject(ids As IEnumerable(Of Integer), reason As String) As ExpenseActionResult
+        RequireAdmin("reject expenses", ids.FirstOrDefault(), "Only the administrator (owner) can reject expenses.")
+        Dim why As String = RejectionReason(reason)
+        Dim result As New ExpenseActionResult()
+        For Each id In ids.Distinct()
+            Try
+                Dim st As RowState = RunAction(id, "rejected",
+                    Sub(conn, tx, s)
+                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be rejected.")
+                        If s.IsDuplicate Then
+                            Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate. Delete it, or unflag it first.")
+                        End If
+                        If s.IsVerified Then
+                            Throw New ExpenseActionException($"{s.TransactionNo} is already approved, so it can't be rejected. Correct it with Adjust instead.")
+                        End If
+                        If s.IsRejected Then Throw New ExpenseActionException($"{s.TransactionNo} is already rejected.")
+                        Execute(conn, tx, "UPDATE expense_transactions SET is_rejected = 1, rejected_by = @u, rejected_at = NOW(), rejection_reason = @why WHERE id = @id",
+                                "@u", Session.CurrentUser.Id, "@why", why, "@id", s.Id)
+                        AuditService.Log(conn, tx, AuditService.Actions.Reject, Table, s.Id,
+                                         AuditService.Values("status", s.ApprovalText),
+                                         AuditService.Values("status", RevenueRules.TextRejected, "rejected_by", Session.CurrentUser.Username,
+                                                             "rejected_at", DateTime.Now, "rejection_reason", why),
+                                         $"Rejected {s.TransactionNo} ({s.ExpenseName}, {Formatters.Peso(s.TotalAmount)}): {why}")
+                    End Sub)
+                result.Done.Add(st.TransactionNo)
+            Catch ex As ExpenseActionException
+                result.Refused.Add(ex.Message)
+            End Try
+        Next
+        Return result
+    End Function
+
+    Private Shared Function RejectionReason(reason As String) As String
+        Dim why As String = If(reason, "").Trim()
+        If why.Length = 0 Then Throw New ExpenseActionException("Type the reason for rejecting it.")
+        Return If(why.Length > RevenueRules.MaxRejectionLength, why.Substring(0, RevenueRules.MaxRejectionLength), why)
+    End Function
+
+    ''' <summary>
+    ''' Flags a row as a likely duplicate. Staff: Pending rows only. Administrator: any row; an Approved row leaves
+    ''' the totals and becomes Pending again once unflagged. Rows with adjustments can't be flagged (the adjustment would be left hanging).
     ''' </summary>
     Public Shared Sub FlagDuplicate(id As Integer, note As String)
         RunAction(id, "flagged",
             Sub(conn, tx, s)
                 If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted already.")
                 If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is already flagged as a likely duplicate.")
+                If Not Session.IsAdmin AndAlso (s.IsVerified OrElse s.IsRejected) Then
+                    Throw New ExpenseActionException(
+                        $"{s.TransactionNo} is {s.ApprovalText.ToLowerInvariant()}. Only the administrator (owner) can flag it as a duplicate; staff can flag Pending records only.")
+                End If
                 Dim asset As String = AssetNoOf(conn, tx, s.Id)
                 If asset IsNot Nothing Then
                     Throw New ExpenseActionException($"{s.TransactionNo} was capitalised as fixed asset {asset}, so it can't be flagged as a duplicate.")
@@ -788,17 +862,18 @@ Public NotInheritable Class ExpenseRepository
                 If text.Length > 255 Then text = text.Substring(0, 255)
                 Execute(conn, tx,
                         "UPDATE expense_transactions SET is_duplicate = 1, duplicate_of_id = @of, duplicate_note = @note, " &
-                        "is_verified = 0, verified_by = NULL, verified_at = NULL, updated_by = @u WHERE id = @id",
+                        "is_verified = 0, verified_by = NULL, verified_at = NULL, " &
+                        "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL, updated_by = @u WHERE id = @id",
                         "@of", If(match Is Nothing, DBNull.Value, CObj(match.Item1)), "@note", text, "@u", Session.CurrentUser.Id, "@id", s.Id)
                 AuditService.Log(conn, tx, AuditService.Actions.FlagDuplicate, Table, s.Id,
-                                 AuditService.Values("is_duplicate", False, "is_verified", s.IsVerified),
-                                 AuditService.Values("is_duplicate", True, "is_verified", False,
+                                 AuditService.Values("is_duplicate", False, "status", s.ApprovalText, "rejection_reason", If(s.IsRejected, s.RejectionReason, Nothing)),
+                                 AuditService.Values("is_duplicate", True, "status", RevenueRules.TextPending,
                                                      "duplicate_of", If(match Is Nothing, Nothing, match.Item2), "duplicate_note", text),
                                  $"Flagged {s.TransactionNo} as a likely duplicate: {text}")
             End Sub)
     End Sub
 
-    ''' <summary>Removes the duplicate flag (Admin and Staff). The row stays unverified until someone verifies it.</summary>
+    ''' <summary>Removes the duplicate flag (Admin and Staff). The row is Pending until the administrator approves it.</summary>
     Public Shared Sub UnflagDuplicate(id As Integer)
         RunAction(id, "unflagged",
             Sub(conn, tx, s)
@@ -810,7 +885,7 @@ Public NotInheritable Class ExpenseRepository
                 AuditService.Log(conn, tx, AuditService.Actions.UnflagDuplicate, Table, s.Id,
                                  AuditService.Values("is_duplicate", True, "duplicate_note", s.DuplicateNote),
                                  AuditService.Values("is_duplicate", False),
-                                 $"Unflagged {s.TransactionNo}: not a duplicate. It still needs to be verified.")
+                                 $"Unflagged {s.TransactionNo}: not a duplicate. It is Pending: the administrator still has to approve it.")
             End Sub)
     End Sub
 
@@ -820,7 +895,7 @@ Public NotInheritable Class ExpenseRepository
 
     ''' <summary>
     ''' Soft delete (is_deleted = 1, who, when, why). ADMIN ONLY. Only records that are not in the books
-    ''' (unverified or flagged) and were never adjusted; a verified record is corrected with Adjust instead.
+    ''' (pending or flagged) and were never adjusted; an approved record is corrected with Adjust instead.
     ''' </summary>
     Public Shared Sub SoftDelete(id As Integer, reason As String)
         RequireAdmin("delete expenses", id,
@@ -833,7 +908,7 @@ Public NotInheritable Class ExpenseRepository
                 If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted already.")
                 If s.IsVerified Then
                     Throw New ExpenseActionException(
-                        $"{s.TransactionNo} is verified and already counts in the books, so it can't be deleted. Correct it with Adjust instead.")
+                        $"{s.TransactionNo} is approved and already counts in the books, so it can't be deleted. Correct it with Adjust instead.")
                 End If
                 If s.HasAdjustments Then
                     Throw New ExpenseActionException($"{s.TransactionNo} has journal adjustments, so it can't be deleted. Reverse or void them first.")
@@ -923,8 +998,8 @@ Public NotInheritable Class ExpenseRepository
     End Function
 
     ''' <summary>
-    ''' Saves a new operating expense (Admin and Staff) with the next EXP- number. It starts unverified, like
-    ''' an import: it counts once someone verifies it. Returns the new id and number.
+    ''' Saves a new operating expense (Admin and Staff) with the next EXP- number. It starts Pending, like
+    ''' an import: it counts once the administrator approves it. Returns the new id and number.
     ''' </summary>
     Public Shared Function AddOperating(input As OperatingExpenseInput) As Tuple(Of Integer, String)
         If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
@@ -969,7 +1044,7 @@ Public NotInheritable Class ExpenseRepository
                     AuditService.Log(conn, tx, AuditService.Actions.Add, Table, newId, Nothing,
                                      Snapshot(no, input, cat.Name, method, paid, stored),
                                      $"Added operating expense {no}: {input.ExpenseName.Trim()}, {cat.Name}, {Formatters.Peso(input.Amount)} ({input.PaymentStatus}).")
-                    ' What was paid when the bill was entered is its first payment (unverified, like the bill).
+                    ' What was paid when the bill was entered is its first payment (pending, like the bill).
                     If paid > 0D Then
                         InsertPayment(conn, tx, newId, d, paid, input.MethodId, input.ReferenceNo, Nothing,
                                       ExpenseRules.PaymentSourceLenSync, Nothing, isInitial:=True)
@@ -988,11 +1063,13 @@ Public NotInheritable Class ExpenseRepository
     End Function
 
     ''' <summary>
-    ''' Changes an operating expense that isn't verified yet. ADMIN ONLY. Imported (Inventory) and verified
-    ''' records are never edited: use Adjust. Old and new values go to audit_log.
+    ''' Changes an operating expense that isn't approved yet. The administrator: any. Staff: only one they added
+    ''' themselves, while it is Pending or Rejected. A Rejected expense goes back to Pending when it is saved.
+    ''' Imported (Inventory) and approved records are never edited: use Adjust. Old and new values go to audit_log.
     ''' </summary>
     Public Shared Sub UpdateOperating(id As Integer, input As OperatingExpenseInput)
-        RequireAdmin("edit expenses", id, "Only the administrator (owner) can edit expense records.")
+        If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
+        CheckMayEdit(id)
         Dim problem As String = Validate(input)
         If problem IsNot Nothing Then Throw New ExpenseActionException(problem)
         Dim stored As String = Nothing
@@ -1000,13 +1077,14 @@ Public NotInheritable Class ExpenseRepository
         Try
             RunAction(id, "edited",
                 Sub(conn, tx, s)
+                    RequireOwnEdit(s.Id, s.Source, s.CreatedById, s.IsDuplicate)   ' again, on the locked row
                     If s.Source <> ExpenseRules.SourceOperating Then
                         Throw New ExpenseActionException(
-                            $"{s.TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust (after it is verified) or in the Inventory System.")
+                            $"{s.TransactionNo} was imported from the Inventory System, so it can't be edited here. Correct it with Adjust (after it is approved) or in the Inventory System.")
                     End If
                     If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; it can't be edited.")
                     If s.IsVerified Then
-                        Throw New ExpenseActionException($"{s.TransactionNo} is verified and already counts in the books, so it can't be edited. Correct it with Adjust instead.")
+                        Throw New ExpenseActionException($"{s.TransactionNo} is approved and already counts in the books, so it can't be edited. Correct it with Adjust instead.")
                     End If
                     Dim closed As String = AccountingPeriods.ClosedPeriodName(conn, tx, newDate)
                     If closed IsNot Nothing Then
@@ -1028,7 +1106,7 @@ Public NotInheritable Class ExpenseRepository
                     ' Payments: what was paid with the bill is its initial payment. Payments are never edited, so a
                     ' change replaces it (old one voided, new one recorded). Once later payments exist the payment
                     ' fields stay as they are (void or record payments from the Payments tab instead).
-                    Dim payments As List(Of ExpensePayment) = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided).ToList()
+                    Dim payments As List(Of ExpensePayment) = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided AndAlso Not p.IsRejected).ToList()
                     Dim initial As List(Of ExpensePayment) = payments.Where(Function(p) p.IsInitial).ToList()
                     Dim later As List(Of ExpensePayment) = payments.Where(Function(p) Not p.IsInitial).ToList()
                     Dim oldPaid As Decimal = initial.Sum(Function(p) p.Amount)
@@ -1055,6 +1133,10 @@ Public NotInheritable Class ExpenseRepository
                                 $"Payments of {Formatters.Peso(payments.Sum(Function(p) p.Amount))} are recorded against {s.TransactionNo}; the amount can't be less than that.")
                         End If
                     End If
+                    If paymentChanged AndAlso Not Session.IsAdmin AndAlso initial.Any(Function(p) p.IsVerified) Then
+                        Throw New ExpenseActionException(
+                            $"The payment entered with {s.TransactionNo} is already approved, so only the administrator can change the payment fields.")
+                    End If
                     If paymentChanged Then
                         For Each p In initial
                             VoidPaymentRow(conn, tx, p, $"Replaced by edit of {s.TransactionNo}")
@@ -1064,7 +1146,8 @@ Public NotInheritable Class ExpenseRepository
                     Execute(conn, tx,
                             "UPDATE expense_transactions SET reference_no = @ref, expense_name = @name, description = @desc, supplier_name = @payee, " &
                             "expense_category_id = @cat, expense_date = @date, due_date = @due, quantity = 1, unit_price = @amt, total_amount = @amt, " &
-                            "attachment_path = @att, updated_by = @u " &
+                            "attachment_path = @att, updated_by = @u, " &
+                            "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL " &
                             "WHERE id = @id",
                             "@ref", NullIfEmpty(input.ReferenceNo), "@name", input.ExpenseName.Trim(), "@desc", NullIfEmpty(input.Description),
                             "@payee", NullIfEmpty(input.Payee), "@cat", cat.Id, "@date", newDate,
@@ -1084,8 +1167,15 @@ Public NotInheritable Class ExpenseRepository
                         End If
                     Next
                     If newChanged.Count = 0 Then Throw New ExpenseActionException("Nothing was changed.")
+                    Dim what As String = String.Join(", ", newChanged.Keys)
+                    If s.IsRejected Then   ' corrected: the administrator decides again
+                        oldChanged("status") = RevenueRules.TextRejected
+                        oldChanged("rejection_reason") = s.RejectionReason
+                        newChanged("status") = RevenueRules.TextPending
+                        newChanged("rejection_reason") = Nothing
+                    End If
                     AuditService.Log(conn, tx, AuditService.Actions.Edit, Table, s.Id, oldChanged, newChanged,
-                                     $"Edited {s.TransactionNo}: changed {String.Join(", ", newChanged.Keys)}.")
+                                     $"Edited {s.TransactionNo}: changed {what}." & If(s.IsRejected, " Rejected → Pending.", ""))
                     ' The replacement initial payment (after the bill's new date and amount are saved).
                     If paymentChanged AndAlso paid > 0D Then
                         InsertPayment(conn, tx, s.Id, newDate, paid, input.MethodId, input.ReferenceNo, Nothing,
@@ -1096,6 +1186,29 @@ Public NotInheritable Class ExpenseRepository
             If stored IsNot Nothing Then AttachmentService.TryDelete(stored)
             Throw
         End Try
+    End Sub
+
+    ''' <summary>Refuses staff editing someone else's expense before anything else is checked.</summary>
+    Private Shared Sub CheckMayEdit(id As Integer)
+        If Session.IsAdmin Then Return
+        Using conn = Db.GetConnection()
+            Using cmd As New MySqlCommand("SELECT source, created_by, is_duplicate FROM expense_transactions WHERE id = @id", conn)
+                cmd.Parameters.AddWithValue("@id", id)
+                Using r = cmd.ExecuteReader()
+                    If Not r.Read() Then Throw New ExpenseActionException("This record no longer exists. Press F5 to reload the list.")
+                    RequireOwnEdit(id, Convert.ToString(r("source")), NullableInt(r("created_by")), Convert.ToBoolean(r("is_duplicate")))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    ''' <summary>Staff rule: only an operating expense they added, not one flagged as a duplicate. Admin: always fine.</summary>
+    Private Shared Sub RequireOwnEdit(id As Integer, source As String, createdBy As Integer?, isDuplicate As Boolean)
+        If Session.IsAdmin Then Return
+        Dim own As Boolean = source = ExpenseRules.SourceOperating AndAlso createdBy.HasValue AndAlso createdBy.Value = Session.CurrentUser.Id
+        If own AndAlso Not isDuplicate Then Return
+        AppLog.Warn($"{Session.CurrentUser.Username} was refused: edit expense #{id} ({If(own, "flagged as a duplicate", "not their own")}).")
+        Throw New ExpenseActionException(If(own, ExpenseRules.DuplicateNotEditable, ExpenseRules.NotYourExpense))
     End Sub
 
     ''' <summary>The values audit_log records for an operating expense (same keys as LoadSnapshot).</summary>
@@ -1121,7 +1234,7 @@ Public NotInheritable Class ExpenseRepository
         Using cmd As New MySqlCommand(
             "SELECT e.*, ec.name AS category_name, b.amount_paid + b.pending_amount AS paid_total, b.recorded_status, " &
             "       (SELECT pm.name FROM expense_payments p JOIN payment_methods pm ON pm.id = p.payment_method_id " &
-            "         WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 ORDER BY p.is_initial DESC, p.id LIMIT 1) AS method_name " &
+            "         WHERE p.expense_transaction_id = e.id AND p.is_voided = 0 AND p.is_rejected = 0 ORDER BY p.is_initial DESC, p.id LIMIT 1) AS method_name " &
             "FROM expense_transactions e " &
             "JOIN expense_categories ec ON ec.id = e.expense_category_id JOIN v_expense_balances b ON b.expense_id = e.id " &
             "WHERE e.id = @id", conn, tx)
@@ -1172,6 +1285,7 @@ Public NotInheritable Class ExpenseRepository
         "       COALESCE(pm.name, '') AS method_name, COALESCE(p.reference_no, '') AS reference_no, COALESCE(p.notes, '') AS notes, " &
         "       p.source, p.is_initial, COALESCE(ru.full_name, '') AS recorded_by_name, p.recorded_at, " &
         "       p.is_verified, COALESCE(vu.full_name, '') AS verified_by_name, p.verified_at, " &
+        "       p.is_rejected, COALESCE(ju.full_name, '') AS rejected_by_name, p.rejected_at, COALESCE(p.rejection_reason, '') AS rejection_reason, " &
         "       p.is_voided, COALESCE(xu.full_name, '') AS voided_by_name, p.voided_at, COALESCE(p.void_reason, '') AS void_reason, " &
         "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
         "          AND p.payment_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
@@ -1179,6 +1293,7 @@ Public NotInheritable Class ExpenseRepository
         "LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id " &
         "LEFT JOIN users ru ON ru.id = p.recorded_by " &
         "LEFT JOIN users vu ON vu.id = p.verified_by " &
+        "LEFT JOIN users ju ON ju.id = p.rejected_by " &
         "LEFT JOIN users xu ON xu.id = p.voided_by "
 
     Private Shared Function ReadPayment(r As MySqlDataReader) As ExpensePayment
@@ -1199,6 +1314,10 @@ Public NotInheritable Class ExpenseRepository
             .IsVerified = Convert.ToBoolean(r("is_verified")),
             .VerifiedBy = Convert.ToString(r("verified_by_name")),
             .VerifiedAt = NullableDateTime(r("verified_at")),
+            .IsRejected = Convert.ToBoolean(r("is_rejected")),
+            .RejectedBy = Convert.ToString(r("rejected_by_name")),
+            .RejectedAt = NullableDateTime(r("rejected_at")),
+            .RejectionReason = Convert.ToString(r("rejection_reason")),
             .IsVoided = Convert.ToBoolean(r("is_voided")),
             .VoidedBy = Convert.ToString(r("voided_by_name")),
             .VoidedAt = NullableDateTime(r("voided_at")),
@@ -1226,7 +1345,7 @@ Public NotInheritable Class ExpenseRepository
         End Using
     End Function
 
-    ''' <summary>Inserts one payment row with the next PAY- number (unverified). Returns its id and number.</summary>
+    ''' <summary>Inserts one payment row with the next PAY- number (Pending). Returns its id and number.</summary>
     Friend Shared Function InsertPayment(conn As MySqlConnection, tx As MySqlTransaction, expenseId As Integer, paymentDate As Date,
                                          amount As Decimal, methodId As Integer?, referenceNo As String, notes As String,
                                          source As String, sourceRef As String, isInitial As Boolean) As Tuple(Of Integer, String)
@@ -1251,7 +1370,7 @@ Public NotInheritable Class ExpenseRepository
             AuditService.Log(conn, tx, AuditService.Actions.RecordPayment, ExpenseRules.PaymentTable, id, Nothing,
                              AuditService.Values("payment_no", no, "expense_id", expenseId, "payment_date", paymentDate.Date, "amount", amount,
                                                  "payment_method_id", methodId, "reference_no", Blank(referenceNo), "source", source,
-                                                 "is_initial", isInitial, "is_verified", False),
+                                                 "is_initial", isInitial, "status", RevenueRules.TextPending),
                              $"Recorded payment {no} of {Formatters.Peso(amount)} dated {paymentDate.ToString("MMM d, yyyy", Formatters.Culture)}" &
                              If(isInitial, " (paid with the bill).", "."))
             Return Tuple.Create(id, no)
@@ -1266,7 +1385,7 @@ Public NotInheritable Class ExpenseRepository
                 "UPDATE expense_payments SET is_voided = 1, voided_by = @u, voided_at = NOW(), void_reason = @why WHERE id = @id AND is_voided = 0",
                 "@u", Session.CurrentUser.Id, "@why", reason, "@id", p.Id)
         AuditService.Log(conn, tx, AuditService.Actions.Void, ExpenseRules.PaymentTable, p.Id,
-                         AuditService.Values("is_voided", False, "is_verified", p.IsVerified),
+                         AuditService.Values("is_voided", False, "status", p.StateText),
                          AuditService.Values("is_voided", True, "voided_by", Session.CurrentUser.Username, "void_reason", reason),
                          $"Voided payment {p.PaymentNo} ({Formatters.Peso(p.Amount)}): {reason}")
     End Sub
@@ -1289,8 +1408,8 @@ Public NotInheritable Class ExpenseRepository
     End Function
 
     ''' <summary>
-    ''' Records a payment against a bill (Admin and Staff). It starts unverified and counts (paid, balance,
-    ''' payables, cash-basis expenses) once someone verifies it. Returns the new PAY- number.
+    ''' Records a payment against a bill (Admin and Staff). It starts Pending and counts (paid, balance,
+    ''' payables, cash-basis expenses) once the administrator approves it. Returns the new PAY- number.
     ''' </summary>
     Public Shared Function RecordPayment(input As ExpensePaymentInput) As String
         If Not Session.IsLoggedIn Then Throw New ExpenseActionException("You are not logged in.")
@@ -1316,6 +1435,9 @@ Public NotInheritable Class ExpenseRepository
                     If s.IsDuplicate Then
                         Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate. Record the payment against the real bill (or unflag this one first).")
                     End If
+                    If s.IsRejected Then
+                        Throw New ExpenseActionException($"{s.TransactionNo} was rejected ({s.RejectionReason}). Correct it first; payments can be recorded once it is Pending again.")
+                    End If
                     If d < s.ExpenseDate Then
                         Throw New ExpenseActionException($"The payment can't be dated before the bill ({s.ExpenseDate.ToString("MMM d, yyyy", Formatters.Culture)}).")
                     End If
@@ -1323,7 +1445,7 @@ Public NotInheritable Class ExpenseRepository
                     If closed IsNot Nothing Then
                         Throw New ExpenseActionException(AccountingPeriods.ClosedMessage("This payment", d, closed, "recorded there") & " Use a date in an open period.")
                     End If
-                    Dim recorded As Decimal = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided).Sum(Function(p) p.Amount)
+                    Dim recorded As Decimal = LoadPayments(conn, tx, s.Id).Where(Function(p) Not p.IsVoided AndAlso Not p.IsRejected).Sum(Function(p) p.Amount)
                     Dim open As Decimal = s.TotalAmount - recorded
                     If open <= 0D Then Throw New ExpenseActionException($"{s.TransactionNo} is fully paid already (payments of {Formatters.Peso(recorded)} are recorded).")
                     If input.Amount > open Then
@@ -1371,26 +1493,76 @@ Public NotInheritable Class ExpenseRepository
         End Try
     End Function
 
-    ''' <summary>Verifies payments (Admin and Staff). Ones that can't be verified are listed in Refused with the reason.</summary>
-    Public Shared Function VerifyPayments(paymentIds As IEnumerable(Of Integer)) As ExpenseActionResult
+    ''' <summary>Marks one payment Approved and writes its audit row (the caller has checked it is Pending).</summary>
+    Private Shared Sub MarkPaymentApproved(conn As MySqlConnection, tx As MySqlTransaction, p As ExpensePayment, description As String)
+        Execute(conn, tx, "UPDATE expense_payments SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                "@u", Session.CurrentUser.Id, "@id", p.Id)
+        AuditService.Log(conn, tx, AuditService.Actions.Approve, ExpenseRules.PaymentTable, p.Id,
+                         AuditService.Values("status", RevenueRules.TextPending),
+                         AuditService.Values("status", RevenueRules.TextApproved, "approved_by", Session.CurrentUser.Username, "approved_at", DateTime.Now),
+                         description)
+    End Sub
+
+    ''' <summary>What both decisions on a payment need: it is Pending, in an open period, and its bill is neither deleted, flagged nor rejected.</summary>
+    Private Shared Sub RequirePendingPayment(p As ExpensePayment, s As RowState, verb As String)
+        If p.IsVoided Then Throw New ExpenseActionException($"{p.PaymentNo} was voided; it can't be {verb}.")
+        If p.IsVerified Then
+            Throw New ExpenseActionException($"{p.PaymentNo} is already approved" & If(verb = "rejected", ", so it can't be rejected. Void it instead.", "."))
+        End If
+        If p.IsRejected Then
+            Throw New ExpenseActionException($"{p.PaymentNo} was rejected ({p.RejectionReason}). That is final: record the right payment instead.")
+        End If
+        If p.ClosedPeriodName.Length > 0 Then
+            Throw New ExpenseActionException(AccountingPeriods.ClosedMessage(p.PaymentNo, p.PaymentDate, p.ClosedPeriodName, verb))
+        End If
+        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; its payments can't be {verb}.")
+        If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate; its payments can't be {verb}.")
+        If s.IsRejected Then Throw New ExpenseActionException($"{s.TransactionNo} was rejected; its payments wait until the bill is corrected.")
+    End Sub
+
+    ''' <summary>Approves payments. ADMIN ONLY. Ones that can't be approved are listed in Refused with the reason.</summary>
+    Public Shared Function ApprovePayments(paymentIds As IEnumerable(Of Integer)) As ExpenseActionResult
+        RequireAdmin("approve payments", paymentIds.FirstOrDefault(), "Only the administrator (owner) can approve payments.")
         Dim result As New ExpenseActionResult()
         For Each id In paymentIds.Distinct()
             Try
                 Dim done As ExpensePayment = RunPaymentAction(id,
                     Sub(conn, tx, p, s)
-                        If p.IsVoided Then Throw New ExpenseActionException($"{p.PaymentNo} was voided; it can't be verified.")
-                        If p.IsVerified Then Throw New ExpenseActionException($"{p.PaymentNo} is already verified.")
-                        If p.ClosedPeriodName.Length > 0 Then
-                            Throw New ExpenseActionException(AccountingPeriods.ClosedMessage(p.PaymentNo, p.PaymentDate, p.ClosedPeriodName, "verified"))
+                        RequirePendingPayment(p, s, "approved")
+                        MarkPaymentApproved(conn, tx, p, $"Approved payment {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}): now counts as paid.")
+                    End Sub)
+                result.Done.Add(done.PaymentNo)
+            Catch ex As ExpenseActionException
+                result.Refused.Add(ex.Message)
+            End Try
+        Next
+        Return result
+    End Function
+
+    ''' <summary>
+    ''' Rejects Pending payments with a reason. ADMIN ONLY, and final: payments are never edited, so the right one is
+    ''' recorded instead (a rejected payment no longer takes up the bill's balance). The payment that came with a
+    ''' Pending bill is decided with the bill.
+    ''' </summary>
+    Public Shared Function RejectPayments(paymentIds As IEnumerable(Of Integer), reason As String) As ExpenseActionResult
+        RequireAdmin("reject payments", paymentIds.FirstOrDefault(), "Only the administrator (owner) can reject payments.")
+        Dim why As String = RejectionReason(reason)
+        Dim result As New ExpenseActionResult()
+        For Each id In paymentIds.Distinct()
+            Try
+                Dim done As ExpensePayment = RunPaymentAction(id,
+                    Sub(conn, tx, p, s)
+                        RequirePendingPayment(p, s, "rejected")
+                        If p.IsInitial AndAlso Not s.IsVerified Then
+                            Throw New ExpenseActionException($"{p.PaymentNo} came with {s.TransactionNo}, which is still Pending. Approve or reject the bill; its payment goes with it.")
                         End If
-                        If s.IsDeleted Then Throw New ExpenseActionException($"{s.TransactionNo} was deleted; its payments can't be verified.")
-                        If s.IsDuplicate Then Throw New ExpenseActionException($"{s.TransactionNo} is flagged as a likely duplicate; its payments can't be verified.")
-                        Execute(conn, tx, "UPDATE expense_payments SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
-                                "@u", Session.CurrentUser.Id, "@id", p.Id)
-                        AuditService.Log(conn, tx, AuditService.Actions.Verify, ExpenseRules.PaymentTable, p.Id,
-                                         AuditService.Values("is_verified", False),
-                                         AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username, "verified_at", DateTime.Now),
-                                         $"Verified payment {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}): now counts as paid.")
+                        Execute(conn, tx, "UPDATE expense_payments SET is_rejected = 1, rejected_by = @u, rejected_at = NOW(), rejection_reason = @why WHERE id = @id",
+                                "@u", Session.CurrentUser.Id, "@why", why, "@id", p.Id)
+                        AuditService.Log(conn, tx, AuditService.Actions.Reject, ExpenseRules.PaymentTable, p.Id,
+                                         AuditService.Values("status", RevenueRules.TextPending),
+                                         AuditService.Values("status", RevenueRules.TextRejected, "rejected_by", Session.CurrentUser.Username,
+                                                             "rejected_at", DateTime.Now, "rejection_reason", why),
+                                         $"Rejected payment {p.PaymentNo} ({Formatters.Peso(p.Amount)} on {s.TransactionNo}): {why}")
                     End Sub)
                 result.Done.Add(done.PaymentNo)
             Catch ex As ExpenseActionException
@@ -1442,7 +1614,7 @@ Public NotInheritable Class ExpenseRepository
                     If st.IsDuplicate Then Throw New ExpenseActionException($"{st.TransactionNo} is flagged as a likely duplicate; it isn't in the books, so there is nothing to adjust.")
                     If Not st.IsVerified Then
                         Throw New ExpenseActionException(
-                            $"{st.TransactionNo} isn't verified yet, so it isn't in the books. Check it and verify it first (an unverified operating expense can simply be edited).")
+                            $"{st.TransactionNo} isn't approved yet, so it isn't in the books. Check it and approve it first (a pending operating expense can simply be edited).")
                     End If
                     Using cmd As New MySqlCommand("SELECT asset_no FROM fixed_assets WHERE expense_transaction_id = @id", conn, tx)
                         cmd.Parameters.AddWithValue("@id", st.Id)
@@ -1555,6 +1727,7 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function LockRow(conn As MySqlConnection, tx As MySqlTransaction, id As Integer) As RowState
         Const sql As String =
             "SELECT e.id, e.transaction_no, e.source, e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, e.total_amount, " &
+            "       e.is_rejected, COALESCE(e.rejection_reason, '') AS rejection_reason, e.created_by, " &
             "       e.expense_date, e.is_verified, e.is_duplicate, e.is_deleted, COALESCE(e.duplicate_note, '') AS duplicate_note, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
             "          AND e.expense_date BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period, " &
@@ -1577,6 +1750,9 @@ Public NotInheritable Class ExpenseRepository
                     .TotalAmount = Convert.ToDecimal(r("total_amount")),
                     .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
                     .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                    .RejectionReason = Convert.ToString(r("rejection_reason")),
+                    .CreatedById = NullableInt(r("created_by")),
                     .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                     .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                     .DuplicateNote = Convert.ToString(r("duplicate_note")),
@@ -1591,7 +1767,7 @@ Public NotInheritable Class ExpenseRepository
     Private Shared Function FindEarlierMatch(conn As MySqlConnection, tx As MySqlTransaction, s As RowState) As Tuple(Of Integer, String)
         Const sql As String =
             "SELECT id, transaction_no FROM expense_transactions " &
-            "WHERE COALESCE(supplier_name, '') = @sup AND total_amount = @amt AND expense_date = @d AND id < @id AND is_deleted = 0 " &
+            "WHERE COALESCE(supplier_name, '') = @sup AND total_amount = @amt AND expense_date = @d AND id < @id AND is_deleted = 0 AND is_rejected = 0 " &
             "ORDER BY is_duplicate, id LIMIT 1"
         Using cmd As New MySqlCommand(sql, conn, tx)
             cmd.Parameters.AddWithValue("@sup", s.SupplierName)

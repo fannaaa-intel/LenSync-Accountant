@@ -296,7 +296,7 @@ history, audit). If code and that file disagree, the code is wrong.
       printer dialog; Preview opens the print preview. Export / Print are audited on the report's
       `report_history` id)_
 - [x] Save each generated report to `report_history`; View Report History
-      _(migration `database/migrations/001_report_history_snapshot.sql` (also in schema.sql; the RPT
+      _(migration `database/migrations/2026-12-07/001_report_history_snapshot.sql` (also in schema.sql; the RPT
       sequence is in seed.sql), applied to `lensync_accounting_db`. Each Generate saves RPT-000001…
       with the totals, excluded counts, closed periods and a JSON snapshot of every line and fact;
       triggers refuse UPDATE / DELETE. `frmReportHistory`: search by number, period, user, month or
@@ -510,3 +510,100 @@ Evidence: `docs/TESTS_PHASE10.md`; checks in `tools/tests/Phase10Tests.vb` (run 
 - [x] User manual: `docs/USER_MANUAL.md` (studio owners and staff), screenshots in `docs/manual/images/`;
       Word edition `docs/LenSync_User_Manual.docx` (24 pages, cover, contents, figures), built from the Markdown by
       `node tools\manual\build_docx.js` then `tools\manual\finish.ps1` (Word fills in the contents)
+
+## Phase 11 — Client revision 4
+Decisions: `docs/REVISION_4_DECISIONS.md` (final). Affected files and risks: `docs/REVISION_4_AUDIT.md`.
+Numbers in brackets are the client's items. Work in this order: 11.4 needs the due dates from 11.3, and 11.7 needs
+the statuses from 11.1 and the report from 11.6.
+Each migration also goes in schema.sql and seed.sql, and is tested on a copy that has a **closed month** (the
+closed-period triggers refuse updates to those rows).
+
+### 11.1 Approval workflow and permissions
+- [x] Back up the live database before the first migration
+      _(dump in Documents; then 005 applied to `lensync_accounting_db`)_
+- [x] Update REPORT_RULES.md, SPEC.md and the CLAUDE.md roles table first: only the admin verifies (S2)
+- [x] Migration 005 (`database/migrations/2026-12-14/005_approval_workflow.sql`): rejected flag, by, at and reason on revenue, expenses and bill payments (S2)
+- [x] Approve is admin-only for revenue, expenses and bill payments, in the repositories **and** the screens (S2)
+- [x] Reject with a required reason, admin only, written to `audit_log`; staff can see the reason (S2)
+- [x] Status words Pending / Approved / Rejected on screens, filters, exports and messages; Posted only for journal entries (S2)
+- [x] Rejected records stay out of totals, balances, "waiting" counts and the period close check. Includes
+      `v_invoice_balances`, which counts every payment today, and `v_expense_balances` (S2)
+- [x] Staff edit only their own Pending or Rejected operating expense; editing a Rejected one returns it to Pending (S3)
+- [x] Delete stays admin-only; staff can't flag an Approved record as a duplicate (S3)
+- [x] Change the Phase 4, 5 and 7.5 tests that expect staff to verify; extend the Phase 10 role matrix
+      _(new suite `tools/tests/Phase11Tests.vb`, 56 checks; evidence and manual steps in `docs/TESTS_PHASE11_1.md`. In code and
+      database Approved is still `is_verified`. A rejected payment is final; a rejected income record isn't part of receivables.
+      Staff see the reason on the record, in Edit, and in the dashboard row "Rejected: please correct")_
+
+### 11.2 Settings and small removals
+- [ ] Migration 006: rename account 6040 and its category to "Salaries"; set auto-logout to 0 (3, 13)
+- [ ] "Salaries" shown on every screen, new report and journal entry line (3)
+- [ ] New Settings sections **Categories** and **Accounting periods**; then remove Accounting (7)
+- [ ] Fiscal year moved to General, equipment threshold to Fixed Assets; Cash/Accrual and tax hidden (7)
+- [ ] Messages that point to Settings > Accounting name the new sections (7)
+- [ ] System information: fixed details removed, refreshes when opened and every minute, no Refresh button (8, 15)
+- [ ] Auto-logout removed: setting, idle watcher and login message; old history rows still readable (13)
+- [ ] Camera icon removed from the sidebar, login and logo preview; different icon for Fixed Assets (9)
+- [ ] Security column removed from the users list and its export (6)
+- [ ] "Remember me" and the saved username removed from login (17)
+- [ ] Activity log filter Add / Edit / Delete / Other, also in Settings > Audit Trail (14)
+
+### 11.3 Credit terms
+- [ ] Migration 007: terms on expenses; terms and due date on revenue and the Billing staging table; default terms (30)
+      in `studio_settings`; due date and overdue in `v_invoice_balances`. Older records stay without terms (1)
+- [ ] Default credit terms can be edited in Settings (1)
+- [ ] Import from Billing: use its terms, otherwise the default; due date = invoice date + terms (1)
+- [ ] Add / edit operating expense: type the days, LenSync fills in the due date (1)
+- [ ] "n/30" and the due date in the details, grids and exports (1)
+- [ ] Overdue receivables on the dashboard, like overdue payables (1)
+- [ ] Test: report totals are the same before and after the migration (1)
+
+### 11.4 Receivables and Payables screens
+- [ ] Income renamed Receivables and Expenses renamed Payables: sidebar, titles, captions, Back buttons, export names (2)
+- [ ] Receivables opens on **Outstanding**: one row per unpaid invoice, with due date and overdue (2)
+- [ ] Payables opens on **Outstanding**: unpaid bills, with due date and overdue (2)
+- [ ] **All transactions** tab beside it on both, with everything the screens do today (2)
+- [ ] Test: each Outstanding total equals the dashboard tile of the same name (2)
+- [ ] Financial reports still say Revenue and Expenses (2)
+- [ ] Update the screen names in the CLAUDE.md roles table (2)
+
+### 11.5 Cancel confirmation
+- [ ] Clear / Reset removed from Add Operating Expense; search and filter Clear buttons stay (4)
+- [ ] Shared "Are you sure you want to cancel?" check, only when something was typed or changed (4)
+- [ ] Asked on Cancel **and** on X, in every input dialog listed in the audit, for both adding and editing (4)
+- [ ] Add Operating Expense checks every field (today it misses category, dates, payment details and payee) (4)
+- [ ] Not asked after a save, or in boxes that are already a question, such as Log out (4)
+
+### 11.6 Revenue vs Expenses report
+- [ ] Rules and layout added to REPORT_RULES.md first (5)
+- [ ] Report built from the same facts as the Income Statement (`FinancialService.GetFacts`), admin only (5)
+- [ ] Report Type drop-down, preview, print, Excel and PDF (5)
+- [ ] Generate saves it to the report history; opening a saved one shows it exactly as saved (5)
+- [ ] Test: its totals equal the Income Statement and the dashboard for the same dates (5)
+
+### 11.7 Dashboard
+- [ ] New staff dashboard mockup added to `docs/mockups/` (S1)
+- [ ] Staff layout: Today's Overview, My Recent Transactions with status, Notifications, two Today charts (S1)
+- [ ] Revenue Today = approved total, with the pending amount under it (S1)
+- [ ] "My expenses waiting for approval" in place of "My Journal Entries" (S1)
+- [ ] Net Income neither shown to staff nor loaded for them (S1)
+- [ ] Admin: clicking the revenue and expenses chart opens the Revenue vs Expenses report without saving it;
+      Week opens as Custom dates; not a link for staff (5)
+- [ ] "Open items" label removed, also after loading; the "Alerts are off" message stays (10)
+- [ ] Top 3 services (11)
+- [ ] Quick actions removed; Needs attention takes the space (12)
+- [ ] Update "Dashboard: Option B" in CLAUDE.md (S1)
+
+### 11.8 Backup and restore
+- [ ] A backup is one `.lensync` file with the database, the attachments and the manifest (16)
+- [ ] The restore picker and messages say LenSync backup file; old `.zip` backups still restore (16)
+- [ ] Restore checks the schema version and never leaves the new app on old tables (audit finding 4).
+      **Until this is done, don't restore a backup made before migrations 005–007**
+- [ ] Test: back up, restore, then check row counts, triggers, a login and a receipt (16)
+
+### 11.9 Final testing and manual
+- [ ] `tools/tests/Phase11Tests.vb`; every suite re-run and passing; evidence in `docs/TESTS_PHASE11.md`
+- [ ] Accounting goals check re-run; `docs/ACCOUNTING_GOALS.md` updated
+- [ ] Every changed screen checked as Admin and Staff at 1366×768 and 1920×1080
+- [ ] USER_MANUAL.md updated, with new screenshots; `LenSync_User_Manual.docx` rebuilt
+- [ ] Every item in REVISION_4_DECISIONS.md checked against the running app

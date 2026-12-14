@@ -171,7 +171,7 @@ gets.
 | Billing payments (staging table `billing_payments`) | 144, of which 4 not imported yet |
 | Inventory purchases (staging table `inventory_purchases`) | 25, of which 1 not imported yet |
 | Income records (`revenue_transactions`) | 140 |
-| Expense records (`expense_transactions`) | 52 |
+| Expense records (`expense_transactions`) | 53 (52 before Phase 11.1 added a Rejected sample) |
 | Journal entries | 4 (3 Posted, 1 Draft) |
 | Fixed assets | 1 (mirrorless camera, depreciated Oct and Nov) |
 | Accounting periods | 4 (September 2026 Closed; October to December Open) |

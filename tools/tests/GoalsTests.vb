@@ -340,8 +340,8 @@ Module GoalsTests
         ' ---------------------------------------------------------------------------------------------
         Section("6. Unverified imports and likely duplicates are flagged on the dashboard (Needs attention)")
         Dim sqlCounts As Func(Of Integer()) = Function() {
-            Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0"),
-            Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0"),
+            Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0 AND is_rejected = 0"),
+            Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 0 AND is_verified = 0 AND is_rejected = 0"),
             Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 0 AND is_duplicate = 1"),
             Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0 AND is_duplicate = 1")}
         Dim a0 As AttentionCounts = Dash(DashboardPeriod.Month).Attention

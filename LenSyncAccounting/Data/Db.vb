@@ -89,7 +89,7 @@ Public NotInheritable Class Db
                 result.Message = $"Connected to {result.ServerVersion} and opened ""{result.DatabaseName}""."
             Else
                 result.Message = $"MySQL is running, but the database ""{result.DatabaseName}"" does not exist yet. " &
-                                 "It is created in Phase 1 by running database\schema.sql."
+                                 "Import schema.sql, then seed.sql, from the newest folder in database\full_install."
             End If
 
         Catch ex As MySqlException
@@ -114,11 +114,11 @@ Public NotInheritable Class Db
             Case 1045
                 Return "MySQL refused the user name or password in LenSyncAccounting.exe.config."
             Case 1049
-                Return "The LenSync database does not exist yet. Run database\schema.sql in phpMyAdmin."
+                Return "The LenSync database does not exist yet. In phpMyAdmin, import schema.sql, then seed.sql, from the newest folder in database\full_install."
             Case 1044
                 Return "The MySQL user has no access to the LenSync database."
             Case 1644
-                ' Raised by the database's own rules (database\schema.sql triggers: closed periods,
+                ' Raised by the database's own rules (schema.sql triggers: closed periods,
                 ' posted journal entries, no hard deletes...). Their text is written for users.
                 Return ex.Message
             Case Else

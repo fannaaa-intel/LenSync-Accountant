@@ -189,7 +189,7 @@ Module Phase10Tests
         Dim nov As FinancialService.StatementOptions = FinancialService.OptionsFor(ReportPeriodType.Monthly, New Date(2026, 11, 1), New Date(2026, 11, 30))
         Dim st As IncomeStatement = FinancialService.BuildIncomeStatement(nov)
         Dim reportTable As ExportTable = ucFinancialReports.BuildExportTable(st)
-        Dim expId As Integer = Scalar(Of Integer)("SELECT id FROM expense_transactions WHERE source = 'Operating' AND is_verified = 0 AND is_deleted = 0 ORDER BY id DESC LIMIT 1")
+        Dim expId As Integer = Scalar(Of Integer)("SELECT id FROM expense_transactions WHERE source = 'Operating' AND is_verified = 0 AND is_deleted = 0 AND created_by <> " & staff.Id & " ORDER BY id DESC LIMIT 1")
         Dim payId As Integer = Scalar(Of Integer)("SELECT id FROM expense_payments WHERE is_voided = 0 ORDER BY id DESC LIMIT 1")
         Dim dupId As Integer = Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE is_duplicate = 1 LIMIT 1")
         Dim staff2Id As Integer = Scalar(Of Integer)("SELECT id FROM users WHERE username = 'staff2'")
@@ -239,6 +239,12 @@ Module Phase10Tests
             {"EmailService.SendTestEmail", Sub() EmailService.SendTestEmail("someone@example.com")},
             {"ExpenseRepository.SoftDelete", Sub() ExpenseRepository.SoftDelete(expId, "staff deletes it")},
             {"ExpenseRepository.UpdateOperating", Sub() ExpenseRepository.UpdateOperating(expId, New OperatingExpenseInput())},
+            {"ExpenseRepository.Approve", Sub() ExpenseRepository.Approve({expId})},
+            {"ExpenseRepository.Reject", Sub() ExpenseRepository.Reject({expId}, "staff rejects it")},
+            {"ExpenseRepository.ApprovePayments", Sub() ExpenseRepository.ApprovePayments({payId})},
+            {"ExpenseRepository.RejectPayments", Sub() ExpenseRepository.RejectPayments({payId}, "staff rejects it")},
+            {"RevenueRepository.Approve", Sub() RevenueRepository.Approve({dupId})},
+            {"RevenueRepository.Reject", Sub() RevenueRepository.Reject({dupId}, "staff rejects it")},
             {"ExpenseRepository.VoidPayment", Sub() ExpenseRepository.VoidPayment(payId, "staff voids it")},
             {"ExpenseRepository.CreateAdjustment", Sub() ExpenseRepository.CreateAdjustment(New ExpenseAdjustmentInput With {.ExpenseId = expId})},
             {"RevenueRepository.ResolveDuplicate", Sub() RevenueRepository.ResolveDuplicate(dupId, "staff resolves it")},
@@ -250,7 +256,7 @@ Module Phase10Tests
                 notRefused.Add(kv.Key & ": " & If(msg, "not refused"))
             End If
         Next
-        Check($"staff: all {calls.Count} admin-only repository / service calls refuse (Reports, Journal, Fixed Assets, Users, Settings, Periods, Categories, Backup, Email, expense edit / delete / adjust / void, duplicate resolve, report export)",
+        Check($"staff: all {calls.Count} admin-only repository / service calls refuse (Reports, Journal, Fixed Assets, Users, Settings, Periods, Categories, Backup, Email, approve / reject, expense edit / delete / adjust / void, duplicate resolve, report export)",
               notRefused.Count = 0, String.Join("; ", notRefused))
         Check("…and nothing changed (users, transactions, payments, journal, assets, periods, reports, settings, audit_log)", Fingerprint() = before)
         Check("staff still reach their own account (AccountService.GetMyAccount)", AccountService.GetMyAccount().Id = staff.Id)
@@ -273,6 +279,8 @@ Module Phase10Tests
             "SELECT CONCAT_WS('|', (SELECT COUNT(*) FROM users), (SELECT COALESCE(SUM(CRC32(CONCAT_WS(',', status, is_deleted, is_locked, password_hash))), 0) FROM users), " &
             "(SELECT COUNT(*) FROM revenue_transactions WHERE is_deleted = 1 OR is_duplicate = 1), (SELECT COUNT(*) FROM expense_transactions WHERE is_deleted = 0), " &
             "(SELECT COALESCE(SUM(total_amount), 0) FROM expense_transactions WHERE is_deleted = 0), (SELECT COUNT(*) FROM expense_payments WHERE is_voided = 0), " &
+            "(SELECT SUM(is_verified * 2 + is_rejected) FROM revenue_transactions), (SELECT SUM(is_verified * 2 + is_rejected) FROM expense_transactions), " &
+            "(SELECT SUM(is_verified * 2 + is_rejected) FROM expense_payments), " &
             "(SELECT GROUP_CONCAT(status ORDER BY id) FROM journal_entries), (SELECT COUNT(*) FROM journal_entries), (SELECT COUNT(*) FROM fixed_assets WHERE status = 'Active'), " &
             "(SELECT COUNT(*) FROM depreciation_runs), (SELECT GROUP_CONCAT(status ORDER BY id) FROM accounting_periods), (SELECT COUNT(*) FROM report_history), " &
             "(SELECT COUNT(*) FROM backup_history), (SELECT studio_name FROM studio_settings WHERE id = 1), (SELECT COUNT(*) FROM user_sessions WHERE ended_at IS NULL), " &
@@ -381,8 +389,8 @@ Module Phase10Tests
         Check("4 monthly accounting periods (September 2026 Closed); Billing 144 and Inventory 25 staging rows, 4 + 1 still waiting for Refresh",
               CInt(counts("ap")) = 4 AndAlso CInt(counts("apc")) = 1 AndAlso CInt(counts("bp")) = 144 AndAlso CInt(counts("ip")) = 25 AndAlso
               CInt(counts("bnew")) = 4 AndAlso CInt(counts("inew")) = 1)
-        Check("about 3 months of transactions (140 income, 52 expense rows from 8 Sep to 5 Dec 2026), journal entries and a fixed asset",
-              CInt(counts("rt")) = 140 AndAlso CInt(counts("et")) = 52 AndAlso CInt(counts("months")) >= 2 AndAlso
+        Check("about 3 months of transactions (140 income, 53 expense rows, one of them Rejected), journal entries and a fixed asset",
+              CInt(counts("rt")) = 140 AndAlso CInt(counts("et")) = 53 AndAlso CInt(counts("months")) >= 2 AndAlso
               Scalar(Of Integer)("SELECT COUNT(*) FROM journal_entries") = 4 AndAlso Scalar(Of Integer)("SELECT COUNT(*) FROM fixed_assets") = 1)
     End Sub
 

@@ -4,10 +4,11 @@ Imports MySql.Data.MySqlClient
 ''' <summary>
 ''' Reads and changes revenue_transactions for the Income screen (Phase 4). Never reads billing_payments:
 ''' imports go through IntegrationService.
-''' Money totals follow ReportRules (verified, not deleted, not duplicate), so they match the dashboard and
+''' Money totals follow ReportRules (approved, not deleted, not duplicate), so they match the dashboard and
 ''' Financial Reports. Total / Paid / Balance per row and Outstanding come from v_invoice_balances, the
 ''' same as the dashboard's Receivables tile.
-''' Actions (verify, flag, unflag, resolve) check the closed-period rule first, change the row and write
+''' Who may do what: approve, reject, resolve = administrator only; flag (Pending rows) and unflag = also Staff.
+''' Actions check the closed-period rule first, change the row and write
 ''' the audit_log row in ONE transaction. Call everything off the UI thread.
 ''' </summary>
 Public NotInheritable Class RevenueRepository
@@ -88,7 +89,7 @@ Public NotInheritable Class RevenueRepository
         "       COALESCE(r.payment_date, r.invoice_date) AS tx_date, r.payment_date, COALESCE(pm.name, '') AS method, " &
         "       COALESCE(b.invoice_total, r.invoice_total) AS inv_total, COALESCE(b.total_paid, r.amount_paid) AS inv_paid, " &
         "       COALESCE(b.balance, r.balance_after) AS inv_balance, r.amount_paid, r.is_verified, r.is_duplicate, r.is_deleted, " &
-        "       COALESCE(r.source_ref, '') AS source_ref " &
+        "       r.is_rejected, COALESCE(r.rejection_reason, '') AS rejection_reason, COALESCE(r.source_ref, '') AS source_ref " &
         "FROM revenue_transactions r " &
         "LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id " &
         "LEFT JOIN v_invoice_balances b ON b.invoice_no = r.invoice_no "
@@ -112,8 +113,9 @@ Public NotInheritable Class RevenueRepository
         Else
             where.Add(TxDateSql & " >= @from AND " & TxDateSql & " < @to")
             Select Case filter.Review
-                Case RevenueReview.Unverified : where.Add("r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_verified = 0")
-                Case RevenueReview.Verified : where.Add("r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_verified = 1")
+                Case RevenueReview.Pending : where.Add("r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_verified = 0 AND r.is_rejected = 0")
+                Case RevenueReview.Rejected : where.Add("r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_rejected = 1")
+                Case RevenueReview.Approved : where.Add("r.is_deleted = 0 AND r.is_duplicate = 0 AND r.is_verified = 1")
                 Case RevenueReview.Duplicates : where.Add("r.is_deleted = 0 AND r.is_duplicate = 1")
                 Case RevenueReview.Deleted : where.Add("r.is_deleted = 1")
                 Case Else : where.Add("r.is_deleted = 0")
@@ -162,6 +164,8 @@ Public NotInheritable Class RevenueRepository
                         .Status = InvoiceStatus(balance, paid),
                         .AmountPaid = Convert.ToDecimal(r("amount_paid")),
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
+                        .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                        .RejectionReason = Convert.ToString(r("rejection_reason")),
                         .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                         .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                         .SourceRef = Convert.ToString(r("source_ref"))})
@@ -214,13 +218,13 @@ Public NotInheritable Class RevenueRepository
         End Using
 
         Using cmd As New MySqlCommand(
-            "SELECT COALESCE(SUM(is_verified = 0 AND is_duplicate = 0), 0) AS unverified, COALESCE(SUM(is_duplicate = 1), 0) AS dups " &
+            "SELECT COALESCE(SUM(is_verified = 0 AND is_rejected = 0 AND is_duplicate = 0), 0) AS pending, COALESCE(SUM(is_duplicate = 1), 0) AS dups " &
             "FROM revenue_transactions r WHERE r.is_deleted = 0 AND " & TxDateSql & " >= @from AND " & TxDateSql & " < @to", conn)
             cmd.Parameters.AddWithValue("@from", fromDate.Date)
             cmd.Parameters.AddWithValue("@to", toExclusive.Date)
             Using r = cmd.ExecuteReader()
                 r.Read()
-                s.UnverifiedInRange = Convert.ToInt32(r("unverified"))
+                s.UnverifiedInRange = Convert.ToInt32(r("pending"))
                 s.DuplicatesInRange = Convert.ToInt32(r("dups"))
             End Using
         End Using
@@ -284,7 +288,7 @@ Public NotInheritable Class RevenueRepository
         Const sql As String =
             "SELECT r.*, rc.name AS category_name, COALESCE(pm.name, '') AS method_name, " &
             "       COALESCE(c.contact_no, '') AS customer_contact, COALESCE(c.email, '') AS customer_email, " &
-            "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(du.full_name, '') AS deleted_by_name, " &
+            "       COALESCE(vu.full_name, '') AS verified_by_name, COALESCE(ju.full_name, '') AS rejected_by_name, COALESCE(du.full_name, '') AS deleted_by_name, " &
             "       COALESCE(iu.full_name, '') AS imported_by_name, COALESCE(o.transaction_no, '') AS duplicate_of_no, " &
             "       COALESCE(b.invoice_total, r.invoice_total) AS inv_total, COALESCE(b.total_paid, r.amount_paid) AS inv_paid, " &
             "       COALESCE(b.balance, r.balance_after) AS inv_balance, " &
@@ -295,6 +299,7 @@ Public NotInheritable Class RevenueRepository
             "LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id " &
             "LEFT JOIN customers c ON c.id = r.customer_id " &
             "LEFT JOIN users vu ON vu.id = r.verified_by " &
+            "LEFT JOIN users ju ON ju.id = r.rejected_by " &
             "LEFT JOIN users du ON du.id = r.deleted_by " &
             "LEFT JOIN users iu ON iu.id = r.imported_by " &
             "LEFT JOIN revenue_transactions o ON o.id = r.duplicate_of_id " &
@@ -333,6 +338,10 @@ Public NotInheritable Class RevenueRepository
                         .IsVerified = Convert.ToBoolean(r("is_verified")),
                         .VerifiedBy = Str(r("verified_by_name")),
                         .VerifiedAt = NullableDateTime(r("verified_at")),
+                        .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                        .RejectedBy = Str(r("rejected_by_name")),
+                        .RejectedAt = NullableDateTime(r("rejected_at")),
+                        .RejectionReason = Str(r("rejection_reason")),
                         .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                         .DuplicateOfNo = Str(r("duplicate_of_no")),
                         .DuplicateNote = Str(r("duplicate_note")),
@@ -379,6 +388,8 @@ Public NotInheritable Class RevenueRepository
         Public PaymentDate As Date?
         Public FactDate As Date
         Public IsVerified As Boolean
+        Public IsRejected As Boolean
+        Public RejectionReason As String
         Public IsDuplicate As Boolean
         Public IsDeleted As Boolean
         Public DuplicateOfId As Integer?
@@ -386,27 +397,39 @@ Public NotInheritable Class RevenueRepository
         Public SourceRef As String
         Public IsClosed As Boolean
         Public ClosedPeriod As String
+
+        Public ReadOnly Property ApprovalText As String
+            Get
+                Return RevenueRules.ApprovalText(IsVerified, IsRejected)
+            End Get
+        End Property
     End Class
 
-    ''' <summary>Verifies each row (Admin and Staff). Rows that can't be verified are listed in Refused with the reason.</summary>
-    Public Shared Function Verify(ids As IEnumerable(Of Integer)) As RevenueActionResult
+    ''' <summary>
+    ''' Approves each row: it counts in the totals from now on. ADMIN ONLY, checked here as well as by hiding the
+    ''' button. Pending rows, and Rejected ones when the administrator changes their mind. Rows that can't be
+    ''' approved are listed in Refused with the reason.
+    ''' </summary>
+    Public Shared Function Approve(ids As IEnumerable(Of Integer)) As RevenueActionResult
+        RequireAdmin("approve income records")
         Dim result As New RevenueActionResult()
         For Each id In ids.Distinct()
             Try
-                Dim st As RowState = RunAction(id, "verified",
+                Dim st As RowState = RunAction(id, "approved",
                     Sub(conn, tx, s)
-                        If s.IsDeleted Then Throw New RevenueActionException($"{s.TransactionNo} was resolved (deleted); it can't be verified.")
+                        If s.IsDeleted Then Throw New RevenueActionException($"{s.TransactionNo} was resolved (deleted); it can't be approved.")
                         If s.IsDuplicate Then
                             Throw New RevenueActionException($"{s.TransactionNo} is flagged as a likely duplicate. Unflag it first if it is a real payment.")
                         End If
-                        If s.IsVerified Then Throw New RevenueActionException($"{s.TransactionNo} is already verified.")
-                        Execute(conn, tx, "UPDATE revenue_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW() WHERE id = @id",
+                        If s.IsVerified Then Throw New RevenueActionException($"{s.TransactionNo} is already approved.")
+                        Execute(conn, tx, "UPDATE revenue_transactions SET is_verified = 1, verified_by = @u, verified_at = NOW(), " &
+                                          "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL WHERE id = @id",
                                 "@u", Session.CurrentUser.Id, "@id", s.Id)
-                        AuditService.Log(conn, tx, AuditService.Actions.Verify, Table, s.Id,
-                                         AuditService.Values("is_verified", False),
-                                         AuditService.Values("is_verified", True, "verified_by", Session.CurrentUser.Username,
-                                                             "verified_at", DateTime.Now),
-                                         $"Verified {s.TransactionNo} ({s.InvoiceNo}, {Formatters.Peso(s.AmountPaid)}): now counts in the totals.")
+                        AuditService.Log(conn, tx, AuditService.Actions.Approve, Table, s.Id,
+                                         AuditService.Values("status", s.ApprovalText),
+                                         AuditService.Values("status", RevenueRules.TextApproved, "approved_by", Session.CurrentUser.Username,
+                                                             "approved_at", DateTime.Now),
+                                         $"Approved {s.TransactionNo} ({s.InvoiceNo}, {Formatters.Peso(s.AmountPaid)}): now counts in the totals.")
                     End Sub)
                 result.Done.Add(st.TransactionNo)
             Catch ex As RevenueActionException
@@ -417,14 +440,62 @@ Public NotInheritable Class RevenueRepository
     End Function
 
     ''' <summary>
-    ''' Flags a row as a likely duplicate (Admin and Staff). It leaves the totals and needs review again:
-    ''' a verified row becomes unverified. Links it to the earlier matching row when there is one.
+    ''' Rejects each Pending row with a reason. ADMIN ONLY. The row stays (nothing is deleted) but counts nowhere,
+    ''' not even as paid on its invoice. Rows that can't be rejected are listed in Refused.
+    ''' </summary>
+    Public Shared Function Reject(ids As IEnumerable(Of Integer), reason As String) As RevenueActionResult
+        RequireAdmin("reject income records")
+        Dim why As String = If(reason, "").Trim()
+        If why.Length = 0 Then Throw New RevenueActionException("Type the reason for rejecting it.")
+        If why.Length > RevenueRules.MaxRejectionLength Then why = why.Substring(0, RevenueRules.MaxRejectionLength)
+        Dim result As New RevenueActionResult()
+        For Each id In ids.Distinct()
+            Try
+                Dim st As RowState = RunAction(id, "rejected",
+                    Sub(conn, tx, s)
+                        If s.IsDeleted Then Throw New RevenueActionException($"{s.TransactionNo} was resolved (deleted); it can't be rejected.")
+                        If s.IsDuplicate Then
+                            Throw New RevenueActionException($"{s.TransactionNo} is flagged as a likely duplicate. Resolve it, or unflag it first.")
+                        End If
+                        If s.IsVerified Then Throw New RevenueActionException($"{s.TransactionNo} is already approved, so it can't be rejected.")
+                        If s.IsRejected Then Throw New RevenueActionException($"{s.TransactionNo} is already rejected.")
+                        Execute(conn, tx, "UPDATE revenue_transactions SET is_rejected = 1, rejected_by = @u, rejected_at = NOW(), rejection_reason = @why WHERE id = @id",
+                                "@u", Session.CurrentUser.Id, "@why", why, "@id", s.Id)
+                        AuditService.Log(conn, tx, AuditService.Actions.Reject, Table, s.Id,
+                                         AuditService.Values("status", s.ApprovalText),
+                                         AuditService.Values("status", RevenueRules.TextRejected, "rejected_by", Session.CurrentUser.Username,
+                                                             "rejected_at", DateTime.Now, "rejection_reason", why),
+                                         $"Rejected {s.TransactionNo} ({s.InvoiceNo}, {Formatters.Peso(s.AmountPaid)}): {why}")
+                    End Sub)
+                result.Done.Add(st.TransactionNo)
+            Catch ex As RevenueActionException
+                result.Refused.Add(ex.Message)
+            End Try
+        Next
+        Return result
+    End Function
+
+    Private Shared Sub RequireAdmin(what As String)
+        If Not Session.IsLoggedIn Then Throw New RevenueActionException("You are not logged in.")
+        If Not Session.IsAdmin Then
+            AppLog.Warn($"{Session.CurrentUser.Username} was refused: {what}; administrators only.")
+            Throw New RevenueActionException($"Only the administrator (owner) can {what}.")
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Flags a row as a likely duplicate. Staff: Pending rows only. Administrator: any row; an Approved row leaves
+    ''' the totals and becomes Pending again once unflagged. Links it to the earlier matching row when there is one.
     ''' </summary>
     Public Shared Sub FlagDuplicate(id As Integer, note As String)
         RunAction(id, "flagged",
             Sub(conn, tx, s)
                 If s.IsDeleted Then Throw New RevenueActionException($"{s.TransactionNo} was resolved (deleted) already.")
                 If s.IsDuplicate Then Throw New RevenueActionException($"{s.TransactionNo} is already flagged as a likely duplicate.")
+                If Not Session.IsAdmin AndAlso (s.IsVerified OrElse s.IsRejected) Then
+                    Throw New RevenueActionException(
+                        $"{s.TransactionNo} is {s.ApprovalText.ToLowerInvariant()}. Only the administrator (owner) can flag it as a duplicate; staff can flag Pending records only.")
+                End If
                 Dim match As Tuple(Of Integer, String) = FindEarlierMatch(conn, tx, s)
                 Dim text As String = If(note, "").Trim()
                 If text.Length = 0 Then
@@ -434,17 +505,18 @@ Public NotInheritable Class RevenueRepository
                 If text.Length > 255 Then text = text.Substring(0, 255)
                 Execute(conn, tx,
                         "UPDATE revenue_transactions SET is_duplicate = 1, duplicate_of_id = @of, duplicate_note = @note, " &
-                        "is_verified = 0, verified_by = NULL, verified_at = NULL WHERE id = @id",
+                        "is_verified = 0, verified_by = NULL, verified_at = NULL, " &
+                        "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL WHERE id = @id",
                         "@of", If(match Is Nothing, DBNull.Value, CObj(match.Item1)), "@note", text, "@id", s.Id)
                 AuditService.Log(conn, tx, AuditService.Actions.FlagDuplicate, Table, s.Id,
-                                 AuditService.Values("is_duplicate", False, "is_verified", s.IsVerified),
-                                 AuditService.Values("is_duplicate", True, "is_verified", False,
+                                 AuditService.Values("is_duplicate", False, "status", s.ApprovalText, "rejection_reason", If(s.IsRejected, s.RejectionReason, Nothing)),
+                                 AuditService.Values("is_duplicate", True, "status", RevenueRules.TextPending,
                                                      "duplicate_of", If(match Is Nothing, Nothing, match.Item2), "duplicate_note", text),
                                  $"Flagged {s.TransactionNo} as a likely duplicate: {text}")
             End Sub)
     End Sub
 
-    ''' <summary>Removes the duplicate flag (Admin and Staff). The row stays unverified until someone verifies it.</summary>
+    ''' <summary>Removes the duplicate flag (Admin and Staff). The row is Pending until the administrator approves it.</summary>
     Public Shared Sub UnflagDuplicate(id As Integer)
         RunAction(id, "unflagged",
             Sub(conn, tx, s)
@@ -456,7 +528,7 @@ Public NotInheritable Class RevenueRepository
                 AuditService.Log(conn, tx, AuditService.Actions.UnflagDuplicate, Table, s.Id,
                                  AuditService.Values("is_duplicate", True, "duplicate_note", s.DuplicateNote),
                                  AuditService.Values("is_duplicate", False),
-                                 $"Unflagged {s.TransactionNo}: not a duplicate. It still needs to be verified.")
+                                 $"Unflagged {s.TransactionNo}: not a duplicate. It is Pending: the administrator still has to approve it.")
             End Sub)
     End Sub
 
@@ -527,7 +599,7 @@ Public NotInheritable Class RevenueRepository
         Const sql As String =
             "SELECT r.id, r.transaction_no, r.invoice_no, r.amount_paid, r.payment_date, r.source_ref, " &
             "       COALESCE(r.payment_date, r.invoice_date) AS fact_date, r.is_verified, r.is_duplicate, r.is_deleted, " &
-            "       r.duplicate_of_id, COALESCE(r.duplicate_note, '') AS duplicate_note, " &
+            "       r.is_rejected, COALESCE(r.rejection_reason, '') AS rejection_reason, r.duplicate_of_id, COALESCE(r.duplicate_note, '') AS duplicate_note, " &
             "       fn_period_is_closed(COALESCE(r.payment_date, r.invoice_date)) AS is_closed, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
             "          AND COALESCE(r.payment_date, r.invoice_date) BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
@@ -545,6 +617,8 @@ Public NotInheritable Class RevenueRepository
                     .SourceRef = Convert.ToString(r("source_ref")),
                     .FactDate = Convert.ToDateTime(r("fact_date")).Date,
                     .IsVerified = Convert.ToBoolean(r("is_verified")),
+                    .IsRejected = Convert.ToBoolean(r("is_rejected")),
+                    .RejectionReason = Convert.ToString(r("rejection_reason")),
                     .IsDuplicate = Convert.ToBoolean(r("is_duplicate")),
                     .IsDeleted = Convert.ToBoolean(r("is_deleted")),
                     .DuplicateOfId = If(IsDBNull(r("duplicate_of_id")), CType(Nothing, Integer?), Convert.ToInt32(r("duplicate_of_id"))),
@@ -560,7 +634,7 @@ Public NotInheritable Class RevenueRepository
         If s.AmountPaid <= 0D OrElse Not s.PaymentDate.HasValue Then Return Nothing
         Const sql As String =
             "SELECT id, transaction_no FROM revenue_transactions " &
-            "WHERE invoice_no = @inv AND amount_paid = @amt AND payment_date = @d AND id < @id AND is_deleted = 0 " &
+            "WHERE invoice_no = @inv AND amount_paid = @amt AND payment_date = @d AND id < @id AND is_deleted = 0 AND is_rejected = 0 " &
             "ORDER BY is_duplicate, id LIMIT 1"
         Using cmd As New MySqlCommand(sql, conn, tx)
             cmd.Parameters.AddWithValue("@inv", s.InvoiceNo)

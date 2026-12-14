@@ -6,7 +6,7 @@ Imports MySql.Data.MySqlClient
 ''' End, and the basis (Cash; Accrual greyed out with the reason). Generate computes the statement off the UI thread
 ''' through FinancialService and saves it to report_history (RPT-…). The statement shows Revenue → Cost of Services →
 ''' Gross Profit → Operating Expenses → Net Income / Loss with % of revenue, a warning for what was left out
-''' (unverified, likely duplicates, draft journals) and a closed-period badge. Double-click a line for the
+''' (pending, likely duplicates, draft journals) and a closed-period badge. Double-click a line for the
 ''' transactions and journal lines behind it. Preview, Print, Export PDF / Excel go through ExportUi. View Report
 ''' History reopens a saved report exactly as saved; "Regenerate with current data" saves a new one linked to it.
 ''' The role is checked by the sidebar, frmMain, here, and FinancialService.
@@ -190,7 +190,7 @@ Public Class ucFinancialReports
             cardReport.Enabled = False
             btnHistory.Visible = False
         ElseIf NavContexts.Is(_context, NavContexts.GenerateReport) Then
-            ShowNotice(MessageKind.Info, "Choose the period and press Generate. Only verified transactions and posted journal entries are counted.")
+            ShowNotice(MessageKind.Info, "Choose the period and press Generate. Only approved transactions and posted journal entries are counted.")
         End If
         Dim order As Control() = {cardFilters, cardReport, btnHistory}
         For i As Integer = 0 To order.Length - 1
@@ -479,7 +479,7 @@ Public Class ucFinancialReports
         TextRenderer.DrawText(g, AppScreens.Title(AppScreen.Reports), UiTheme.FontGreeting,
                               New Rectangle(x - Dpi(2), y, textW, UiTheme.FontGreeting.Height), UiTheme.TextPrimary, OneLine)
         y += UiTheme.FontGreeting.Height + Dpi(4)
-        Dim sub_ As String = "Income Statement from verified transactions and posted journal entries only. Every report is saved."
+        Dim sub_ As String = "Income Statement from approved transactions and posted journal entries only. Every report is saved."
         If _busy Then sub_ &= "  ·  Working…"
         TextRenderer.DrawText(g, sub_, UiTheme.FontSmall, New Rectangle(x, y, textW, UiTheme.FontSmall.Height), UiTheme.TextMuted, OneLine)
     End Sub
@@ -822,14 +822,14 @@ Public Class ucFinancialReports
         cardReport.Invalidate()
     End Sub
 
-    ''' <summary>What to do about the left-out items: verify, post the drafts, or both.</summary>
+    ''' <summary>What to do about the left-out items: approve, post the drafts, or both.</summary>
     Private Shared Function ExcludedActionText(x As ExcludedSummary) As String
         Dim them As String = If(x.Total = 1, "it", "them")
         If x.DraftJournals = x.Total Then
             Return $"Post {If(x.Total = 1, "the draft", "the drafts")} and generate again to include {them}."
         End If
-        If x.DraftJournals = 0 Then Return $"Verify {them} and generate again to include {them}."
-        Return "Verify them (or post the drafts) and generate again to include them."
+        If x.DraftJournals = 0 Then Return $"Approve {them} and generate again to include {them}."
+        Return "Approve them (or post the drafts) and generate again to include them."
     End Function
 
     Private Sub SetBusy(value As Boolean)
@@ -936,7 +936,7 @@ Public Class ucFinancialReports
         End If
         If st.Excluded.Total > 0 Then t.FilterLines.Add("Not included: " & st.Excluded.WarningText())
         If st.ClosedPeriods.Count > 0 Then t.FilterLines.Add("Closed accounting periods in this range: " & String.Join(", ", st.ClosedPeriods))
-        t.Legend = "Only verified transactions and posted journal entries are counted. Amounts in parentheses are negative" &
+        t.Legend = "Only approved transactions and posted journal entries are counted. Amounts in parentheses are negative" &
                    If(st.IsLoss, " (this period is a net loss)", "") & "."
         Return t
     End Function

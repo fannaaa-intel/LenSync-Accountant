@@ -294,12 +294,12 @@ Public Class PeriodCloseCheck
         End Get
     End Property
 
-    ''' <summary>"3 unverified income records, 1 draft journal entry" or "".</summary>
+    ''' <summary>"3 pending income records, 1 draft journal entry" or "".</summary>
     Public Function Describe() As String
         Dim parts As New List(Of String)
-        If UnverifiedRevenue > 0 Then parts.Add(Formatters.Count(UnverifiedRevenue, "unverified income record", "unverified income records"))
-        If UnverifiedExpenses > 0 Then parts.Add(Formatters.Count(UnverifiedExpenses, "unverified expense", "unverified expenses"))
-        If UnverifiedPayments > 0 Then parts.Add(Formatters.Count(UnverifiedPayments, "unverified bill payment", "unverified bill payments"))
+        If UnverifiedRevenue > 0 Then parts.Add(Formatters.Count(UnverifiedRevenue, "pending income record", "pending income records"))
+        If UnverifiedExpenses > 0 Then parts.Add(Formatters.Count(UnverifiedExpenses, "pending expense", "pending expenses"))
+        If UnverifiedPayments > 0 Then parts.Add(Formatters.Count(UnverifiedPayments, "pending bill payment", "pending bill payments"))
         If DraftJournals > 0 Then parts.Add(Formatters.Count(DraftJournals, "draft journal entry", "draft journal entries"))
         Return String.Join(", ", parts)
     End Function

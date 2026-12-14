@@ -380,7 +380,8 @@ Expense Category Examples
 
 \- View Purchase Records – Shows the associated purchase transaction from the Inventory System.
 
-\- Verify Imported Transactions – Allows authorized staff to review imported expense records.
+\- Verify Imported Transactions – Allows ~~authorized staff~~ **the administrator** to review imported expense records.
+_(Client revision 4: only the administrator approves or rejects, for income, expenses and bill payments. See REVISION_4_DECISIONS.md S2.)_
 
 \- Flag Duplicate Transactions – Identifies potentially duplicated purchases.
 

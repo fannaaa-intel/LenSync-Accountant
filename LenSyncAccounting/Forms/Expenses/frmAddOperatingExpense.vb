@@ -2,12 +2,13 @@ Imports System.IO
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Add Operating Expense (Admin and Staff) and Edit (administrator, unverified operating expenses only).
+''' Add Operating Expense (Admin and Staff) and Edit (the administrator: any that isn't
+''' approved yet; staff: only one they added, while it is Pending or Rejected).
 ''' Fields from SPEC.md: Expense ID (EXP- number, assigned when saved), name, category, description, amount,
 ''' expense date, due date (optional), payment method, payment status, receipt / reference no. and a receipt
 ''' attachment (JPG, PNG or PDF up to 10 MB, copied into the attachments folder). Plus "Paid to" and the amount
 ''' paid for Partially Paid. Buttons: Cancel, Clear (Reset when editing), Save Expense.
-''' New expenses start unverified, like imports: they count in the totals once someone verifies them.
+''' New expenses start pending, like imports: they count in the totals once the administrator approves them.
 ''' Fixed-size modal; lists load and the save runs off the UI thread.
 ''' </summary>
 Public Class frmAddOperatingExpense
@@ -81,8 +82,8 @@ Public Class frmAddOperatingExpense
         lblHeaderSub.AutoSize = False
         lblHeaderSub.AutoEllipsis = True
         lblHeaderSub.Text = If(IsEdit,
-            "Only operating expenses that aren't verified yet can be edited. Old and new values go to the audit trail.",
-            "Rent, utilities, salaries and other costs that aren't in the Inventory System. It counts in the totals once verified.")
+            "Only operating expenses that aren't approved yet can be edited. Old and new values go to the audit trail.",
+            "Rent, utilities, salaries and other costs that aren't in the Inventory System. It counts in the totals once approved.")
 
         txtId.ReadOnly = True
         txtId.TabStop = False
@@ -334,8 +335,10 @@ Public Class frmAddOperatingExpense
             If IsEdit Then
                 If _original Is Nothing Then
                     _loadError = "This record no longer exists. Close this window and press F5."
-                ElseIf _original.EditBlockedReason() IsNot Nothing Then
-                    _loadError = _original.EditBlockedReason()
+                ElseIf Not Session.IsLoggedIn Then
+                    _loadError = "You are not logged in."
+                Else
+                    _loadError = _original.EditBlockedReason(Session.IsAdmin, Session.CurrentUser.Id)
                 End If
             End If
         Catch ex As MySqlException
@@ -392,6 +395,9 @@ Public Class frmAddOperatingExpense
         OnStatusChanged()
         UpdateReceiptButtons()
         HideNotice()
+        If d.IsRejected Then
+            ShowNotice(MessageKind.Warning, $"Rejected by {d.RejectedBy}: {d.RejectionReason} Correct it and save: it goes back to Pending.")
+        End If
         If d.LaterPayments > 0 Then
             ' Later payments exist: the payment fields stay as entered (payments are recorded / voided in the Payments tab).
             cboStatus.Enabled = False

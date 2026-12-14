@@ -13,7 +13,7 @@ Imports MySql.Data.MySqlClient
 '''   * flags likely duplicates: same invoice, amount and payment date as an earlier row, different source ref;
 '''   * stores empty package / reference / method values as NULL;
 '''   * each row and its audit_log "Import" row commit together; one summary audit row per Refresh.
-''' New rows start unverified: they reach the totals only after someone verifies them.
+''' New rows start pending: they reach the totals only after the administrator approves them.
 '''
 ''' Refresh from Inventory (Phase 5) works the same way on inventory_purchases → expense_transactions
 ''' (source 'Inventory'): skips known source refs, skips closed periods, creates missing suppliers, matches
@@ -257,7 +257,7 @@ Public NotInheritable Class IntegrationService
         If p.AmountPaid <= 0D OrElse Not p.PaymentDate.HasValue Then Return Nothing
         Const sql As String =
             "SELECT id, transaction_no FROM revenue_transactions " &
-            "WHERE invoice_no = @inv AND amount_paid = @amt AND payment_date = @d AND source_ref <> @ref AND is_deleted = 0 " &
+            "WHERE invoice_no = @inv AND amount_paid = @amt AND payment_date = @d AND source_ref <> @ref AND is_deleted = 0 AND is_rejected = 0 " &
             "ORDER BY is_duplicate, id LIMIT 1"
         Using cmd As New MySqlCommand(sql, conn, tx)
             cmd.Parameters.AddWithValue("@inv", p.InvoiceNo)
@@ -578,7 +578,7 @@ Public NotInheritable Class IntegrationService
         Const sql As String =
             "SELECT id, transaction_no FROM expense_transactions " &
             "WHERE source = @src AND supplier_name = @sup AND total_amount = @amt AND expense_date = @d " &
-            "  AND source_ref <> @ref AND is_deleted = 0 " &
+            "  AND source_ref <> @ref AND is_deleted = 0 AND is_rejected = 0 " &
             "ORDER BY is_duplicate, id LIMIT 1"
         Using cmd As New MySqlCommand(sql, conn, tx)
             cmd.Parameters.AddWithValue("@src", InventorySystem)

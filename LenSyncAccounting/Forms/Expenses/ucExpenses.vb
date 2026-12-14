@@ -6,12 +6,12 @@ Imports MySql.Data.MySqlClient
 ''' operating expenses entered here. Page (top to bottom): header (caption, title, subline; Add Operating
 ''' Expense, auto-sync indicator, Journal Entries (admin), Export menu (Export, Print), Close icon), a
 ''' notice bar, the summary row (one band with the seven figures, the Daily / Weekly / Monthly / Annual list
-''' beside it), then the records card: All / Inventory / Operating tabs with Details / Verify / More, one
+''' beside it), then the records card: All / Inventory / Operating tabs with Details / Approve / More, one
 ''' filter bar (search, dates, category, method, payment status, review), the grid and its counts.
-''' Actions: Details and Verify as buttons; Source (purchase record or receipt), History, Flag / Unflag for
+''' Actions: Details and Approve as buttons; Source (purchase record or receipt), History, Flag / Unflag for
 ''' everyone and Edit, Adjust, Delete for the administrator only (hidden for Staff AND re-checked by the
 ''' repository) in the More menu, which right-click on a row opens too.
-''' Totals follow ReportRules (verified + posted journal lines), so they match the dashboard; Unpaid uses
+''' Totals follow ReportRules (approved + posted journal lines), so they match the dashboard; Unpaid uses
 ''' v_supplier_payables like the dashboard's Payables tile. Loads off the UI thread.
 ''' </summary>
 Public Class ucExpenses
@@ -25,8 +25,8 @@ Public Class ucExpenses
 
     Private Shared ReadOnly PresetNames As String() =
         {"Today", "This week", "This month", "This year (fiscal)", "Last 30 days", "All dates", "Custom"}
-    Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance", "Payment to verify"}
-    Private Shared ReadOnly ReviewNames As String() = {"All reviews", "Unverified", "Verified", "Duplicates", "Deleted"}
+    Private Shared ReadOnly StatusNames As String() = {"All statuses", "Paid", "Partial", "Unpaid", "With balance", "Payment to approve", "Payment rejected"}
+    Private Shared ReadOnly ReviewNames As String() = {"All reviews", "Pending", "Approved", "Rejected", "Duplicates", "Deleted"}
     Private Shared ReadOnly SourceNames As String() = {"All expenses", "Inventory purchases", "Operating expenses"}
     Private Const AllCategories As String = "All categories"
     Private Const AllMethods As String = "All methods"
@@ -86,18 +86,20 @@ Public Class ucExpenses
     Private ReadOnly btnFilters As New FilterFacetsButton()
     Private ReadOnly chipsActive As New ActiveFilterChips()
     Private ReadOnly btnDetails As New RoundedButton()
-    Private ReadOnly btnVerify As New RoundedButton()
-    Private ReadOnly btnMore As New RoundedButton()      ' opens mnuActions without Details / Verify
+    Private ReadOnly btnApprove As New RoundedButton()     ' administrators only
+    Private ReadOnly btnReject As New RoundedButton()      ' administrators only
+    Private ReadOnly btnMore As New RoundedButton()      ' opens mnuActions without Details / Approve
     Private ReadOnly dgvExpenses As New ThemedGrid()
 
     ' Row actions: the More button and right-click on the grid.
     Private ReadOnly mnuActions As ContextMenuStrip = ThemedMenu.Create()
     Private mnuDetails As ToolStripMenuItem
-    Private mnuVerify As ToolStripMenuItem
+    Private mnuApprove As ToolStripMenuItem              ' administrators only
+    Private mnuReject As ToolStripMenuItem               ' administrators only
     Private mnuSource As ToolStripMenuItem
     Private mnuHistory As ToolStripMenuItem
     Private mnuFlag As ToolStripMenuItem
-    Private mnuEdit As ToolStripMenuItem                 ' administrators only
+    Private mnuEdit As ToolStripMenuItem                 ' staff: only their own Pending / Rejected expense
     Private mnuAdjust As ToolStripMenuItem               ' administrators only
     Private mnuCapitalise As ToolStripMenuItem           ' administrators only
     Private mnuPay As ToolStripMenuItem
@@ -270,13 +272,13 @@ Public Class ucExpenses
 
     Private Sub BuildSummary()
         bandSummary.AddSegment("Total Expenses", Icons.Expenses,
-                               "Verified expenses plus posted journal adjustments for the dates (same as the dashboard's Expenses)")
-        bandSummary.AddSegment("Paid", Icons.CheckList, "Verified, fully paid bills dated in the range (their full amount)")
-        bandSummary.AddSegment("Partially Paid", Icons.Document, "Verified, partly paid bills dated in the range (full amount; still owed in the detail)")
+                               "Approved expenses plus posted journal adjustments for the dates (same as the dashboard's Expenses)")
+        bandSummary.AddSegment("Paid", Icons.CheckList, "Approved, fully paid bills dated in the range (their full amount)")
+        bandSummary.AddSegment("Partially Paid", Icons.Document, "Approved, partly paid bills dated in the range (full amount; still owed in the detail)")
         bandSummary.AddSegment("Payables", Icons.Bell,
-                               "Everything still owed, any date, verified or not (same as the dashboard's Payables). Click to list the bills.",
+                               "Everything still owed, any date, approved or not (same as the dashboard's Payables). Click to list the bills.",
                                clickable:=True, highlight:=True)
-        bandSummary.AddSegment("Transactions", Icons.ArrowOut, "Verified expense transactions that add to the total, and the average expense per transaction")
+        bandSummary.AddSegment("Transactions", Icons.ArrowOut, "Approved expense transactions that add to the total, and the average expense per transaction")
         bandSummary.AddSegment("Top Category", Icons.Reports, "Category with the most expenses in the range (journal adjustments included)")
         bandSummary.SetAll("—", "Loading…")
         AddHandler bandSummary.SegmentClicked,
@@ -300,7 +302,7 @@ Public Class ucExpenses
         swSource.Items = SourceNames
         swSource.AccessibleName = "Source"
         tips.SetToolTip(swSource, "Inventory purchases come from the Inventory System (corrected with Adjust); " &
-                                  "operating expenses are entered here (Edit until verified, Adjust after)")
+                                  "operating expenses are entered here (Edit until approved, Adjust after)")
         AddHandler swSource.SelectedIndexChanged,
             Sub(s, e)
                 ApplySourceColumns()
@@ -348,7 +350,7 @@ Public Class ucExpenses
         cboReview.Items = ReviewNames
         cboReview.AccessibleName = "Review"
         cboReview.IconGlyph = Icons.Shield
-        tips.SetToolTip(cboReview, "Unverified and duplicate rows don't count in any total until they are verified")
+        tips.SetToolTip(cboReview, "Pending and duplicate rows don't count in any total until they are approved")
         For Each c In New RoundedDropDown() {cboCategory, cboMethod, cboStatus, cboReview}
             c.HighlightActive = True
             AddHandler c.SelectedIndexChanged, Sub(s, e) OnFilterChanged()
@@ -366,7 +368,7 @@ Public Class ucExpenses
         btnFilters.AddFacet("Category", cboCategory)
         btnFilters.AddFacet("Payment method", cboMethod)
         btnFilters.AddFacet("Payment status", cboStatus, "With balance = everything still owed (the Payables).")
-        btnFilters.AddFacet("Review", cboReview, "Unverified and likely-duplicate records don't count in any total until they are verified.")
+        btnFilters.AddFacet("Review", cboReview, "Pending and likely-duplicate records don't count in any total until they are approved.")
         btnFilters.ResetAction = AddressOf ResetFacets
         tips.SetToolTip(btnFilters, "Category, payment method, payment status and review")
         chipsActive.Bind(btnFilters)
@@ -379,14 +381,19 @@ Public Class ucExpenses
 
         SetupButton(btnDetails, "Details", RoundedButtonStyle.Secondary, "Full record (Enter or double-click)")
         btnDetails.IconGlyph = Icons.Document
-        SetupButton(btnVerify, "Verify", RoundedButtonStyle.Primary, "Verify the selected records so they count in the totals")
-        btnVerify.IconGlyph = Icons.CheckList
+        SetupButton(btnApprove, "Approve", RoundedButtonStyle.Primary, "Approve the selected records so they count in the totals")
+        btnApprove.IconGlyph = Icons.CheckList
+        SetupButton(btnReject, "Reject…", RoundedButtonStyle.Secondary, "Send the selected Pending records back with a reason; they don't count in any total")
+        btnReject.IconGlyph = Icons.Clear
+        btnApprove.Visible = _isAdmin
+        btnReject.Visible = _isAdmin
         SetupButton(btnMore, "More", RoundedButtonStyle.Secondary,
-                    "Source or receipt, history, flag as duplicate" & If(_isAdmin, ", edit, adjust, delete", "") & " (or right-click a row)")
+                    "Source or receipt, history, flag as duplicate" & If(_isAdmin, ", edit, adjust, delete", ", edit your own") & " (or right-click a row)")
         btnMore.IconGlyph = Icons.More
         btnMore.ShowChevron = True
         AddHandler btnDetails.Click, Sub(s, e) OpenDetails(ExpenseDetailsTab.Details)
-        AddHandler btnVerify.Click, Sub(s, e) VerifySelected()
+        AddHandler btnApprove.Click, Sub(s, e) ApproveSelected()
+        AddHandler btnReject.Click, Sub(s, e) RejectSelected()
         AddHandler btnMore.Click,
             Sub(s, e)
                 _menuFromGrid = False
@@ -395,16 +402,19 @@ Public Class ucExpenses
         BuildActionMenu()
 
         BuildGrid()
-        card.Controls.AddRange(New Control() {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvExpenses,
+        card.Controls.AddRange(New Control() {swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses,
                                               cboCategory, cboMethod, cboStatus, cboReview})
         pnlPage.Controls.Add(card)
     End Sub
 
 
-    ''' <summary>Every row action. The More button shows it without Details / Verify (they have buttons).</summary>
+    ''' <summary>Every row action. The More button shows it without Details / Approve (they have buttons).</summary>
     Private Sub BuildActionMenu()
         mnuDetails = ThemedMenu.AddItem(mnuActions, "Details", Icons.Document, Sub() OpenDetails(ExpenseDetailsTab.Details))
-        mnuVerify = ThemedMenu.AddItem(mnuActions, "Verify", Icons.CheckList, Sub() VerifySelected())
+        mnuApprove = ThemedMenu.AddItem(mnuActions, "Approve", Icons.CheckList, Sub() ApproveSelected())
+        mnuReject = ThemedMenu.AddItem(mnuActions, "Reject…", Icons.Clear, Sub() RejectSelected())
+        mnuApprove.Available = _isAdmin
+        mnuReject.Available = _isAdmin
         ThemedMenu.AddSeparator(mnuActions)
         mnuSource = ThemedMenu.AddItem(mnuActions, "Inventory record", Icons.Copy, Sub() OpenDetails(ExpenseDetailsTab.Source))
         mnuHistory = ThemedMenu.AddItem(mnuActions, "History", Icons.Journal, Sub() OpenDetails(ExpenseDetailsTab.History))
@@ -412,7 +422,7 @@ Public Class ucExpenses
         mnuPay = ThemedMenu.AddItem(mnuActions, "Record payment…", Icons.Wallet, Sub() RecordPaymentSelected())
         mnuPayments = ThemedMenu.AddItem(mnuActions, "Payments", Icons.CheckList, Sub() OpenDetails(ExpenseDetailsTab.Payments))
         mnuPay.ToolTipText = "Record a payment against this bill (partial payments are fine)"
-        mnuPayments.ToolTipText = "Every payment of this bill: verify or void them"
+        mnuPayments.ToolTipText = If(_isAdmin, "Every payment of this bill: approve, reject or void them", "Every payment of this bill and its status")
         ThemedMenu.AddSeparator(mnuActions)
         mnuFlag = ThemedMenu.AddItem(mnuActions, "Flag as duplicate…", Icons.Warning, Sub() FlagOrUnflagSelected())
         ThemedMenu.AddSeparator(mnuActions)
@@ -420,17 +430,18 @@ Public Class ucExpenses
         mnuAdjust = ThemedMenu.AddItem(mnuActions, "Adjust…", Icons.Journal, Sub() AdjustSelected())
         mnuCapitalise = ThemedMenu.AddItem(mnuActions, "Capitalise as fixed asset…", Icons.Camera, Sub() CapitaliseSelected())
         mnuDelete = ThemedMenu.AddItem(mnuActions, "Delete…", Icons.Clear, Sub() DeleteSelected(), danger:=True)
-        For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuCapitalise, mnuDelete}
+        For Each m In New ToolStripMenuItem() {mnuAdjust, mnuCapitalise, mnuDelete}
             m.Available = _isAdmin
         Next
-        mnuHistory.ToolTipText = "Who added, verified, flagged or adjusted it, and when"
+        mnuHistory.ToolTipText = "Who added, approved, flagged or adjusted it, and when"
         mnuDelete.ToolTipText = "Administrator: remove a record that isn't in the books (soft delete, with a reason)"
         mnuActions.ShowItemToolTips = True
         AddHandler mnuActions.Opening,
             Sub(s, e)
                 mnuDetails.Available = _menuFromGrid
-                mnuVerify.Available = _menuFromGrid
-                For Each m In New ToolStripMenuItem() {mnuEdit, mnuAdjust, mnuCapitalise, mnuDelete}
+                mnuApprove.Available = _menuFromGrid AndAlso _isAdmin
+                mnuReject.Available = _menuFromGrid AndAlso _isAdmin
+                For Each m In New ToolStripMenuItem() {mnuAdjust, mnuCapitalise, mnuDelete}
                     m.Available = _isAdmin
                 Next
                 ThemedMenu.TidySeparators(mnuActions)
@@ -533,7 +544,7 @@ Public Class ucExpenses
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inCard As Control() = {swSource, btnDetails, btnVerify, btnMore, barFilters, btnClear, chipsActive, dgvExpenses}
+        Dim inCard As Control() = {swSource, btnDetails, btnApprove, btnReject, btnMore, barFilters, btnClear, chipsActive, dgvExpenses}
         For i As Integer = 0 To inCard.Length - 1
             inCard(i).TabIndex = i
         Next
@@ -548,24 +559,34 @@ Public Class ucExpenses
         Dim c As String = _context
         _suppressFilterEvents = True
         If NavContexts.Is(c, NavContexts.ImportsToVerify) Then
-            cboReview.SelectedIndex = CInt(ExpenseReview.Unverified)
+            cboReview.SelectedIndex = CInt(ExpenseReview.Pending)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing unverified expenses from all dates. They don't count in any total yet: " &
-                                         "check them, select them and press Verify.")
+            ShowNotice(MessageKind.Info, "Showing Pending expenses from all dates. They don't count in any total yet. " &
+                                         If(_isAdmin, "Check them, select them and press Approve or Reject.", "The administrator checks and approves them."))
         ElseIf NavContexts.Is(c, NavContexts.LikelyDuplicates) Then
             cboReview.SelectedIndex = CInt(ExpenseReview.Duplicates)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing likely duplicates from all dates. Unflag a real purchase so it can be verified" &
+            ShowNotice(MessageKind.Info, "Showing likely duplicates from all dates. Unflag a real purchase so it can be approved" &
                                          If(_isAdmin, ", or Delete a confirmed duplicate.", "; the administrator deletes confirmed duplicates."))
         ElseIf NavContexts.Is(c, NavContexts.PayablesTile) OrElse NavContexts.Is(c, NavContexts.UnpaidSupplierBills) Then
             cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.WithBalance)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing every verified bill with something still owed, from all dates (the Payables amount).")
+            ShowNotice(MessageKind.Info, "Showing every approved bill with something still owed, from all dates (the Payables amount).")
         ElseIf NavContexts.Is(c, NavContexts.PaymentsToVerify) Then
             cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.PaymentToVerify)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
-            ShowNotice(MessageKind.Info, "Showing bills with a payment that isn't verified yet, from all dates. Open Payments (right-click), " &
-                                         "check each payment against its receipt and verify it.")
+            ShowNotice(MessageKind.Info, "Showing bills with a Pending payment, from all dates. " &
+                                         If(_isAdmin, "Open Payments (right-click), check each payment against its receipt and approve or reject it.",
+                                            "The administrator checks and approves them."))
+        ElseIf NavContexts.Is(c, NavContexts.MyRejectedExpenses) Then
+            cboReview.SelectedIndex = CInt(ExpenseReview.Rejected)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing rejected expenses from all dates. Open Details for the reason, then Edit your own expense to correct it: " &
+                                         "it goes back to Pending.")
+        ElseIf NavContexts.Is(c, NavContexts.MyRejectedPayments) Then
+            cboStatus.SelectedIndex = CInt(ExpenseStatusFilter.PaymentRejected)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing bills with a rejected payment, from all dates. Open Payments for the reason, then record the right payment.")
         ElseIf NavContexts.Is(c, NavContexts.ExpensesTile) Then
             Dim p As DashboardPeriod? = NavContexts.PeriodOf(c)
             If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)
@@ -684,13 +705,14 @@ Public Class ucExpenses
         Dim pad As Integer = Dpi(CardPad96)
         Dim inner As Integer = card.Width - pad * 2
 
-        ' Row 1: source tabs | n selected · Details · Verify · More
+        ' Row 1: source tabs | n selected · Details · Approve · More
         Dim rh As Integer = Dpi(ToolbarHeight96)
         Dim y As Integer = pad
         swSource.Bounds = New Rectangle(pad, y, Math.Max(swSource.PreferredWidth(), Dpi(440)), rh)
         Dim right As Integer = card.Width - pad
-        For Each b In New RoundedButton() {btnMore, btnVerify, btnDetails}
-            Dim bw As Integer = b.PreferredWidth(If(b Is btnVerify, "Verify (99)", Nothing))   ' Verify / Verify (12) keep one width
+        For Each b In New RoundedButton() {btnMore, btnReject, btnApprove, btnDetails}
+            If (b Is btnApprove OrElse b Is btnReject) AndAlso Not _isAdmin Then Continue For
+            Dim bw As Integer = b.PreferredWidth(If(b Is btnApprove, "Approve (99)", Nothing))   ' Approve / Approve (12) keep one width
             b.Bounds = New Rectangle(right - bw, y, bw, rh)
             right = b.Left - Dpi(8)
         Next
@@ -785,10 +807,12 @@ Public Class ucExpenses
         Dim rows As List(Of ExpenseRow) = _data.Rows
         If rows.Count = 0 Then Return "Showing 0 records, " & RangeText()
         Dim parts As New List(Of String) From {"Showing " & Formatters.Count(rows.Count, "record", "records") & ", " & RangeText()}
-        Dim unverified As Integer = rows.Where(Function(r) r.CanVerify).Count()
+        Dim unverified As Integer = rows.Where(Function(r) r.IsPending).Count()
         Dim dups As Integer = rows.Where(Function(r) r.IsDuplicate AndAlso Not r.IsDeleted).Count()
-        Dim owed As Decimal = rows.Where(Function(r) Not r.IsDeleted AndAlso Not r.IsDuplicate).Sum(Function(r) r.Balance)
-        If unverified > 0 Then parts.Add(unverified.ToString("#,##0", Formatters.Culture) & " unverified (not in totals)")
+        Dim owed As Decimal = rows.Where(Function(r) Not r.IsDeleted AndAlso Not r.IsDuplicate AndAlso Not r.IsRejected).Sum(Function(r) r.Balance)
+        If unverified > 0 Then parts.Add(unverified.ToString("#,##0", Formatters.Culture) & " pending (not in totals)")
+        Dim rejected As Integer = rows.Where(Function(r) r.IsRejected AndAlso Not r.IsDuplicate AndAlso Not r.IsDeleted).Count()
+        If rejected > 0 Then parts.Add(rejected.ToString("#,##0", Formatters.Culture) & " rejected")
         If dups > 0 Then parts.Add(Formatters.Count(dups, "likely duplicate", "likely duplicates"))
         If owed > 0D Then parts.Add(Formatters.Peso(owed) & " still owed on these")
         If _data.Truncated Then parts.Add($"only the newest {ExpenseRepository.RowLimit:#,##0} are listed: narrow the filters")
@@ -830,6 +854,8 @@ Public Class ucExpenses
         If r.IsDeleted Then
             e.CellStyle.ForeColor = UiTheme.TextDisabled
         ElseIf r.IsDuplicate Then
+            e.CellStyle.BackColor = UiTheme.RowDuplicate
+        ElseIf r.IsRejected Then
             e.CellStyle.BackColor = UiTheme.RowDuplicate
         ElseIf Not r.IsVerified Then
             e.CellStyle.BackColor = UiTheme.RowUnverified
@@ -983,9 +1009,9 @@ Public Class ucExpenses
             _customTo = _filter.ToExclusive.AddDays(-1)
         End If
 
-        bandSummary.SetValues(SegTotal, Formatters.Peso(s.TotalExpenses), "Verified", UiTheme.Success,
+        bandSummary.SetValues(SegTotal, Formatters.Peso(s.TotalExpenses), "Approved", UiTheme.Success,
                               If(s.JournalAdjustments <> 0D, "incl. " & Formatters.Peso(s.JournalAdjustments) & " adj.",
-                                 If(s.UnverifiedInRange > 0, s.UnverifiedInRange.ToString("#,##0", Formatters.Culture) & " to verify", RangeText())))
+                                 If(s.UnverifiedInRange > 0, s.UnverifiedInRange.ToString("#,##0", Formatters.Culture) & " pending", RangeText())))
         bandSummary.SetValues(SegPaid, Formatters.Peso(s.PaidAmount), Formatters.Count(s.PaidCount, "bill", "bills"), UiTheme.Success)
         ' Money first: when the segment is narrow only the first part of the caption shows.
         Dim partialBills As String = Formatters.Count(s.PartialCount, "bill", "bills")
@@ -1006,10 +1032,10 @@ Public Class ucExpenses
             bandSummary.SetValues(SegCategory, s.HighestCategory, Formatters.Peso(s.HighestCategoryAmount), UiTheme.Danger,
                                   "of " & s.CategoryCount.ToString("#,##0", Formatters.Culture))
         Else
-            bandSummary.SetValues(SegCategory, "—", "Nothing verified", UiTheme.TextMuted)
+            bandSummary.SetValues(SegCategory, "—", "Nothing approved", UiTheme.TextMuted)
         End If
 
-        stripTotals.SetItems(d.PeriodTotals, "Verified · " & If(cash, "cash basis", "accrual basis"))
+        stripTotals.SetItems(d.PeriodTotals, "Approved · " & If(cash, "cash basis", "accrual basis"))
         stripTotals.SelectedIndex = If(SelectedPreset <= ucRevenue.DatePreset.Year, CInt(SelectedPreset), -1)
         UpdateDateSegment()
 
@@ -1035,15 +1061,16 @@ Public Class ucExpenses
                             r.ExpenseDate, qty, If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), r.TotalAmount, r.MethodName,
                             r.StatusText, r.ReviewText)
             row.Tag = r
-            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid (verified) {Formatters.Peso(r.AmountPaid)}" &
-                                        If(r.PendingAmount > 0D, $" · to verify {Formatters.Peso(r.PendingAmount)}", "") &
+            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid (approved) {Formatters.Peso(r.AmountPaid)}" &
+                                        If(r.PendingAmount > 0D, $" · pending {Formatters.Peso(r.PendingAmount)}", "") &
                                         $" · still owed {Formatters.Peso(r.Balance)}" &
                                         If(r.DueDate.HasValue, " · due " & r.DueDate.Value.ToString("MMM d, yyyy", Formatters.Culture), "") &
-                                        If(r.IsVerified, "", " · status as recorded: the bill isn't verified yet") &
+                                        If(r.IsVerified, "", " · status as recorded: the bill isn't approved yet") &
                                         If(r.IsCapitalised, " · capitalised as " & r.AssetNo, "")
             If r.PostedAdjustments > 0 OrElse r.DraftAdjustments > 0 Then
                 row.Cells(12).ToolTipText = If(r.DraftAdjustments > 0, "An adjustment waits to be posted", "Adjusted by a posted journal entry")
             End If
+            If r.IsRejected Then row.Cells(12).ToolTipText = "Rejected: " & r.RejectionReason
             list.Add(row)
         Next
         dgvExpenses.Rows.AddRange(list.ToArray())
@@ -1226,7 +1253,7 @@ Public Class ucExpenses
         t.SetTotal("Total", counted.Sum(Function(r) r.TotalAmount))
         t.TotalsLabel = $"Total: {Formatters.Count(t.Rows.Count, "row", "rows")}" &
                         If(counted.Count < _data.Rows.Count, " (deleted rows left out)", "")
-        t.Legend = "Gold rows: unverified, not in any total yet.  Red-tinted rows: likely duplicate.  Grey text: deleted."
+        t.Legend = "Gold rows: pending, not in any total yet.  Red-tinted rows: likely duplicate or rejected.  Grey text: deleted."
 
         Dim f As ExpenseFilter = _filter
         t.FilterLines.Add(ExportService.PeriodLine(f.FromDate, f.ToExclusive, PresetNames(CInt(SelectedPreset))))
@@ -1243,16 +1270,16 @@ Public Class ucExpenses
         If _data.Truncated Then t.FilterLines.Add($"Only the newest {ExpenseRepository.RowLimit:#,##0} records are listed (as on screen): narrow the filters for the rest.")
 
         Dim s As ExpenseSummary = _data.Summary
-        t.AddSummary("Total Expenses (verified)", Formatters.Peso(s.TotalExpenses) &
+        t.AddSummary("Total Expenses (approved)", Formatters.Peso(s.TotalExpenses) &
                      If(s.JournalAdjustments <> 0D, " (incl. " & Formatters.Peso(s.JournalAdjustments) & " posted adjustments)", ""))
         t.AddSummary("Paid", Formatters.Peso(s.PaidAmount) & ", " & Formatters.Count(s.PaidCount, "bill", "bills"))
         t.AddSummary("Partially paid", Formatters.Peso(s.PartialAmount) & ", " & Formatters.Count(s.PartialCount, "bill", "bills") &
                      If(s.PartialOwed > 0D, ", " & Formatters.Peso(s.PartialOwed) & " owed", ""))
         t.AddSummary("Payables (all open bills, any date)", Formatters.Peso(s.Payables) & ", " & Formatters.Count(s.OpenBills, "open bill", "open bills") &
                      If(s.OverduePayables > 0D, ", " & Formatters.Peso(s.OverduePayables) & " overdue", ""))
-        t.AddSummary("Transactions (verified)", s.Transactions.ToString("#,##0", Formatters.Culture) & ", average " & Formatters.Peso(s.AveragePerTransaction))
+        t.AddSummary("Transactions (approved)", s.Transactions.ToString("#,##0", Formatters.Culture) & ", average " & Formatters.Peso(s.AveragePerTransaction))
         t.AddSummary("Top category", If(s.HighestCategory.Length > 0, s.HighestCategory & ", " & Formatters.Peso(s.HighestCategoryAmount), "—"))
-        t.AddSummary("To verify (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))
+        t.AddSummary("Pending (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))
         t.AddSummary("Basis", If(_data.AccountingMethod = AccountingMethod.Accrual, "Accrual", "Cash"))
         Return t
     End Function
@@ -1261,7 +1288,7 @@ Public Class ucExpenses
         Dim r As ExpenseRow = TryCast(row.Tag, ExpenseRow)
         If r Is Nothing Then Return ExportRowMark.None
         If r.IsDeleted Then Return ExportRowMark.Inactive
-        If r.IsDuplicate Then Return ExportRowMark.Duplicate
+        If r.IsDuplicate OrElse r.IsRejected Then Return ExportRowMark.Duplicate
         Return If(r.IsVerified, ExportRowMark.None, ExportRowMark.Unverified)
     End Function
 
@@ -1312,7 +1339,7 @@ Public Class ucExpenses
         Else
             Dim text As String = "Inventory sync: " & result.Summary & "."
             If result.Imported > 0 Then
-                text &= " New purchases are unverified: they count in the totals once someone verifies them."
+                text &= " New purchases are Pending: they count in the totals once the administrator approves them."
             Else
                 text &= " Nothing new to import."
             End If
@@ -1363,14 +1390,16 @@ Public Class ucExpenses
         mnuSource.ToolTipText = If(one IsNot Nothing AndAlso one.IsOperating, "The receipt attached to this operating expense",
                                    "The purchase record in the Inventory System")
         mnuHistory.Enabled = oneIdle
-        Dim verifiable As Integer = rows.Where(Function(r) r.CanVerify).Count()
-        btnVerify.Enabled = idle AndAlso verifiable > 0
-        btnVerify.Text = If(verifiable > 1, $"Verify ({verifiable})", "Verify")
-        mnuVerify.Enabled = btnVerify.Enabled
-        mnuVerify.Text = btnVerify.Text
+        Dim approvable As Integer = rows.Where(Function(r) r.CanApprove).Count()
+        btnApprove.Enabled = idle AndAlso _isAdmin AndAlso approvable > 0
+        btnApprove.Text = If(approvable > 1, $"Approve ({approvable})", "Approve")
+        mnuApprove.Enabled = btnApprove.Enabled
+        mnuApprove.Text = btnApprove.Text
+        btnReject.Enabled = idle AndAlso _isAdmin AndAlso rows.Any(Function(r) r.IsPending)
+        mnuReject.Enabled = btnReject.Enabled
         mnuFlag.Text = If(one IsNot Nothing AndAlso one.IsDuplicate, "Remove duplicate flag", "Flag as duplicate…")
-        mnuFlag.Enabled = oneIdle AndAlso Not one.IsDeleted
-        mnuEdit.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanEdit
+        mnuFlag.Enabled = oneIdle AndAlso Not one.IsDeleted AndAlso (one.IsDuplicate OrElse one.CanFlag(_isAdmin))
+        mnuEdit.Enabled = oneIdle AndAlso CanEditRow(one)
         mnuAdjust.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanAdjust
         mnuDelete.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanDelete
         mnuPay.Enabled = oneIdle AndAlso one.CanRecordPayment
@@ -1378,15 +1407,17 @@ Public Class ucExpenses
         mnuCapitalise.Enabled = oneIdle AndAlso _isAdmin AndAlso one.CanCapitalise
         mnuCapitalise.Text = If(one IsNot Nothing AndAlso one.IsCapitalised, "Capitalised as " & one.AssetNo, "Capitalise as fixed asset…")
         If one IsNot Nothing Then
-            mnuEdit.ToolTipText = If(one.CanEdit, "Change this operating expense (it isn't verified yet)",
-                                     If(one.IsOperating, "Verified records are corrected with Adjust", "Imported purchases are corrected with Adjust, never edited"))
+            mnuEdit.ToolTipText = If(CanEditRow(one), If(one.IsRejected, "Correct it and send it back for approval", "Change this operating expense (it isn't approved yet)"),
+                                     If(Not one.IsOperating, "Imported purchases are corrected with Adjust, never edited",
+                                        If(one.IsVerified, "Approved records are corrected with Adjust",
+                                           If(one.IsDuplicate, "Flagged as a duplicate: only the administrator can edit it", "You can edit only the expenses you added"))))
             mnuAdjust.ToolTipText = If(one.CanAdjust, "Correct the category or amount with a journal entry",
                                        If(one.DraftAdjustments > 0, "An adjustment already waits to be posted (Journal Entries)",
-                                          If(one.IsCapitalised, "Capitalised as a fixed asset: no longer an expense", "Only verified records can be adjusted")))
+                                          If(one.IsCapitalised, "Capitalised as a fixed asset: no longer an expense", "Only approved records can be adjusted")))
             mnuCapitalise.ToolTipText = If(one.CanCapitalise, "Turn this equipment purchase into a fixed asset depreciated monthly",
                                            If(one.IsCapitalised, "Already a fixed asset (Fixed Assets screen)",
                                               If(Not one.CategoryCanCapitalise, "Only categories that can be capitalised (such as Equipment)",
-                                                 "Only verified records can be capitalised")))
+                                                 "Only approved records can be capitalised")))
         End If
         btnMore.Enabled = oneIdle
         card.Invalidate()
@@ -1403,26 +1434,50 @@ Public Class ucExpenses
         If _busy OrElse IsDisposed Then Return
         Dim no As String = frmAddOperatingExpense.ShowAdd(FindForm())
         If no Is Nothing Then Return
-        ShowNotice(MessageKind.Success, $"Saved {no}. It is unverified: it counts in the totals once someone checks it and presses Verify.")
+        ShowNotice(MessageKind.Success, $"Saved {no}. It is Pending: it counts in the totals once the administrator approves it.")
         Reload()
     End Sub
 
-    Private Sub VerifySelected()
-        Dim rows As List(Of ExpenseRow) = SelectedRows().Where(Function(r) r.CanVerify).ToList()
+    Private Sub ApproveSelected()
+        If Not AdminOnly("approve") Then Return
+        Dim rows As List(Of ExpenseRow) = SelectedRows().Where(Function(r) r.CanApprove).ToList()
         If rows.Count = 0 Then Return
         Dim what As String = If(rows.Count = 1, rows(0).TransactionNo & " (" & Formatters.Peso(rows(0).TotalAmount) & ")",
                                 Formatters.Count(rows.Count, "record", "records") & " (" & Formatters.Peso(rows.Sum(Function(r) r.TotalAmount)) & ")")
-        If Not frmMessage.Confirm(FindForm(), "Verify expenses",
-                                  $"Verify {what}? Verified records count in the expense totals, the dashboard and Financial Reports. " &
-                                  "Check them against the receipt or the Inventory System first.", "Verify", "Cancel") Then Return
+        If Not frmMessage.Confirm(FindForm(), "Approve expenses",
+                                  $"Approve {what}? Approved records count in the expense totals, the dashboard and Financial Reports. " &
+                                  "Check them against the receipt or the Inventory System first.", "Approve", "Cancel") Then Return
         Dim ids As List(Of Integer) = rows.Select(Function(r) r.Id).ToList()
-        RunAction("Verify expenses",
+        RunAction("Approve expenses",
             Function()
-                Dim res As ExpenseActionResult = ExpenseRepository.Verify(ids)
+                Dim res As ExpenseActionResult = ExpenseRepository.Approve(ids)
                 If res.Done.Count = 0 Then Throw New ExpenseActionException(String.Join(Environment.NewLine, res.Refused))
-                Dim text As String = "Verified " & String.Join(", ", res.Done.Take(5)) &
+                Dim text As String = "Approved " & String.Join(", ", res.Done.Take(5)) &
                                      If(res.Done.Count > 5, $" and {res.Done.Count - 5} more", "") & ": they now count in the totals."
-                If res.Refused.Count > 0 Then Return Tuple.Create(MessageKind.Warning, text & " Not verified: " & String.Join(" ", res.Refused))
+                If res.Refused.Count > 0 Then Return Tuple.Create(MessageKind.Warning, text & " Not approved: " & String.Join(" ", res.Refused))
+                Return Tuple.Create(MessageKind.Success, text)
+            End Function)
+    End Sub
+
+    ''' <summary>Reject (administrator): asks for the reason once, for every selected Pending record.</summary>
+    Private Sub RejectSelected()
+        If Not AdminOnly("reject") Then Return
+        Dim rows As List(Of ExpenseRow) = SelectedRows().Where(Function(r) r.IsPending).ToList()
+        If rows.Count = 0 Then Return
+        Dim what As String = If(rows.Count = 1, rows(0).TransactionNo, Formatters.Count(rows.Count, "record", "records")) &
+                             " (" & Formatters.Peso(rows.Sum(Function(r) r.TotalAmount)) & ")"
+        Dim reason As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & If(rows.Count = 1, rows(0).TransactionNo, "Reject"), "Reject",
+                                                 $"{what} will not count in any total. Whoever added an operating expense sees your reason, corrects it, and it comes back as Pending.",
+                                                 "Reason", "e.g. No receipt attached", "Reject", required:=True, destructive:=True)
+        If reason Is Nothing Then Return
+        Dim ids As List(Of Integer) = rows.Select(Function(r) r.Id).ToList()
+        RunAction("Reject expenses",
+            Function()
+                Dim res As ExpenseActionResult = ExpenseRepository.Reject(ids, reason)
+                If res.Done.Count = 0 Then Throw New ExpenseActionException(String.Join(Environment.NewLine, res.Refused))
+                Dim text As String = "Rejected " & String.Join(", ", res.Done.Take(5)) &
+                                     If(res.Done.Count > 5, $" and {res.Done.Count - 5} more", "") & " (see Review: Rejected)."
+                If res.Refused.Count > 0 Then Return Tuple.Create(MessageKind.Warning, text & " Not rejected: " & String.Join(" ", res.Refused))
                 Return Tuple.Create(MessageKind.Success, text)
             End Function)
     End Sub
@@ -1432,18 +1487,18 @@ Public Class ucExpenses
         If r Is Nothing OrElse r.IsDeleted Then Return
         If r.IsDuplicate Then
             If Not frmMessage.Confirm(FindForm(), "Unflag duplicate",
-                                      $"Remove the duplicate flag from {r.TransactionNo}? It stays unverified until someone verifies it.",
+                                      $"Remove the duplicate flag from {r.TransactionNo}? It stays Pending until the administrator approves it.",
                                       "Unflag", "Cancel") Then Return
             Dim id As Integer = r.Id
             RunAction("Unflag duplicate",
                 Function()
                     ExpenseRepository.UnflagDuplicate(id)
-                    Return Tuple.Create(MessageKind.Success, $"Unflagged {r.TransactionNo}. Verify it if it is a real expense.")
+                    Return Tuple.Create(MessageKind.Success, $"Unflagged {r.TransactionNo}. The administrator can approve it if it is a real expense.")
                 End Function)
         Else
             Dim note As String = frmTextPrompt.Ask(FindForm(), "Expenses · " & r.TransactionNo, "Flag as likely duplicate",
                                                    $"{r.TransactionNo} ({r.ExpenseName}, {Formatters.Peso(r.TotalAmount)}) leaves the totals until " &
-                                                   "it is unflagged and verified, or the administrator deletes it.",
+                                                   "it is unflagged and approved, or the administrator deletes it.",
                                                    "Note", "e.g. Same purchase recorded twice in Inventory", "Flag")
             If note Is Nothing Then Return
             Dim id As Integer = r.Id
@@ -1461,18 +1516,26 @@ Public Class ucExpenses
         Return False
     End Function
 
+    Private Shared Function CanEditRow(r As ExpenseRow) As Boolean
+        Return Session.IsLoggedIn AndAlso r.CanEditBy(Session.IsAdmin, Session.CurrentUser.Id)
+    End Function
+
     Private Sub EditSelected()
-        If Not AdminOnly("edit") Then Return
         Dim r As ExpenseRow = SingleSelected()
         If r Is Nothing Then Return
+        If r.CanEdit AndAlso Not CanEditRow(r) Then
+            frmMessage.ShowInfo(FindForm(), "Edit", If(r.IsDuplicate, ExpenseRules.DuplicateNotEditable, ExpenseRules.NotYourExpense))
+            Return
+        End If
         If Not r.CanEdit Then
             frmMessage.ShowInfo(FindForm(), "Edit", If(r.IsOperating,
-                $"{r.TransactionNo} is verified (or deleted), so it can't be edited. Correct a verified record with Adjust.",
-                $"{r.TransactionNo} was imported from the Inventory System, so it is never edited here. Correct it with Adjust once it is verified."))
+                $"{r.TransactionNo} is approved (or deleted), so it can't be edited. Correct an approved record with Adjust.",
+                $"{r.TransactionNo} was imported from the Inventory System, so it is never edited here. Correct it with Adjust once it is approved."))
             Return
         End If
         If frmAddOperatingExpense.ShowEdit(FindForm(), r.Id) Then
-            ShowNotice(MessageKind.Success, $"Saved the changes to {r.TransactionNo}. Old and new values are in its History.")
+            ShowNotice(MessageKind.Success, $"Saved the changes to {r.TransactionNo}. " &
+                                            If(r.IsRejected, "It is Pending again: the administrator checks it next.", "Old and new values are in its History."))
             Reload()
         End If
     End Sub
@@ -1493,7 +1556,7 @@ Public Class ucExpenses
         If r Is Nothing OrElse Not r.CanRecordPayment Then Return
         Dim no As String = frmRecordPayment.ShowFor(FindForm(), r.Id)
         If no Is Nothing Then Return
-        ShowNotice(MessageKind.Success, $"Recorded {no} against {r.TransactionNo}. It counts as paid once someone verifies it (Payments).")
+        ShowNotice(MessageKind.Success, $"Recorded {no} against {r.TransactionNo}. It counts as paid once the administrator approves it (Payments).")
         Reload()
     End Sub
 

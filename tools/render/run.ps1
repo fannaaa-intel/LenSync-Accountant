@@ -105,6 +105,8 @@ $jobs = @(
     @('admin_1366_assets_export',    'admin',  1366, 697,  'assets:menu'),
     @('staff_1366_assets_refused',   'staff1', 1366, 697,  'screen:FixedAssets'),
     @('staff_1920_assets_refused',   'staff1', 1920, 1001, 'screen:FixedAssets'),
+    @('admin_1366_expenses_rejected', 'admin',  1366, 697,  'expenses:ctx=MyRejectedExpenses'),
+    @('staff_1366_expenses_rejected', 'staff1', 1366, 697,  'expenses:ctx=MyRejectedExpenses'),
     @('admin_1366_expenses_payverify','admin', 1366, 697,  'expenses:ctx=PaymentsToVerify'),
     @('admin_dlg_payment',           'admin',  1366, 697,  'payment:EXP-000036'),
     @('admin_1920_dlg_payment',      'admin',  1920, 1001, 'payment:EXP-000036'),

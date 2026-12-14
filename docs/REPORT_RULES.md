@@ -4,6 +4,12 @@ These rules decide what counts in **every** money total LenSync shows: the Finan
 Statement, the dashboard tiles and charts, and the Income / Expense summary cards. They are written
 here first and the code is built to them. If code and this file disagree, the code is wrong.
 
+
+> **Approval words (Phase 11.1).** Every income record, expense and bill payment is **Pending**, **Approved** or
+> **Rejected**. Approved is stored as `is_verified = 1`, Rejected as `is_rejected = 1` (with `rejected_by`, `rejected_at`,
+> `rejection_reason`), Pending is neither. Only the **administrator** approves and rejects. Only Approved records count.
+> *Posted* is used for journal entries only.
+
 ## 1. One calculation, used everywhere
 
 - `Services/FinancialService.vb` is the only place that computes Revenue, Cost of Services,
@@ -25,33 +31,35 @@ here first and the code is built to them. If code and this file disagree, the co
 
 Never counted:
 
-- **Unverified** transactions (imported or typed in but not checked yet).
+- **Pending** transactions (imported or typed in but not approved yet).
+- **Rejected** transactions and payments (sent back by the administrator). They are already decided, so the warning bar
+  below doesn't list them; a rejected income record isn't part of receivables either, like a likely duplicate.
 - **Likely duplicates** (`is_duplicate = 1`) until someone unflags them.
 - **Soft-deleted** rows (`is_deleted = 1`).
 - **Draft** and **Void** journal entries.
 - Lines on Asset / Liability / Equity accounts (they are the balancing side of an adjustment, not
   income or expense).
-- **Unverified or voided payments**, and payments of an unverified, deleted or duplicate bill.
+- **Pending, rejected or voided payments**, and payments of a Pending, Rejected, deleted or duplicate bill.
 - **Capitalised expenses** (turned into fixed assets, §4a): on neither basis. Their cost reaches the
   P&L only as posted Depreciation Expense.
 
-Not counted but **shown**: the report's warning bar counts the unverified transactions and
+Not counted but **shown**: the report's warning bar counts the Pending transactions and
 payments, likely duplicates and draft journal entries dated inside the period, with a link that lists
 them. For expenses the item is the payment (dated `payment_date`): a payment counts as excluded when it
-or its bill is unverified, or the bill is flagged as a duplicate.
+or its bill is Pending, or the bill is flagged as a duplicate.
 
 ### Payments against bills (Phase 7.5)
 
 Every bill (`expense_transactions`) can have several payments (`expense_payments`): partial payments are
 normal. Paid, balance and payment status are **computed, never typed** (view `v_expense_balances`):
 
-- **paid** = sum of the bill's verified, non-voided payments;
+- **paid** = sum of the bill's approved, non-voided payments;
 - **balance** = total − paid; **status** = Paid (nothing left), Partially Paid, or Unpaid;
-- `pending_amount` = unverified payments, shown as "to verify"; the grid shows the status as recorded
-  (`recorded_status`, verified + pending) until the bill itself is verified;
-- **Payables** (`v_supplier_payables`, the dashboard tile, Expenses "With balance") = verified bills, not
-  deleted or duplicate, with balance > 0. Before Phase 7.5 unverified bills were included too; now only
-  verified things count, like everywhere else.
+- `pending_amount` = Pending payments, shown as "Pending" (rejected ones are left out); the grid shows the status as recorded
+  (`recorded_status`, approved + pending) until the bill itself is approved;
+- **Payables** (`v_supplier_payables`, the dashboard tile, Expenses "With balance") = approved bills, not
+  deleted or duplicate, with balance > 0. Before Phase 7.5 Pending bills were included too; now only
+  approved things count, like everywhere else.
 
 Where payments come from:
 
@@ -60,7 +68,7 @@ Where payments come from:
   with the same skip / duplicate rules as the bill. Later payments are **recorded in LenSync** (Inventory
   only tells us what was paid when the purchase was entered).
 - **Operating expenses:** the amount paid typed in Add Operating Expense becomes the first payment
-  (`source = 'LenSync'`, dated the expense date). Editing an unverified expense replaces it (old payment
+  (`source = 'LenSync'`, dated the expense date). Editing a Pending or Rejected expense replaces it (old payment
   voided with "Replaced by edit", new one recorded); once later payments exist, Edit can't change the
   payment fields.
 - **Record payment** (Expenses: right-click a bill, or the Payments tab): Admin and Staff. Amount > 0 and
@@ -68,10 +76,11 @@ Where payments come from:
   future, method required, reference required for methods that need one. Not on deleted or duplicate
   bills.
 
-Rules: a new payment is **unverified** and counts only once verified (Admin and Staff). Verifying a bill
-also verifies the payment that came with it. **Void** is administrator only, with a reason; a payment is
+Rules: a new payment is **Pending** and counts only once the administrator approves it. Approving a bill
+also approves the payment that came with it. A **rejected** payment is final: it stays as a record, frees the bill's
+balance, and the right payment is recorded instead. **Void** is administrator only, with a reason; a payment is
 never edited or deleted (database triggers refuse both). Payments dated in a closed period can't be
-recorded, verified or voided. Every step writes `audit_log` (table `expense_payments`), and the bill's
+recorded, approved, rejected or voided. Every step writes `audit_log` (table `expense_payments`), and the bill's
 History shows its payments' rows.
 
 ### Reversals
@@ -89,10 +98,10 @@ posted, dated the day it is made). Both are Posted, so both count, each on its o
 `studio_settings.accounting_method` says Cash or Accrual. The report prints the basis it used.
 
 **Cash basis** (supported): revenue = payments received in the period (`amount_paid` on
-`payment_date`); expenses = **verified payments made in the period** (each payment's `amount` on its
+`payment_date`); expenses = **approved payments made in the period** (each payment's `amount` on its
 `payment_date`, Phase 7.5). A bill bought in October and paid in December counts in December.
 
-**Accrual for expenses** exists in `ReportRules.ExpenseFactsSql(Accrual)`: each verified, not capitalised
+**Accrual for expenses** exists in `ReportRules.ExpenseFactsSql(Accrual)`: each approved, not capitalised
 bill's `total_amount` on its `expense_date`, paid or not. It is used by tests to compare the bases; the
 statement does not offer it because revenue can't be done on accrual yet:
 
@@ -103,8 +112,8 @@ data LenSync has:
    carries the invoice number, date and total. An invoice billed in the period with no payment yet
    reaches LenSync only if Billing happens to send a zero-payment row. Nothing guarantees it, so
    "billed in the period" would be understated by an unknown amount.
-2. **Verification is per payment, revenue would be per invoice.** If one payment of an invoice is
-   verified and another is not, there is no correct answer to "does this invoice count?".
+2. **Approval is per payment, revenue would be per invoice.** If one payment of an invoice is
+   approved and another is not, there is no correct answer to "does this invoice count?".
 3. **No cancellations or credit notes.** A cancelled or reduced invoice cannot be recorded, so
    accrual revenue would keep amounts the studio will never earn.
 4. **One invoice total, several possible services.** `invoice_total` is per invoice, so billed
@@ -120,7 +129,7 @@ What the app does about it:
 - `ReportRules.FactsSql(Accrual)` (the whole statement) throws `NotSupportedException`;
   `FinancialService.AccrualAvailable = False`.
 - To add accrual later: an `invoices` feed from Billing (one row per invoice with status and
-  total, plus credit notes) and verification per invoice. The expense side is ready
+  total, plus credit notes) and approval per invoice. The expense side is ready
   (`ExpenseFactsSql(Accrual)`). Then add accrual revenue facts and drop the restriction in
   `FinancialService.Basis`.
 
@@ -163,9 +172,9 @@ A camera is not an expense in the month it is bought; it is used for years.
 
 - **Capitalisation threshold:** `studio_settings.capitalisation_threshold` (default ₱10,000). Categories
   marked `can_capitalise` (Equipment in the seed) can be capitalised.
-- **Capitalise** (administrator, Expenses: right-click the bill): the expense must be verified, not
+- **Capitalise** (administrator, Expenses: right-click the bill): the expense must be approved, not
   deleted or a duplicate, in a category that can be capitalised, at least the threshold, never adjusted,
-  not capitalised already, and neither its date nor a verified payment in a closed period. It becomes a
+  not capitalised already, and neither its date nor an approved payment in a closed period. It becomes a
   `fixed_assets` row (FA-000001…): name, category, cost = the bill's total, salvage value, useful life in
   months, depreciation start (first of a month, default the month after purchase), accounts
   1500 Equipment / 1510 Accumulated Depreciation / 6095 Depreciation Expense.

@@ -25,9 +25,9 @@ The backup cases need XAMPP's `mysqldump.exe` / `mysql.exe` (`C:\xampp\mysql\bin
 
 ## What changed in the database (migration 004)
 
-`database/migrations/004_settings_periods_backup.sql` (also in `schema.sql`). Apply it to a database created
+`database/migrations/2026-12-08/004_settings_periods_backup.sql` (also in `schema.sql`). Apply it to a database created
 before Phase 9 (after 001–003):
-`C:\xampp\mysql\bin\mysql.exe -uroot lensync_accounting_db < database\migrations\004_settings_periods_backup.sql`
+`C:\xampp\mysql\bin\mysql.exe -uroot lensync_accounting_db < database\migrations\2026-12-08\004_settings_periods_backup.sql`
 
 - **`accounting_periods`**: `reopened_by`, `reopened_at`, `reopen_reason` (FK to users; a check constraint
   keeps the three together). Reopening a closed period is administrator-only with a reason and an audit row.

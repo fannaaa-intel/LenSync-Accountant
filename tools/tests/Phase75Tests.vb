@@ -142,8 +142,11 @@ Module Phase75Tests
         Check("…payables and this month's expenses don't change yet", PayablesView() = payablesBefore AndAlso Statement(thisMonth).OperatingExpenses = cashBefore)
         Check("…the dashboard counts it as a payment to verify", Dash().Attention.UnverifiedPayments >= 1)
         LogIn(staff)
-        Dim vr As ExpenseActionResult = ExpenseRepository.VerifyPayments({payId})
-        Check("staff can verify a payment", vr.Done.Count = 1, String.Join(" ", vr.Refused))
+        msg = ExpectRefused(Sub() ExpenseRepository.ApprovePayments({payId}))
+        Check("staff can't approve a payment", msg IsNot Nothing AndAlso msg.Contains("administrator"), msg)
+        LogIn(admin)
+        Dim vr As ExpenseActionResult = ExpenseRepository.ApprovePayments({payId})
+        Check("the administrator approves it", vr.Done.Count = 1, String.Join(" ", vr.Refused))
         LogIn(admin)
         Dim afterVerify As ExpenseDetail = ExpenseRepository.GetDetail(elecId)
         Dim stNow As IncomeStatement = Statement(thisMonth)
@@ -153,7 +156,7 @@ Module Phase75Tests
               stNow.OperatingExpenses = cashBefore + 1000D, $"{cashBefore:#,##0.00} → {stNow.OperatingExpenses:#,##0.00}")
         Check("…the dashboard's Expenses for this month = the report", Dash().Current.Expenses = stNow.CostOfServices + stNow.OperatingExpenses)
         Check("…payables still = independent SQL", PayablesView() = PayablesSql())
-        Check("verifying it again is refused", ExpenseRepository.VerifyPayments({payId}).Refused.Count = 1)
+        Check("verifying it again is refused", ExpenseRepository.ApprovePayments({payId}).Refused.Count = 1)
 
         LogIn(staff)
         msg = ExpectRefused(Sub() ExpenseRepository.VoidPayment(payId, "staff tries"))
@@ -175,7 +178,7 @@ Module Phase75Tests
               $"VALUES ('PAY-T-OVER', {elecId}, CURDATE(), {(afterVoid.OpenAmount + 1D).ToString(Globalization.CultureInfo.InvariantCulture)}, 'LenSync')"))
         Check("audit_log has Record Payment, Verify and Void rows for the payment", Scalar(Of Integer)(
               $"SELECT COUNT(DISTINCT action) FROM audit_log WHERE table_name = 'expense_payments' AND record_id = {payId} " &
-              "AND action IN ('Record Payment', 'Verify', 'Void')") = 3)
+              "AND action IN ('Record Payment', 'Approve', 'Void')") = 3)
         Check("…and they show in the bill's history", ExpenseRepository.GetHistory(elecId).Any(Function(h) h.Description.Contains(payNo)))
 
         ' Closed periods: close last month for a moment.
@@ -244,7 +247,7 @@ Module Phase75Tests
         Dim imp2 As InventoryImportResult = IntegrationService.RefreshFromInventory()
         Check("refreshing again skips it: still one payment", imp2.Imported = 0 AndAlso
               Scalar(Of Integer)($"SELECT COUNT(*) FROM expense_payments WHERE expense_transaction_id = {strobeId}") = 1)
-        Dim vs As ExpenseActionResult = ExpenseRepository.Verify({strobeId})
+        Dim vs As ExpenseActionResult = ExpenseRepository.Approve({strobeId})
         Dim strobe As ExpenseDetail = ExpenseRepository.GetDetail(strobeId)
         Check("verifying the bill verifies the payment that came with it: Partially Paid, balance 10,000.00",
               vs.Done.Count = 1 AndAlso strobe.PaymentStatus = "Partially Paid" AndAlso strobe.Balance = 10000D AndAlso strobe.PendingAmount = 0D)
@@ -287,7 +290,7 @@ Module Phase75Tests
         Check("an equipment purchase below ₱10,000 can't be capitalised", FixedAssetRepository.GetCandidate(small).Problem.Contains("threshold"),
               FixedAssetRepository.GetCandidate(small).Problem)
         Check("an operating expense (category can't be capitalised) can't", FixedAssetRepository.GetCandidate(elecId).Problem.Contains("can't be capitalised"))
-        Check("an unverified expense can't", FixedAssetRepository.GetCandidate(added.Item1).Problem.Contains("isn't verified"))
+        Check("an unverified expense can't", FixedAssetRepository.GetCandidate(added.Item1).Problem.Contains("isn't approved"))
         LogIn(staff)
         msg = ExpectRefused(Sub() FixedAssetRepository.Capitalise(New CapitaliseInput With {.ExpenseId = strobeId}))
         Check("staff can't capitalise", msg IsNot Nothing AndAlso msg.Contains("administrator"), msg)
@@ -314,7 +317,7 @@ Module Phase75Tests
               $"{cashBeforeCap:#,##0.00} → {afterCap:#,##0.00}")
         Check("…payables don't change (the studio still owes 10,000.00)", PayablesView() = payablesBeforeCap)
         Dim pay2 As String = ExpenseRepository.RecordPayment(Pay(strobeId, today, 4000D, cash))
-        ExpenseRepository.VerifyPayments({Scalar(Of Integer)($"SELECT id FROM expense_payments WHERE payment_no = '{pay2}'")})
+        ExpenseRepository.ApprovePayments({Scalar(Of Integer)($"SELECT id FROM expense_payments WHERE payment_no = '{pay2}'")})
         Check("a later payment on it reduces payables by 4,000.00 but adds nothing to expenses",
               PayablesView() = payablesBeforeCap - 4000D AndAlso Statement(thisMonth).OperatingExpenses + Statement(thisMonth).CostOfServices = afterCap)
         Check("capitalising twice is refused", FixedAssetRepository.GetCandidate(strobeId).Problem.Contains(faNo))
@@ -412,7 +415,7 @@ Module Phase75Tests
               att2.UnpaidSupplierBills = openBills AndAlso att2.PayableBalance = PayablesSql())
         Check("payments to verify = independent SQL", att2.UnverifiedPayments = Scalar(Of Integer)(
               "SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id " &
-              "WHERE p.is_voided = 0 AND p.is_verified = 0 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND (e.is_verified = 1 OR p.is_initial = 0)"))
+              "WHERE p.is_voided = 0 AND p.is_verified = 0 AND p.is_rejected = 0 AND e.is_deleted = 0 AND e.is_duplicate = 0 AND e.is_rejected = 0 AND (e.is_verified = 1 OR p.is_initial = 0)"))
     End Sub
 
 #Region "Helpers"

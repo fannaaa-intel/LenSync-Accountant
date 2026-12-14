@@ -1,5 +1,5 @@
 # Phase 4, 5, 6, 7, 7.5, 8, 9 + Accounting goals tests: for each suite (Phase4Tests.vb … Phase9Tests.vb, GoalsTests.vb) rebuilds the TEST database from
-# database\schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
+# the newest database\full_install folder's schema.sql + seed.sql (database name swapped) and runs the suite against it; at the end rebuilds
 # it again so it is left in the seeded state (-Keep skips that). -Only Phase5Tests runs one suite.
 # Phases 6 and 7 write their sample .xlsx / .pdf / print-preview files to tools\samples (git-ignored).
 # Phase 9 also creates and drops lensync_accounting_restore_test (restore check). The dev database
@@ -10,7 +10,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\tests\run.ps1 [-Database name] [-Only suite] [-NoBuild] [-Keep]
 param(
     [string]$Database = 'lensync_accounting_test',
-    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'Phase9Tests', 'GoalsTests', 'Phase10Tests'),
+    [string[]]$Only = @('Phase4Tests', 'Phase5Tests', 'Phase6Tests', 'Phase7Tests', 'Phase75Tests', 'Phase8Tests', 'Phase9Tests', 'GoalsTests', 'Phase10Tests', 'Phase11Tests'),
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -31,12 +31,17 @@ if ($Database -notmatch '_test$') { throw "The tests change data: use a *_test d
 # Suites whose seed is loaded as if it were run at this moment (session clock pinned).
 $PinnedSeed = @{ 'Phase10Tests' = '2026-12-08 09:00:00' }
 
+# schema.sql + seed.sql live in the newest date folder (yyyy-MM-dd) of database\full_install (see database\README.md).
+$install = Get-ChildItem (Join-Path $repo 'database\full_install') -Directory |
+    Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' } | Sort-Object Name | Select-Object -Last 1
+if (-not $install) { throw 'no date folder found in database\full_install' }
+
 function Reset-TestDatabase([string]$Pin) {
     $tmp = Join-Path $bin 'sql'
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $utf8 = New-Object Text.UTF8Encoding $false
     foreach ($f in 'schema.sql', 'seed.sql') {
-        $text = [IO.File]::ReadAllText((Join-Path $repo "database\$f"), $utf8) -replace 'lensync_accounting_db', $Database
+        $text = [IO.File]::ReadAllText((Join-Path $install.FullName $f), $utf8) -replace 'lensync_accounting_db', $Database
         if ($Pin -and $f -eq 'seed.sql') { $text = "SET timestamp = UNIX_TIMESTAMP('$Pin');`n" + $text }
         [IO.File]::WriteAllText((Join-Path $tmp $f), $text, $utf8)
         & $mysql -uroot --default-character-set=utf8mb4 -e ("source " + (Join-Path $tmp $f).Replace('\', '/'))

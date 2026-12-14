@@ -88,7 +88,7 @@ Public Class ucSettingsAccounting
         AddHandler dgvRevenue.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then EditCategory(CategoryKind.Revenue, Selected(dgvRevenue))
         AddHandler dgvExpense.CellDoubleClick, Sub(s, e) If e.RowIndex >= 0 Then EditCategory(CategoryKind.Expense, Selected(dgvExpense))
 
-        Dim periods As SettingsCard = AddCard("Accounting periods", "A closed period is read-only: nothing dated in it can be added, changed, verified or posted.")
+        Dim periods As SettingsCard = AddCard("Accounting periods", "A closed period is read-only: nothing dated in it can be added, changed, approved or posted.")
         SetupGrid(dgvPeriods, "No accounting periods yet: add the first month.")
         dgvPeriods.AddColumn("name", "Period", 18, 130)
         dgvPeriods.AddColumn("dates", "Dates", 18, 130)
@@ -380,7 +380,7 @@ Public Class ucSettingsAccounting
             Notify(ntcPeriods, MessageKind.Error, failure)
             Return
         End If
-        Dim message As String = $"After closing, nothing dated {Formatters.DateRange(p.StartDate, p.EndDate)} can be added, changed, verified or posted."
+        Dim message As String = $"After closing, nothing dated {Formatters.DateRange(p.StartDate, p.EndDate)} can be added, changed, approved or posted."
         If check.HasOpenItems Then message &= $" Still open in this period: {check.Describe()}. They stay out of the reports once it is closed."
         Dim note As String = frmTextPrompt.Ask(FindForm(), "Settings · Accounting", $"Close {p.Name}?", message, "Note", "e.g. Reviewed with the owner", "Close period")
         If note Is Nothing Then Return

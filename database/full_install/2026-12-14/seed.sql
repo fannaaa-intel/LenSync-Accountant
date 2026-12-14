@@ -8,10 +8,11 @@
 --   * Billing / Inventory staging rows for the last ~92 days (stand-ins for the other systems).
 --   * Everything older than 2 days already imported into revenue_transactions /
 --     expense_transactions (as if Refresh had run); the last 2 days are left for Refresh to import.
---   * Imports and operating expenses older than 21 days, or from the last 3-6 days, are verified
---     (so "This month" has verified totals even early in the month); the ones in between wait
---     for verification.
+--   * Imports and operating expenses older than 21 days, or from the last 3-6 days, are Approved
+--     (so "This month" has approved totals even early in the month); the ones in between are Pending,
+--     waiting for the administrator.
 --   * One likely-duplicate payment and one likely-duplicate purchase, already flagged.
+--   * One Rejected expense (entered by staff1 without a receipt), so the rejection reason can be seen.
 --   * Monthly operating expenses (rent, utilities, salaries...) entered by hand.
 --   * JE-000001 Posted (reclassification) and JE-000002 Draft (awaiting posting).
 --   * Bill payments (Phase 7.5): every amount paid is a payment row; the Electric cooperative bill of last
@@ -585,6 +586,20 @@ SET e.is_duplicate = 1,
     e.duplicate_of_id = o.id,
     e.duplicate_note = CONCAT('Same supplier, amount and date as ', o.transaction_no),
     e.is_verified = 0, e.verified_by = NULL, e.verified_at = NULL;
+
+-- Rejected (Phase 11.1): staff1 typed it without a receipt; the administrator sent it back with a reason.
+INSERT INTO expense_transactions
+    (transaction_no, source, expense_name, description, supplier_name, expense_category_id, expense_date,
+     quantity, unit_price, total_amount, is_rejected, rejected_by, rejected_at, rejection_reason, created_by, created_at)
+SELECT CONCAT('EXP-', LPAD((SELECT COUNT(*) FROM expense_transactions x) + 1, 6, '0')), 'Operating', 'Prop flowers and ribbons',
+       'Studio backdrop props', 'Local flower shop', ec.id, CURDATE() - INTERVAL 1 DAY, 1, 380.00, 380.00,
+       1, @admin, NOW(), 'No receipt attached. Attach the receipt and save it again.', @staff1, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '16:30:00')
+FROM expense_categories ec WHERE ec.name = 'Other Operating Expenses';
+SET @exp_rejected = LAST_INSERT_ID();
+INSERT INTO audit_log (user_id, username, action, table_name, record_id, old_values, new_values, description, machine_name)
+VALUES (@admin, 'admin', 'Reject', 'expense_transactions', @exp_rejected, '{"status":"Pending"}',
+        '{"status":"Rejected","rejection_reason":"No receipt attached. Attach the receipt and save it again."}',
+        'Rejected: No receipt attached. Attach the receipt and save it again.', 'OWNER-LAPTOP');
 
 -- -----------------------------------------------------------------------------------------------------
 -- 11b. Payments recorded later in LenSync (Record payment), both verified

@@ -1,7 +1,7 @@
 Imports MySql.Data.MySqlClient
 
 ''' <summary>
-''' Expense Adjustment (administrator): corrects a verified expense's category and/or amount WITHOUT changing
+''' Expense Adjustment (administrator): corrects an approved expense's category and/or amount WITHOUT changing
 ''' the record. It creates a Draft journal entry with balanced lines (ledger accounts) and an
 ''' expense_adjustments row; the totals change only when an administrator posts the entry in Journal Entries.
 ''' The preview shows the exact lines that will be written (the repository builds them with the same plan).
@@ -246,7 +246,7 @@ Public Class frmExpenseAdjustment
             If _state Is Nothing Then
                 _loadError = "This record no longer exists. Close this window and press F5."
             ElseIf _state.IsDeleted OrElse _state.IsDuplicate OrElse Not _state.IsVerified Then
-                _loadError = $"{_state.TransactionNo} isn't in the books (it is {ExpenseRules.ReviewText(_state.IsVerified, _state.IsDuplicate, _state.IsDeleted).ToLowerInvariant()}), so there is nothing to adjust."
+                _loadError = $"{_state.TransactionNo} isn't in the books (it is {ExpenseRules.ReviewText(_state.IsVerified, _state.IsRejected, _state.IsDuplicate, _state.IsDeleted).ToLowerInvariant()}), so there is nothing to adjust."
             ElseIf _state.DraftAdjustments > 0 Then
                 _loadError = $"{_state.TransactionNo} already has an adjustment waiting to be posted. Post or void it in Journal Entries first."
             End If
