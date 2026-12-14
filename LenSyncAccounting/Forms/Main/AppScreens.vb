@@ -148,7 +148,7 @@ Public NotInheritable Class AppScreens
             Case AppScreen.Users
                 Return "Approve sign-ups, add and edit users, unlock accounts, reset passwords and view activity."
             Case AppScreen.Settings
-                Return "Studio details and logo, accounting method, categories, email, backup and restore."
+                Return "Studio details and logo, categories, accounting periods, email, backup and restore."
             Case AppScreen.MyAccount
                 Return "Update your own profile and change your password."
             Case Else

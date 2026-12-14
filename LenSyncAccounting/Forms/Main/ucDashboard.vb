@@ -313,10 +313,10 @@ Public Class ucDashboard
     ''' <summary>Text, screen and context of each list that has something waiting; Receivables when nothing is.</summary>
     Public Shared Function PendingLists(a As AttentionCounts) As List(Of Tuple(Of String, AppScreen, String))
         Dim list As New List(Of Tuple(Of String, AppScreen, String))
-        If a.UnverifiedRevenue > 0 Then list.Add(Tuple.Create($"Income ({a.UnverifiedRevenue})", AppScreen.Income, NavContexts.ImportsToVerify))
-        If a.UnverifiedExpenses > 0 Then list.Add(Tuple.Create($"Expenses ({a.UnverifiedExpenses})", AppScreen.Expenses, NavContexts.ImportsToVerify))
-        If a.UnverifiedPayments > 0 Then list.Add(Tuple.Create($"Bill payments ({a.UnverifiedPayments})", AppScreen.Expenses, NavContexts.PaymentsToVerify))
-        If list.Count = 0 Then list.Add(Tuple.Create("Income", AppScreen.Income, NavContexts.ImportsToVerify))
+        If a.UnverifiedRevenue > 0 Then list.Add(Tuple.Create($"Receivables: income ({a.UnverifiedRevenue})", AppScreen.Income, NavContexts.ImportsToVerify))
+        If a.UnverifiedExpenses > 0 Then list.Add(Tuple.Create($"Payables: expenses ({a.UnverifiedExpenses})", AppScreen.Expenses, NavContexts.ImportsToVerify))
+        If a.UnverifiedPayments > 0 Then list.Add(Tuple.Create($"Payables: bill payments ({a.UnverifiedPayments})", AppScreen.Expenses, NavContexts.PaymentsToVerify))
+        If list.Count = 0 Then list.Add(Tuple.Create("Receivables", AppScreen.Income, NavContexts.ImportsToVerify))
         Return list
     End Function
 

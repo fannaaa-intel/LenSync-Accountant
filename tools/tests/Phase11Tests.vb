@@ -203,6 +203,11 @@ Module Phase11Tests
             Tuple.Create("five years", today.AddYears(-5), today),
             Tuple.Create("a period with nothing", New Date(2001, 1, 1), New Date(2001, 1, 31))}
 
+        Section("11.9 No Cash / Accrual choice on Financial Reports (7)")
+        Using reportScreen As New ucFinancialReports()
+            Check("no switch to pick a basis", Not AllControls(reportScreen).OfType(Of SegmentedSwitch)().Any(Function(x) x.Items.Contains("Accrual")))
+        End Using
+
         Section("11.6 Totals equal the Income Statement, the dashboard's calculation and hand-written SQL")
         For Each r In ranges
             CompareReports(r.Item1, r.Item2, r.Item3)
@@ -450,6 +455,7 @@ Module Phase11Tests
                 row.PerformClick()
                 Dim menu As ContextMenuStrip = CType(Member(d, "menuPending"), ContextMenuStrip)
                 Check("…several kinds: it asks which list", links.Count = 0 AndAlso menu.Items.Count = ucDashboard.PendingLists(a).Count AndAlso menu.Items.Count > 1)
+                Check("…and the menu uses the screen names Receivables and Payables", menu.Items.Cast(Of ToolStripItem)().All(Function(i) i.Text.StartsWith("Receivables") OrElse i.Text.StartsWith("Payables")))
                 menu.Items(1).PerformClick()
                 Check("…and opens that one, filtered", links.Last().Item1 = AppScreen.Expenses AndAlso links.Last().Item2 = NavContexts.ImportsToVerify)
                 menu.Close()

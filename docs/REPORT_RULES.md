@@ -130,10 +130,10 @@ data LenSync has:
 What the app does about it:
 
 - `FinancialService.Basis(settings)` always returns **Cash**. If the setting says Accrual, every
-  screen (dashboard, Income, Expenses, Financial Reports) still uses cash and says so, so the
+  screen (dashboard, Receivables, Payables, Financial Reports) still uses cash and says so, so the
   numbers never disagree between screens.
-- On Financial Reports the **Accrual** option is greyed out with the note *"Accrual basis isn't
-  available yet: Billing sends payments, not a complete list of invoices."*
+- Financial Reports has no Cash / Accrual choice (removed in Phase 11.9, revision 4 item 7); a note under the
+  filters says the report is on the cash basis.
 - `ReportRules.FactsSql(Accrual)` (the whole statement) throws `NotSupportedException`;
   `FinancialService.AccrualAvailable = False`.
 - To add accrual later: an `invoices` feed from Billing (one row per invoice with status and

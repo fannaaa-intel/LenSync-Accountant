@@ -3,8 +3,8 @@
 ''' <summary>
 ''' Main window (maximized shell), opened by frmLogin after a successful log-in: a slim 88 px navy icon
 ''' sidebar and a content panel that shows one screen (UserControl) at a time.
-''' Sidebar by role (CLAUDE.md): Admin = Dashboard, Income, Expenses, Reports, Users, Settings, Logout;
-''' Staff = Dashboard, Income, Expenses, My Account, Logout. Admin-only screens are hidden for Staff AND
+''' Sidebar by role (CLAUDE.md): Admin = Dashboard, Receivables, Payables, Reports, Users, Settings, Logout;
+''' Staff = Dashboard, Receivables, Payables, My Account, Logout. Admin-only screens are hidden for Staff AND
 ''' re-checked against Session when they open. There is no automatic logout (removed in Phase 11.2).
 ''' </summary>
 Public Class frmMain

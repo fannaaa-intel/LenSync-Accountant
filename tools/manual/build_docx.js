@@ -108,13 +108,14 @@ function tableBlock(lines, indentDxa = 0) {
   const weight = header.map((h, i) => {
     const lens = [h, ...body.map(r => r[i] || "")].map(s => s.replace(/[*`]/g, "").replace(/!\[[^\]]*\]\([^)]*\)/, "x".repeat(30)).length);
     const avg = lens.reduce((a, b) => a + b, 0) / lens.length;
-    return Math.max(8, Math.min(60, Math.max(avg, h.length)));
+    return Math.max(11, Math.min(60, Math.max(avg, h.length)));
   });
   const total = weight.reduce((a, b) => a + b, 0);
   const cols = weight.map(w => Math.floor(width * w / total));
   cols[n - 1] += width - cols.reduce((a, b) => a + b, 0);
 
-  const cell = (text, i, isHead, shaded) => {
+  // A short table stays on one page.
+  const cell = (text, i, isHead, shaded, keepNext) => {
     let children;
     const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(text);
     if (img) {
@@ -124,7 +125,7 @@ function tableBlock(lines, indentDxa = 0) {
         transformation: { width: w, height: Math.round(data.h * w / data.w) },
         altText: { title: img[1], description: img[1], name: path.basename(img[2]) } })] })];
     } else {
-      children = [new Paragraph({ alignment: aligns[i], spacing: { before: 0, after: 0, line: 264 },
+      children = [new Paragraph({ keepNext, alignment: aligns[i], spacing: { before: 0, after: 0, line: 264 },
         children: runs(text, isHead ? { bold: true, color: WHITE, size: 19 } : { size: 19 }) })];
     }
     return new TableCell({
@@ -143,8 +144,8 @@ function tableBlock(lines, indentDxa = 0) {
     indent: indentDxa ? { size: indentDxa, type: WidthType.DXA } : undefined,
     borders,
     rows: [
-      new TableRow({ tableHeader: true, cantSplit: true, children: header.map((h, i) => cell(h, i, true, false)) }),
-      ...body.map((r, k) => new TableRow({ cantSplit: true, children: header.map((_, i) => cell(r[i] || "", i, false, k % 2 === 1)) })),
+      new TableRow({ tableHeader: true, cantSplit: true, children: header.map((h, i) => cell(h, i, true, false, body.length <= 5)) }),
+      ...body.map((r, k) => new TableRow({ cantSplit: true, children: header.map((_, i) => cell(r[i] || "", i, false, k % 2 === 1, body.length <= 5 && k < body.length - 1)) })),
     ],
   });
 }
@@ -324,7 +325,7 @@ function conventions() {
     tableBlock(rows),
     new Paragraph({ spacing: { after: 120 }, children: [] }),
     callout("boxes like this one warn about steps that replace or remove data."),
-    para("The pictures show LenSync with its example data (section 1.3) on a 1366 × 768 screen. Your studio's name, logo and records appear in their place."),
+    para("The pictures show LenSync with its example data (section 1.3), mostly on a 1366 × 768 screen. Your studio's name, logo and records appear in their place."),
   ];
 }
 

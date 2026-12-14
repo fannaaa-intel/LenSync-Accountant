@@ -20,6 +20,11 @@ Second pass: Phase 10 (2026-12-08), see the box below.
 > - No accounting rule changed in Phase 10; its code fixes are display only (error and "Not loaded" texts, the
 >   login footer's `&`, the Audit Trail grid's column widths).
 
+> **Phase 11.9 re-run (2026-12-14, client revision 4): all 11 goals still PASS** (GoalsTests 31 of 31; every suite in
+> docs/TESTS_PHASE11.md). Since revision 4 "verified" is called **Approved**, only the administrator approves, rejected
+> records count nowhere, and the Income and Expenses screens are called Receivables and Payables. The text below keeps the
+> words used at the time.
+
 **Data:** the test database `lensync_accounting_test`, rebuilt from `schema.sql` + `seed.sql` on 2026-12-07.
 Seed dates are relative to the day it is loaded, so on another day the IDs and amounts below shift.
 `tools/tests/GoalsTests.vb` works them out again and prints them on every run.

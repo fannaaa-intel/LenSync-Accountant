@@ -14,8 +14,8 @@ can use that part of LenSync.
 2. [Logging in, and a forgotten password](#2-logging-in-and-a-forgotten-password)
 3. [Finding your way around](#3-finding-your-way-around)
 4. [Dashboard](#4-dashboard)
-5. [Income](#5-income)
-6. [Expenses](#6-expenses)
+5. [Receivables](#5-receivables)
+6. [Payables](#6-payables)
 7. [Financial Reports](#7-financial-reports)
 8. [User Management](#8-user-management)
 9. [Settings](#9-settings)
@@ -54,7 +54,7 @@ newest date:
 3. Do the same with `seed.sql`.
 
 > Running these files again **replaces everything** in the database with the starting data. Don't run
-> them again once the studio is using LenSync; use a backup instead (section 9.6).
+> them again once the studio is using LenSync; use a backup instead (section 9.7).
 
 ### 1.3 What the example data contains
 
@@ -79,7 +79,7 @@ records, dated up to the day you created the database:
   came from your Billing and Inventory Systems. The last two days' worth are left waiting, so you can see
   LenSync bring them in.
 - **Monthly running costs**: rent, utilities, salaries and others, some paid and some still owed.
-- **Examples of every situation**: payments still to verify, a likely duplicate payment and purchase, two
+- **Examples of every situation**: payments still to approve, a rejected expense, a likely duplicate payment and purchase, two
   journal entries (one posted, one waiting), bill payments made later, a camera recorded as equipment and
   depreciated, and four monthly accounting periods (the oldest one already closed).
 - **User examples**: a week of log-in history and a sign-up waiting for approval.
@@ -106,8 +106,7 @@ Inventory Systems and to start from a clean database.
 ![The login screen](manual/images/login.png)
 
 1. Type your **username** and **password**, and click **Log in**.
-2. Turn on **Remember me** to have your username filled in next time.
-3. Too many wrong passwords lock the account for a while; the owner can unlock it in User Management.
+2. Too many wrong passwords lock the account for a while; the owner can unlock it in User Management.
 
 **New staff member?** Click **Create an account**, fill in the form and wait: the owner has to approve the
 account in User Management before you can log in.
@@ -133,8 +132,8 @@ The **navy bar on the left** (the sidebar) takes you to each screen:
 | Button | Administrator | Staff |
 |---|:-:|:-:|
 | Dashboard | ✓ | ✓ |
-| Income | ✓ | ✓ |
-| Expenses | ✓ | ✓ |
+| Receivables | ✓ | ✓ |
+| Payables | ✓ | ✓ |
 | Reports | ✓ | — |
 | Users | ✓ | — |
 | Settings | ✓ | — |
@@ -144,93 +143,157 @@ The **navy bar on the left** (the sidebar) takes you to each screen:
 Staff don't see Reports, Users or Settings. If a staff member reaches one of them some other way, LenSync
 says *"Administrators only"* and stays on the dashboard.
 
-At the bottom of the sidebar are your studio's logo and your initials. LenSync logs you out by itself after
-a period without use (Settings > User & Access).
+> LenSync doesn't log you out by itself. On a shared computer, click **Logout** when you leave: whatever is
+> entered next is saved under the name that is logged in.
 
 Every list can be **exported** to Excel or PDF, or printed, with the **Export** button. Staff can export
-Income and Expenses; the other exports are for the owner.
+Receivables and Payables; the other exports are for the owner.
+
+If you typed something in a form and then click **Cancel** or close it, LenSync asks *"Are you sure you want to
+cancel?"* so nothing is lost by accident.
+
+### 3.1 Pending, Approved, Rejected
+
+Every payment, expense and bill payment has one of these statuses. Only the **owner** can approve or reject.
+Staff can see the status and, for a rejected record, the reason.
+
+| Status | What it means | Counts in totals? |
+|---|---|:-:|
+| **Pending** | Waiting for the owner to check it. Every new record starts here. | No |
+| **Approved** | The owner checked it against the receipt or bank record. | **Yes** |
+| **Rejected** | The owner sent it back, with a reason. | No |
 
 ---
 
 ## 4. Dashboard
 
-*Administrator and Staff.*
+*Administrator and Staff. Each has their own dashboard.*
 
-![The dashboard](manual/images/dashboard.png)
+The dashboard is the first screen after you log in. **Search** (at the top) finds any transaction by number,
+invoice, customer or supplier.
 
-The dashboard is the first screen after you log in. It shows how the studio is doing for the period you
-choose at the top: **Today, This week, This month or This year**.
+### 4.1 The owner's dashboard
+
+![The owner's dashboard](manual/images/dashboard.png)
+
+It shows how the studio is doing for the period you choose at the top: **Today, Week, Month** or **Year**.
 
 - **Net Income** (the big navy tile): income minus expenses for the period, compared with the same days of
   the previous period, and a small chart of earlier periods.
 - **Total Revenue** and **Total Expenses**: click a tile to open the records behind it.
 - **Receivables**: money customers still owe on their invoices. **Payables**: money the studio still owes
-  suppliers and for bills; overdue amounts are shown separately.
-- **Needs attention**: payments and expenses waiting to be verified, likely duplicates, unpaid supplier bills
-  and (for the owner) journal entries to post and depreciation to record. Click a line to go straight there.
-- **Top services**, the **income and expense trend**, and the **latest transactions**.
-- **Search** (at the top): find any transaction by number, invoice, customer or supplier.
+  suppliers and for bills. Overdue amounts are shown separately on both.
+- **Needs attention**: receivables and payables due, records waiting for approval, likely duplicates,
+  journal entries to post and depreciation to record. Click a line to go straight there.
+- **Revenue vs Expenses**: the last six months. Click the chart to open the detailed report for the period
+  you chose (section 7.2).
+- **Top 3 services** and the **latest transactions**.
 
-Only **verified** records count in the totals. Records waiting for verification are listed but marked.
+Only **approved** records count in the totals.
+
+### 4.2 The staff dashboard
+
+![The staff dashboard](manual/images/dashboard_staff.png)
+
+It is about **today** and about **your own** work:
+
+- **Revenue Today** and **Expenses Today**: the approved total, with the amount still pending under it.
+- **Pending transactions**: everything waiting for the owner. **My expenses waiting for approval**: only
+  the ones you entered.
+- **My recent transactions**: the expenses you added and the payments you recorded, with their status. Click a
+  row to open it.
+- **Revenue vs Expenses** and **Top 3 services**, for today.
+- **Notifications**: what the owner approved or rejected. Click a rejected one to correct it.
 
 ---
 
-## 5. Income
+## 5. Receivables
 
-*Administrator and Staff.*
+*Administrator and Staff. Only the owner can approve, reject or resolve a duplicate.*
 
-![Income Monitoring](manual/images/income.png)
+Receivables is about the money customers pay and still owe. It comes from your **Billing System**: each customer
+payment there becomes an income record in LenSync.
 
-Income comes from your **Billing System**: each customer payment there becomes an income record in LenSync.
+The screen has three tabs:
+
+- **Outstanding** (opens first): one row per invoice that isn't fully paid, with its due date, what is still owed
+  and how many days it is overdue. The ones due soonest are at the top.
+- **All transactions**: every payment, with all filters.
+- **Breakdowns**: income by service, package and payment method.
+
+![Receivables: what customers still owe](manual/images/receivables.png)
 
 ### 5.1 Bring in new payments
 
-LenSync checks the Billing System by itself when you open Income (the label at the top says *Syncing with
-Billing…*, then *Updated*). New payments are added; payments already brought in are skipped, and a payment
-that looks like one already recorded (same invoice, amount and date) is marked as a **likely duplicate**.
+LenSync checks the Billing System by itself when you open Receivables (the label at the top says *Syncing with
+Billing…*, then *Updated*). New payments are added as **Pending**; payments already brought in are skipped, and
+a payment that looks like one already recorded (same invoice, amount and date) is marked as a
+**likely duplicate**.
 
-### 5.2 Verify payments
+### 5.2 Credit terms and due dates
 
-A payment only counts in totals and reports once someone has checked it against the receipt or bank record.
+**Credit terms** are the days a customer has to pay. They are shown as **n/30**: pay within 30 days. n/0 means
+due on receipt.
 
-1. Choose the payments to check (the **Review** filter shows the ones waiting).
-2. Click **Verify**.
+- **Due date = invoice date + credit terms.** An invoice of November 1 with n/30 is due on December 1.
+- The terms come from the Billing System. If it sends none, LenSync uses the default in **Settings > General**
+  (30 days).
+- An invoice is *overdue* from the day after its due date.
 
-### 5.3 Look things up
+Terms only decide due dates and overdue amounts. They never change the totals in a report.
+
+### 5.3 Approve or reject payments (owner)
+
+A payment only counts in totals and reports once the owner has approved it.
+
+1. Open the **All transactions** tab and choose the payments to check (the **Review** filter shows the Pending ones).
+2. Compare them with the receipts or bank record.
+3. Click **Approve**. If something is wrong, click **Reject…** and type the reason. A rejected payment doesn't
+   count anywhere; the owner can still approve it later.
+
+### 5.4 Look things up
+
+![Receivables: all transactions](manual/images/receivables_all.png)
 
 - Choose the dates at the top (This month, This year, a custom range…), and narrow the list with the
   filters (service, payment method, review status) or the search box.
-- **Details** (or double-click) opens a payment: its invoice, every payment made on that invoice, and its
-  history (who brought it in, who verified it).
-- The tiles above the list show the period's income, payments received, what customers still owe and the
-  average per transaction; the charts break income down by service, package and payment method.
+- **Details** (or double-click) opens a payment: its invoice, credit terms and due date, every payment made on
+  that invoice, and its history (who brought it in, who approved or rejected it).
 
-### 5.4 Likely duplicates
+### 5.5 Likely duplicates
 
 A payment marked as a likely duplicate doesn't count anywhere. Open it with **Details** and compare it with the
 original it points to:
 
-- Not a duplicate after all: select it, click **More > Unflag**, then verify it.
-- Really the same payment: the **owner** clicks **More > Resolve** and gives a reason. It is kept in the history
-  but never counts.
-- You spot a duplicate LenSync missed: **More > Flag** and write a short note.
+- Not a duplicate after all: select it and click **More > Remove duplicate flag**. It is Pending again, and the owner can
+  approve it.
+- Really the same payment: the **owner** clicks **More > Resolve duplicate…** and gives a reason. It is kept in
+  the history but never counts.
+- You spot a duplicate LenSync missed: **More > Flag as duplicate…** and write a short note. Staff can do this
+  for Pending payments only.
 
-### 5.5 Export
+### 5.6 Export
 
 **Export** saves the list as Excel or PDF, or prints it, with the studio's name and logo at the top.
 
 ---
 
-## 6. Expenses
+## 6. Payables
 
-*Administrator and Staff. Only the owner can edit, delete or adjust an expense, or void a payment.*
+*Administrator and Staff. Only the owner can approve, reject, delete or adjust an expense, or void a payment.*
 
-![Expense Monitoring](manual/images/expenses.png)
+Payables is about the money the studio spends and still owes. It has two tabs:
+
+- **Outstanding** (opens first): the bills that still have something to pay, with the due date and days overdue.
+  Bills that are still Pending are listed in gold and left out of the total until they are approved.
+- **All transactions**: every expense, with all filters.
+
+![Payables: what the studio still owes](manual/images/payables.png)
 
 Expenses come from two places:
 
 - **Inventory purchases** (supplies, equipment) from your **Inventory System**: LenSync brings them in when
-  you open Expenses, the same way as income.
+  you open Payables, the same way as income. They keep the due date the Inventory System sends.
 - **Operating expenses** (rent, electricity, water, internet, salaries…), which you type in with
   **Add Operating Expense**.
 
@@ -240,50 +303,68 @@ Expenses come from two places:
 
 1. Click **Add Operating Expense**.
 2. Fill in the date, the expense name (e.g. *Electric bill - November*), the category and the amount.
-3. Choose the **payment status**: *Paid*, *Partially Paid* or *Unpaid*. For a bill you haven't paid in full,
-   enter what was paid now and the **due date**.
-4. Choose the payment method and enter the receipt or reference number. You can attach a photo or PDF of the
+3. If the bill can be paid later, type the **credit terms** in days (30 means n/30). LenSync fills in the
+   **due date**. Without terms you can pick the due date yourself, or leave it empty.
+4. Choose the **payment status**: *Paid*, *Partially Paid* or *Unpaid*. For a bill you haven't paid in full,
+   enter what was paid now.
+5. Choose the payment method and enter the receipt or reference number. You can attach a photo or PDF of the
    receipt.
-5. Click **Save Expense**. The expense waits for verification like any other record.
+6. Click **Save Expense**. It is **Pending** until the owner approves it.
 
-Until it is verified, the owner can still correct it with **More > Edit**. After that it is corrected with
-**Adjust** (6.4).
+### 6.2 Approve or reject (owner)
 
-### 6.2 Pay a bill (bill payments)
+1. In **All transactions**, choose the Pending expenses (the **Review** filter shows them).
+2. Click **Approve**, or **Reject…** and type the reason.
+
+The reason is shown to the staff member on the expense and on their dashboard.
+
+### 6.3 Correct an expense that isn't approved yet
+
+- **Staff** can correct only the expenses **they** added, and only while they are Pending or Rejected: select it
+  and click **More > Edit…**.
+- Saving a **Rejected** expense sends it back to the owner as **Pending**.
+- The **owner** can correct any operating expense that isn't approved yet, and can delete it with
+  **More > Delete…**.
+
+An approved expense isn't edited. The owner corrects it with **Adjust** (6.6).
+
+### 6.4 Pay a bill (bill payments)
 
 When you pay a bill later, record the payment instead of changing the bill:
 
 ![Record payment](manual/images/record_payment.png)
 
-1. Select the bill and click **More > Record payment** (or open it with **Details** and use its **Payments** tab).
+1. Select the bill and click **More > Record payment…** (or open it with **Details** and use its **Payments** tab).
 2. Enter the payment date, amount, method and reference. LenSync shows what is still owed.
-3. Click **Record Payment**. The payment is verified like other records; the bill shows *Paid* once
-   everything is paid.
+3. Click **Record Payment**. The payment is Pending until the owner approves it in the bill's **Payments** tab;
+   the bill shows *Paid* once approved payments cover all of it.
 
-A payment entered by mistake is **voided** by the owner (with a reason); it is never deleted.
+A payment the owner **rejects** stays in the list with its reason and can't be approved later: record the correct
+payment instead. An approved payment entered by mistake is **voided** by the owner (with a reason). Payments are never
+deleted.
 
-### 6.3 Verify, look up, export
+### 6.5 Look up, duplicates, export
 
-These work as on the Income screen: **Verify**, the date presets, filters, **Details**, **Export**, and
-**More > Flag / Unflag** for likely duplicates (the owner deletes a real duplicate). Use the tabs to see all
-expenses, only Inventory purchases or only operating expenses.
+These work as on the Receivables screen: the date presets, filters, **Details**, **Export**, and
+**More > Flag as duplicate…** or **Remove duplicate flag** (the owner deletes a real duplicate). In **All transactions** you can also
+choose all expenses, only Inventory purchases or only operating expenses.
 
-### 6.4 Corrections (owner)
+### 6.6 Corrections and equipment (owner)
 
-Recorded amounts are never overwritten. To correct a verified expense (wrong category, wrong amount), the owner
-selects it and clicks **More > Adjust**. LenSync prepares a **journal entry** (nothing changes yet), which the
+Approved amounts are never overwritten. To correct an approved expense (wrong category, wrong amount), the owner
+selects it and clicks **More > Adjust…**. LenSync prepares a **journal entry** (nothing changes yet), which the
 owner then posts:
 
-- **Journal Entries** (button at the top of Expenses, owner only): lists the entries. **Post** a waiting
+- **Journal Entries** (button at the top of Payables, owner only): lists the entries. **Post** a waiting
   (*Draft*) entry to make it count, **Reverse** a posted entry to undo it, or **Void** a draft that isn't needed.
 
 ![Journal Entries](manual/images/journal.png)
 
-- **Fixed Assets** (owner only): equipment worth more than the studio's threshold (₱10,000.00 by default,
-  Settings > Accounting) can be recorded as an asset instead of a one-time expense: select the purchase in
-  Expenses and click **More > Capitalise**. Its cost is then spread
-  over its useful life: once a month click **Post depreciation…**. **Dispose…** records an asset sold or
-  thrown away.
+- **Fixed Assets** (button at the top of Payables, owner only): equipment worth more than the studio's threshold
+  (₱10,000.00 by default; change it with **Threshold…** on that screen) can be recorded as an asset instead of a
+  one-time expense: select the purchase in Payables and click **More > Capitalise as fixed asset…**. Its cost is
+  then spread over its useful life: once a month click **Post depreciation…**. **Dispose…** records an asset
+  sold or thrown away.
 
 ---
 
@@ -291,19 +372,35 @@ owner then posts:
 
 *Administrator only.*
 
-![Financial Reports](manual/images/reports.png)
+Choose one of two reports under **Report Type**. Both are worked out from the same approved records and
+posted journal entries, so their totals always agree.
 
-The **Income Statement** shows, for any period: revenue, minus cost of services = **gross profit**, minus
-operating expenses = **net income** (or net loss).
+### 7.1 Income Statement
+
+![The Income Statement](manual/images/reports.png)
+
+It shows, for any period: revenue, minus cost of services = **gross profit**, minus operating expenses =
+**net income** (or net loss).
 
 1. Choose the period: **Daily, Monthly, Quarterly, Annual** or **Custom** dates.
-2. Click **Generate**. LenSync works the statement out from verified records and posted journal entries only,
-   and saves a copy in the report history.
+2. Click **Generate**. LenSync works the report out and saves a copy in the report history.
 3. Double-click a line to see the records behind it, and open any of them.
-4. The yellow note lists what was **not included** (payments and expenses still waiting for verification,
-   likely duplicates, draft journal entries). Click **Show items** to see them.
+4. The yellow note lists what was **not included** (Pending payments and expenses, likely duplicates, draft
+   journal entries). Click **Show items** to see them.
 5. **Export PDF**, **Export Excel**, **Preview** or **Print**. The studio's name, address and logo are at
    the top.
+
+### 7.2 Revenue vs Expenses
+
+![The Revenue vs Expenses report](manual/images/report_comparison.png)
+
+It puts all revenue and all expenses side by side, with the details of each and a chart. The **difference** at the end is
+the same as the net income of the Income Statement.
+
+Use it the same way as the Income Statement. You can also open it by clicking the chart on your dashboard. Opened like
+that it is only shown; click **Generate** to save it in the report history.
+
+### 7.3 Report history
 
 **View Report History** reopens any report generated before, exactly as it was. **Regenerate with current
 data** makes a new one for the same period.
@@ -316,16 +413,17 @@ data** makes a new one for the same period.
 
 ![User Management](manual/images/users.png)
 
-- **Users** tab: everyone who can log in, with their role and status.
+- **Registered users** tab: everyone who can log in, with their role and status.
   - **Add User**: name, username, email, role (Administrator or Staff) and a temporary password; they
     choose their own at the first login.
   - **Approve** a sign-up that is waiting.
   - **Edit**, or the **Actions** menu: suspend or reactivate, **unlock** an account locked by wrong
     passwords, **reset the password** (gives a temporary one), delete.
-- **Security** tab: who is logged in now (you can **End session** for someone), the log-in history and
+  - The **Locked accounts** tile and filter show who is locked; **View** shows the wrong tries.
+- **Login & security** tab: who is logged in now (you can **End session** for someone), the log-in history and
   password reset requests.
-- **Activity** tab: every change made in LenSync (who, what, when, old and new values). This is the
-  **audit log**; nothing in it can be changed or deleted.
+- **Activity log** tab: every change made in LenSync (who, what, when, old and new values). Use
+  **Add / Edit / Delete / Other** above the list to see one kind of change. Nothing in it can be changed or deleted.
 
 There is always at least one active Administrator: LenSync won't let you suspend or delete the last one.
 
@@ -333,58 +431,60 @@ There is always at least one active Administrator: LenSync won't let you suspend
 
 ## 9. Settings
 
-*Administrator only.* Choose a section on the left. Each section has its own **Save changes** button.
+*Administrator only.* Choose a section on the left.
 
 ![Settings > General](manual/images/settings_general.png)
 
 ### 9.1 General
 
-The studio's **name, owner, description, address, contact number, email and TIN**, the **logo**
-(**Upload logo…**, an image up to 1 MB) and the **date and time format**. They are used on the login screen,
-in the window title, at the top of every screen and on every report, export and printout.
+- The studio's **name, owner, description, address, contact number, email and TIN**, the **logo**
+  (**Upload logo…**, an image up to 1 MB) and the **date and time format**. They are used on the login screen,
+  in the window title, at the top of every screen and on every report, export and printout.
+- **Credit terms**: the days customers have to pay when the Billing System doesn't say (section 5.2). A change is
+  used for new invoices only.
+- **Fiscal year**: the first day of the studio's year.
 
-### 9.2 Accounting
+### 9.2 Categories
 
-- **Accounting method** and the **first day of the fiscal year**.
-- **Tax** on sales, and the **capitalisation threshold** for equipment (section 6.4).
-- **Categories**: the income and expense categories, services and packages. **Add**, **Edit**, or
-  **Deactivate** one you no longer use (categories already used are kept for old records).
-- **Accounting periods** (one per month), see below.
+The income and expense categories. Each one is a line in the Income Statement. **Add**, **Edit**, or
+**Deactivate** one you no longer use (categories already used are kept for old records).
+
+### 9.3 Accounting Periods
 
 ![Accounting periods](manual/images/settings_periods.png)
 
-#### Close a month
-
-Closing a month locks it: nobody can add, change or verify anything dated in it, so its reports stay as
+Closing a month locks it: nobody can add, change or approve anything dated in it, so its reports stay as
 they are.
 
-1. Wait until the month is over, verify its records and post its journal entries.
-2. In **Settings > Accounting > Accounting periods**, select the month and click **Close period**. LenSync
-   first lists anything still waiting (unverified records, draft entries) so you can finish them.
+1. Wait until the month is over, approve or reject its records and post its journal entries.
+2. In **Settings > Accounting Periods**, select the month and click **Close period**. LenSync
+   first lists anything still waiting (Pending records, draft entries) so you can finish them.
 3. Months close in order: an earlier month must be closed first.
 
 To change something in a closed month, select it and click **Reopen…**. You must give a reason; it is
 recorded in the audit log. Reopen the latest closed month first.
 
-### 9.3 User & Access
+### 9.4 User & Access
 
-Password rules (minimum length, symbols), wrong-password limit and lock time, and **auto-logout** after a
-number of minutes without use.
+Password rules (minimum length, capital letters, numbers, symbols), how many wrong passwords lock an account, and how long a
+reset code works.
 
-### 9.4 Notifications
+### 9.5 Notifications
 
-Which reminders appear on the dashboard (payments to verify, bills due, closing the month…).
+Which lines appear under *Needs attention* on the owner's dashboard: balances to collect, bills to pay, records to
+approve and likely duplicates.
 
-### 9.5 Email (SMTP)
+### 9.6 Email (SMTP)
 
 The email account LenSync sends password-reset codes from: server, port, account and app password (stored
 encrypted). Click **Send test email** to check it.
 
-### 9.6 Backup & Restore
+### 9.7 Backup & Restore
 
 ![Backup & Restore](manual/images/settings_backup.png)
 
-**Back up regularly.** A backup is one file (`.zip`) with all of LenSync's records and attached receipts.
+**Back up regularly.** A backup is **one file** ending in `.lensync`. It holds all of LenSync's records **and** the
+attached receipts. Keep a copy on a USB drive or in a cloud folder too.
 
 **Back up now**
 
@@ -396,7 +496,7 @@ backup by itself while it is open.
 
 **Restore**
 
-1. Click **Restore from file…** and choose a backup, or select one in the history and click
+1. Click **Restore from file…** and choose a `.lensync` file, or select a backup in the history and click
    **Restore selected**.
 2. Check the details shown (date, who made it), type the word **RESTORE** and confirm.
 3. LenSync first saves a safety backup of the current data, then puts the backup's data back, and logs
@@ -405,16 +505,19 @@ backup by itself while it is open.
 > Restoring replaces **everything** in LenSync with the backup's contents. Anything entered after that
 > backup was made is lost (except in the safety backup).
 
-### 9.7 Audit Trail
+**Older backups** ending in `.zip` still work: in the window where you choose the file, change the file type to
+*All LenSync backups*. LenSync updates the older data by itself.
 
-The same activity log and login history as in User Management (section 8), with export.
+### 9.8 Audit Trail
 
-### 9.8 System Information
+The same activity log and login history as in User Management (section 8), with the same filter and with export.
 
-The LenSync version, the database connection and its status, the last backup, the email setup, and the
-**About** and **Help** notes. Look here first when something doesn't work.
+### 9.9 System Information
 
-### 9.9 My Account (owner)
+The database status, the last backup and the schedule, the email setup, the folders LenSync uses and the **About** and
+**Help** notes. It refreshes by itself every minute. Look here first when something doesn't work.
+
+### 9.10 My Account (owner)
 
 The owner's own profile and password (section 10).
 
@@ -443,10 +546,10 @@ The owner's own profile and password (section 10).
 | "The LenSync database does not exist yet" | The database wasn't created. Import `schema.sql` and `seed.sql` (section 1.2). |
 | "MySQL refused the user name or password…" | The database login in LenSync's settings file doesn't match MySQL. Ask whoever installed LenSync. |
 | "Administrators only" | That screen is for the owner. Ask the owner. |
-| "…is in a closed accounting period" | The month is closed. The owner can reopen it (section 9.2) if the change is really needed. |
+| "…is in a closed accounting period" | The month is closed. The owner can reopen it (section 9.3) if the change is really needed. |
 | Your account is locked | Wait for the lock time to pass, or ask the owner to unlock it (section 8). |
 | The reset code never arrives | Check the spam folder. Ask the owner to check Settings > Email and send a test email. |
-| A payment or expense doesn't appear in the report | It isn't verified yet, or it is marked as a likely duplicate. The report's *Not included* note lists these. |
+| A payment or expense doesn't appear in the report | It is still Pending, was Rejected, or is marked as a likely duplicate. The report's *Not included* note lists these. |
 | The export won't save | The file is open in Excel or another program, or the folder can't be written to. Close the file or choose another folder. |
 | Something else went wrong | LenSync shows *Something went wrong* and stops only that action. Note what you were doing and tell whoever supports your LenSync. Settings > System Information shows the version and the database status. |
 
@@ -456,10 +559,13 @@ The owner's own profile and password (section 10).
 
 | Word | Meaning |
 |---|---|
-| **Verified** | Someone checked the record against the receipt or bank record and clicked Verify. Only verified records count in totals and reports. |
-| **Posted** | A journal entry that has been approved and now counts in the books. A *Draft* entry doesn't count yet; a posted one can't be edited, only reversed. |
-| **Closed period** | A month that has been closed in Settings > Accounting. Nothing dated in it can be added or changed, so its reports stay as they are. Only the owner can reopen it, with a reason. |
-| **Receivable** | Money a customer still owes: the invoice total minus what they have paid. |
+| **Pending** | Waiting for the owner to check it. It doesn't count in any total yet. |
+| **Approved** | The owner checked the record against the receipt or bank record. Only approved records count in totals and reports. |
+| **Rejected** | The owner sent the record back with a reason. It doesn't count. |
+| **Credit terms (n/30)** | The days allowed for paying. n/30 means within 30 days of the invoice or expense date. |
+| **Posted** | A journal entry that the owner has posted: it now counts in the books. A *Draft* entry doesn't count yet; a posted one can't be edited, only reversed. |
+| **Closed period** | A month that has been closed in Settings > Accounting Periods. Nothing dated in it can be added or changed, so its reports stay as they are. Only the owner can reopen it, with a reason. |
+| **Receivable** | Money a customer still owes: the invoice total minus what they have paid. *Overdue* means its due date has passed. |
 | **Payable** | Money the studio still owes a supplier or on a bill: the bill minus what has been paid. *Overdue* means its due date has passed. |
 | **Likely duplicate** | A payment or purchase that looks the same as one already recorded. It doesn't count until someone checks it. |
 | **Journal entry** | A correction or adjustment written as debits and credits, so the original record is never overwritten. |

@@ -51,8 +51,8 @@ Screenshots: `tools\samples\staff_dashboard_*.png`, and the `dashboard` jobs of 
 |---|---|---|
 | 1 | Log in as `admin` | No Quick actions, no "Open items"; Top 3 services |
 | 2 | Press Today, Week, Month, Year, and click the chart each time | Revenue vs Expenses for those dates; "shown but not saved" |
-| 3 | Dashboard: click Waiting for approval | A menu with Income, Expenses and Bill payments that have something |
-| 4 | Choose Expenses | Payables with only Pending expenses, all dates |
+| 3 | Dashboard: click Waiting for approval | A menu: Receivables: income, Payables: expenses, Payables: bill payments (those that have something) |
+| 4 | Choose Payables: expenses | Payables with only Pending expenses, all dates |
 | 5 | Settings > Notifications: turn all four off, go back | "Alerts are off" on the tile. Turn them on again |
 | 6 | Log in as Staff on a day with no approved records | Friendly messages instead of charts; no Net Income, no period switch |
 | 7 | As Staff: add an operating expense dated today, paid | It is first in My recent transactions as Pending; Expenses Today shows it as pending |

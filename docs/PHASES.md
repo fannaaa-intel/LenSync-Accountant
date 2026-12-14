@@ -512,6 +512,8 @@ Evidence: `docs/TESTS_PHASE10.md`; checks in `tools/tests/Phase10Tests.vb` (run 
       `node tools\manual\build_docx.js` then `tools\manual\finish.ps1` (Word fills in the contents)
 
 ## Phase 11 — Client revision 4
+**Done 2026-12-14.** Open: only the staff dashboard mockup (11.7), which depends on the client.
+
 Decisions: `docs/REVISION_4_DECISIONS.md` (final). Affected files and risks: `docs/REVISION_4_AUDIT.md`.
 Numbers in brackets are the client's items. Work in this order: 11.4 needs the due dates from 11.3, and 11.7 needs
 the statuses from 11.1 and the report from 11.6.
@@ -622,8 +624,11 @@ closed-period triggers refuse updates to those rows).
       _(evidence and manual steps: `docs/TESTS_PHASE11_8.md`; the user manual is updated in 11.9)_
 
 ### 11.9 Final testing and manual
-- [ ] `tools/tests/Phase11Tests.vb`; every suite re-run and passing; evidence in `docs/TESTS_PHASE11.md`
-- [ ] Accounting goals check re-run; `docs/ACCOUNTING_GOALS.md` updated
-- [ ] Every changed screen checked as Admin and Staff at 1366×768 and 1920×1080
-- [ ] USER_MANUAL.md updated, with new screenshots; `LenSync_User_Manual.docx` rebuilt
-- [ ] Every item in REVISION_4_DECISIONS.md checked against the running app
+- [x] `tools/tests/Phase11Tests.vb`; every suite re-run and passing; evidence in `docs/TESTS_PHASE11.md`
+      _(953 checks; one Esc key check timed out once and passed in three re-runs)_
+- [x] Accounting goals check re-run; `docs/ACCOUNTING_GOALS.md` updated
+- [x] Every changed screen checked as Admin and Staff at 1366×768 and 1920×1080
+- [x] USER_MANUAL.md updated, with new screenshots; `LenSync_User_Manual.docx` rebuilt
+- [x] Every item in REVISION_4_DECISIONS.md checked against the running app
+      _(all done except E, the mockup the client hasn't sent; the Cash / Accrual switch was still on Financial Reports and is removed)_
+- [x] New install and old schema + migrations 005-007 give the same structure

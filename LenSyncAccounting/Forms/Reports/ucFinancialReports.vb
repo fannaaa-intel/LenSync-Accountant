@@ -6,7 +6,7 @@ Imports MySql.Data.MySqlClient
 ''' Revenue vs Expenses adds the totals side by side, a chart and the list of transactions (double-click opens the record).
 ''' Opened with NavContexts.RevenueVsExpensesFor(first, last) it shows that report at once without saving it.
 ''' Filters: report type, period (Daily / Monthly / fiscal Quarterly / fiscal Annual / Custom) that fills Start and
-''' End, and the basis (Cash; Accrual greyed out with the reason). Generate computes the statement off the UI thread
+''' End. Always the cash basis (a note says so; revision 4, item 7). Generate computes the statement off the UI thread
 ''' through FinancialService and saves it to report_history (RPT-…). The statement shows Revenue → Cost of Services →
 ''' Gross Profit → Operating Expenses → Net Income / Loss with % of revenue, a warning for what was left out
 ''' (pending, likely duplicates, draft journals) and a closed-period badge. Double-click a line for the
@@ -24,7 +24,6 @@ Public Class ucFinancialReports
     Public Event DataLoaded As EventHandler
 
     Private Shared ReadOnly ReportTypes As String() = {IncomeStatement.ReportTypeName, IncomeStatement.ComparisonTypeName}
-    Private Shared ReadOnly BasisNames As String() = {"Cash", "Accrual"}
 
     Private Const MinContentWidth96 As Integer = 1100
     Private Const PadX96 As Integer = 24
@@ -48,7 +47,6 @@ Public Class ucFinancialReports
     Private ReadOnly cboPeriod As New RoundedDropDown()
     Private ReadOnly dtpStart As New RoundedDatePicker()
     Private ReadOnly dtpEnd As New RoundedDatePicker()
-    Private ReadOnly swBasis As New SegmentedSwitch()
     Private ReadOnly btnGenerate As New RoundedButton()
     Private ReadOnly btnClear As New RoundedButton()
 
@@ -73,7 +71,6 @@ Public Class ucFinancialReports
     Private _studioName As String
     Private _fiscalMonth As Integer = 1
     Private _fiscalDay As Integer = 1
-    Private _requestedMethod As String = "Cash"
     Private _settingsLoaded As Boolean
     Private _statement As IncomeStatement
     Private _busy As Boolean
@@ -126,17 +123,11 @@ Public Class ucFinancialReports
         dtpEnd.AccessibleName = "End date"
         AddHandler dtpStart.ValuePicked, Sub(s, e) StartPicked()
         AddHandler dtpEnd.ValuePicked, Sub(s, e) EndPicked()
-        swBasis.Items = BasisNames
-        swBasis.AccessibleName = "Basis"
-        swBasis.SelectedIndex = 0
-        swBasis.SetItemEnabled(1, FinancialService.AccrualAvailable)
-        AddHandler swBasis.DisabledClicked, Sub(s, e) ShowNotice(MessageKind.Info, FinancialService.AccrualUnavailableNote & " Reports use the cash basis.")
-        tips.SetToolTip(swBasis, FinancialService.AccrualUnavailableNote)
         SetupButton(btnGenerate, "Generate", RoundedButtonStyle.Primary, "Compute the report for these dates and save it to Report History")
         SetupButton(btnClear, "Clear", RoundedButtonStyle.Ghost, "Back to this month and clear the report")
         AddHandler btnGenerate.Click, Sub(s, e) GenerateReport()
         AddHandler btnClear.Click, Sub(s, e) ClearAll()
-        cardFilters.Controls.AddRange(New Control() {cboType, cboPeriod, dtpStart, dtpEnd, swBasis, btnGenerate, btnClear})
+        cardFilters.Controls.AddRange(New Control() {cboType, cboPeriod, dtpStart, dtpEnd, btnGenerate, btnClear})
 
         ' Statement
         cardReport.BackColor = UiTheme.White
@@ -239,7 +230,7 @@ Public Class ucFinancialReports
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
         Next
-        Dim inFilters As Control() = {cboType, cboPeriod, dtpStart, dtpEnd, swBasis, btnGenerate, btnClear}
+        Dim inFilters As Control() = {cboType, cboPeriod, dtpStart, dtpEnd, btnGenerate, btnClear}
         For i As Integer = 0 To inFilters.Length - 1
             inFilters(i).TabIndex = i
         Next
@@ -506,8 +497,7 @@ Public Class ucFinancialReports
             b.Bounds = New Rectangle(right - bw, top, bw, fh)
             right = b.Left - Dpi(8)
         Next
-        Dim basisW As Integer = Math.Max(swBasis.PreferredWidth(), Dpi(190))
-        Dim avail As Integer = right - Dpi(12) - pad - basisW - gap * 4
+        Dim avail As Integer = right - Dpi(12) - pad - gap * 3
         ' Report type gets a bit more room than the period and dates.
         Dim unit As Integer = Math.Max(Dpi(120), avail \ 4)
         Dim typeW As Integer = Math.Min(Dpi(240), Math.Max(Dpi(170), avail - unit * 3))
@@ -517,7 +507,6 @@ Public Class ucFinancialReports
         cboPeriod.Bounds = New Rectangle(cboType.Right + gap, top, unit, fh)
         dtpStart.Bounds = New Rectangle(cboPeriod.Right + gap, top, unit, fh)
         dtpEnd.Bounds = New Rectangle(dtpStart.Right + gap, top, unit, fh)
-        swBasis.Bounds = New Rectangle(dtpEnd.Right + gap, top, basisW, fh)
         _noteTop = top + fh + Dpi(10)
         cardFilters.Invalidate()
     End Sub
@@ -593,21 +582,15 @@ Public Class ucFinancialReports
     Private Sub PaintFilters(sender As Object, e As PaintEventArgs)
         Dim g As Graphics = e.Graphics
         For Each item In {Tuple.Create(CType(cboType, Control), "Report Type"), Tuple.Create(CType(cboPeriod, Control), "Report Period"),
-                          Tuple.Create(CType(dtpStart, Control), "Start Date"), Tuple.Create(CType(dtpEnd, Control), "End Date"),
-                          Tuple.Create(CType(swBasis, Control), "Basis")}
+                          Tuple.Create(CType(dtpStart, Control), "Start Date"), Tuple.Create(CType(dtpEnd, Control), "End Date")}
             TextRenderer.DrawText(g, item.Item2, UiTheme.FontLabel, New Rectangle(item.Item1.Left, _filtersLabelTop, item.Item1.Width, UiTheme.FontLabel.Height),
                                   UiTheme.TextPrimary, OneLine)
         Next
         Dim pad As Integer = Dpi(CardPad96)
-        Dim requested As AccountingMethod = ReportRules.ParseMethod(_requestedMethod)
-        Dim note As String = If(requested = AccountingMethod.Accrual,
-                                "Settings say Accrual, but this report uses the cash basis. " & FinancialService.AccrualUnavailableNote,
-                                "Cash basis: payments received and expenses paid in the period. " & FinancialService.AccrualUnavailableNote)
         Dim r As New Rectangle(pad, _noteTop, cardFilters.Width - pad * 2, UiTheme.FontSmall.Height)
-        Icons.Draw(g, Icons.Warning, UiTheme.FontIconSmall, If(requested = AccountingMethod.Accrual, UiTheme.DarkGold, UiTheme.TextMuted),
-                   New Rectangle(r.X, r.Y, Dpi(16), r.Height))
-        TextRenderer.DrawText(g, note, UiTheme.FontSmall, New Rectangle(r.X + Dpi(20), r.Y, r.Width - Dpi(20), r.Height),
-                              If(requested = AccountingMethod.Accrual, UiTheme.DarkGold, UiTheme.TextMuted), OneLine)
+        Icons.Draw(g, Icons.Info, UiTheme.FontIconSmall, UiTheme.TextMuted, New Rectangle(r.X, r.Y, Dpi(16), r.Height))
+        TextRenderer.DrawText(g, "Cash basis: payments received and expenses paid in the period.", UiTheme.FontSmall,
+                              New Rectangle(r.X + Dpi(20), r.Y, r.Width - Dpi(20), r.Height), UiTheme.TextMuted, OneLine)
     End Sub
 
     Private Sub PaintReport(sender As Object, e As PaintEventArgs)
@@ -731,7 +714,7 @@ Public Class ucFinancialReports
         If _allowed Then LoadSettings()
     End Sub
 
-    ''' <summary>Fiscal year start and the accounting method setting (periods and the basis note use them).</summary>
+    ''' <summary>Fiscal year start (the periods use it).</summary>
     Private Async Sub LoadSettings()
         Dim s As StudioSettings = Nothing
         Try
@@ -749,7 +732,6 @@ Public Class ucFinancialReports
         If s IsNot Nothing Then
             _fiscalMonth = s.FiscalYearStartMonth
             _fiscalDay = s.FiscalYearStartDay
-            _requestedMethod = If(s.AccountingMethod, "Cash")
         End If
         _settingsLoaded = True
         ' Quarters and years follow the fiscal year: work the range out again now that it is known.
@@ -813,7 +795,6 @@ Public Class ucFinancialReports
         _suppress = True
         cboType.SelectedIndex = 0
         cboPeriod.SelectedIndex = CInt(ReportPeriodType.Monthly)
-        swBasis.SelectedIndex = 0
         _suppress = False
         ApplyPeriod(Date.Today)
         ShowStatement(Nothing)
