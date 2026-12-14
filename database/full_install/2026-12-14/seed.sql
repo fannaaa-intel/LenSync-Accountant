@@ -91,9 +91,9 @@ SET @staff2 = 3;
 INSERT INTO studio_settings (id, studio_name, business_description, address, contact_no, email,
                              currency_code, currency_symbol, date_format, time_format,
                              accounting_method, fiscal_year_start_month, fiscal_year_start_day,
-                             setup_completed, updated_by)
+                             default_credit_terms_days, setup_completed, updated_by)
 VALUES (1, 'My Photo Studio', 'Photography studio', 'Aparri, Cagayan', NULL, NULL,
-        'PHP', '₱', 'MM/dd/yyyy', '12h', 'Cash', 1, 1, 0, @admin);
+        'PHP', '₱', 'MM/dd/yyyy', '12h', 'Cash', 1, 1, 30, 0, @admin);
 
 -- -----------------------------------------------------------------------------------------------------
 -- 3. Chart of accounts
@@ -359,6 +359,11 @@ INSERT INTO billing_payments (source_ref, invoice_no, invoice_date, customer_nam
 ('BP-10143', 'INV-02114', CURDATE() - INTERVAL 1 DAY, 'Bea Navarro', '09914925555', 'bea.navarro@example.com', 'Graduation Photoshoot', 'Graduation Package', 2500.00, 2500.00, 0.00, CURDATE() - INTERVAL 1 DAY, 'GCash', '1046402843153', 'Paid', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '13:54:00')),
 ('BP-10144', 'INV-02113', CURDATE() - INTERVAL 1 DAY, 'Irene Mangabat', '09724338836', 'irene.mangabat@example.com', 'Product Photography', '', 4500.00, 4500.00, 0.00, CURDATE() - INTERVAL 1 DAY, 'Cash', '', 'Paid', TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '14:24:00'));
 
+-- Credit terms Billing sends with an invoice: weddings n/15, ID photos due on receipt. The other services have
+-- none (NULL), so the import uses the default terms from Settings (n/30).
+UPDATE billing_payments
+SET credit_terms_days = CASE service_name WHEN 'Wedding Photography' THEN 15 WHEN 'ID and Passport Photos' THEN 0 END;
+
 -- -----------------------------------------------------------------------------------------------------
 -- 8. STAGING: what the Inventory System has recorded (last ~92 days)
 -- -----------------------------------------------------------------------------------------------------
@@ -400,12 +405,14 @@ WHERE bp.recorded_at < CURDATE() - INTERVAL 2 DAY
 GROUP BY bp.customer_name;
 
 INSERT INTO revenue_transactions
-    (transaction_no, source_system, source_ref, billing_payment_id, invoice_no, invoice_date,
+    (transaction_no, source_system, source_ref, billing_payment_id, invoice_no, invoice_date, credit_terms_days, due_date,
      customer_id, customer_name, service_id, package_id, service_name, package_name, revenue_category_id,
      invoice_total, amount_paid, balance_after, payment_date, payment_method_id, reference_no, payment_status,
      is_verified, verified_by, verified_at, imported_by, imported_at)
 SELECT CONCAT('REV-', LPAD(ROW_NUMBER() OVER (ORDER BY bp.recorded_at, bp.id), 6, '0')),
        'Billing', bp.source_ref, bp.id, bp.invoice_no, bp.invoice_date,
+       COALESCE(bp.credit_terms_days, st.default_credit_terms_days),
+       bp.invoice_date + INTERVAL COALESCE(bp.credit_terms_days, st.default_credit_terms_days) DAY,
        c.id, bp.customer_name, s.id, p.id, bp.service_name, bp.package_name,
        COALESCE(p.revenue_category_id, s.revenue_category_id,
                 (SELECT id FROM revenue_categories WHERE name = 'Other Income')),
@@ -415,6 +422,7 @@ SELECT CONCAT('REV-', LPAD(ROW_NUMBER() OVER (ORDER BY bp.recorded_at, bp.id), 6
        IF((bp.recorded_at < CURDATE() - INTERVAL 21 DAY OR bp.recorded_at >= CURDATE() - INTERVAL 6 DAY), LEAST(bp.recorded_at + INTERVAL 2 DAY, NOW()), NULL),
        @admin, bp.recorded_at + INTERVAL 2 HOUR
 FROM billing_payments bp
+JOIN studio_settings      st ON st.id = 1
 LEFT JOIN customers       c  ON c.full_name = bp.customer_name
 LEFT JOIN services        s  ON s.name = bp.service_name
 LEFT JOIN packages        p  ON p.name = bp.package_name
@@ -436,11 +444,11 @@ SET r.is_duplicate = 1,
 -- -----------------------------------------------------------------------------------------------------
 INSERT INTO expense_transactions
     (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name,
-     supplier_id, supplier_name, expense_category_id, expense_date, due_date,
+     supplier_id, supplier_name, expense_category_id, expense_date, credit_terms_days, due_date,
      quantity, unit_price, total_amount,
      is_verified, verified_by, verified_at, created_by, created_at)
 SELECT CONCAT('TMP-', ip.source_ref), 'Inventory', ip.source_ref, ip.id, ip.purchase_ref_no, ip.item_description,
-       s.id, ip.supplier_name, ec.id, ip.purchase_date, ip.due_date,
+       s.id, ip.supplier_name, ec.id, ip.purchase_date, DATEDIFF(ip.due_date, ip.purchase_date), ip.due_date,
        ip.quantity, ip.unit_price, ip.total_amount,
        IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), 1, 0),
        IF((ip.recorded_at < CURDATE() - INTERVAL 21 DAY OR ip.recorded_at >= CURDATE() - INTERVAL 6 DAY), @staff1, NULL),
@@ -531,11 +539,12 @@ INSERT INTO tmp_operating (months_ago, day_no, expense_name, category, payee, am
 
 INSERT INTO expense_transactions
     (transaction_no, source, source_ref, reference_no, expense_name, description,
-     supplier_id, supplier_name, expense_category_id, expense_date, due_date,
+     supplier_id, supplier_name, expense_category_id, expense_date, credit_terms_days, due_date,
      quantity, unit_price, total_amount,
      is_verified, verified_by, verified_at, created_by, created_at)
 SELECT CONCAT('TMP-OP-', x.id), 'Operating', NULL, x.receipt_no, x.expense_name, x.description,
        NULL, x.payee, ec.id, x.exp_date,
+       CASE WHEN x.due_day IS NULL THEN NULL ELSE DATEDIFF(x.month_start + INTERVAL (x.due_day - 1) DAY, x.exp_date) END,
        CASE WHEN x.due_day IS NULL THEN NULL ELSE x.month_start + INTERVAL (x.due_day - 1) DAY END,
        1, x.amount, x.amount,
        IF((x.exp_date < CURDATE() - INTERVAL 21 DAY OR x.exp_date BETWEEN CURDATE() - INTERVAL 6 DAY AND CURDATE() - INTERVAL 3 DAY), 1, 0),

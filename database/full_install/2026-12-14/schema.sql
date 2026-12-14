@@ -229,6 +229,7 @@ CREATE TABLE studio_settings (
     tax_type                    VARCHAR(30)   NULL,                -- e.g. VAT, Percentage Tax, Non-VAT
     tax_rate                    DECIMAL(5,2)  NOT NULL DEFAULT 0.00,
     capitalisation_threshold    DECIMAL(12,2) NOT NULL DEFAULT 10000.00, -- equipment at or above this can be capitalised
+    default_credit_terms_days   SMALLINT      NOT NULL DEFAULT 30,  -- income that Billing sends without terms: n/30
     -- User and access
     password_min_length         TINYINT       NOT NULL DEFAULT 8,
     password_require_uppercase  TINYINT(1)    NOT NULL DEFAULT 1,
@@ -270,6 +271,7 @@ CREATE TABLE studio_settings (
     CONSTRAINT ck_settings_fy_day     CHECK (fiscal_year_start_day BETWEEN 1 AND 31),
     CONSTRAINT ck_settings_tax        CHECK (tax_rate BETWEEN 0 AND 100),
     CONSTRAINT ck_settings_capital    CHECK (capitalisation_threshold >= 0),
+    CONSTRAINT ck_settings_terms      CHECK (default_credit_terms_days BETWEEN 0 AND 365),
     CONSTRAINT ck_settings_pwlen      CHECK (password_min_length BETWEEN 6 AND 64),
     CONSTRAINT ck_settings_maxfail    CHECK (max_failed_logins BETWEEN 1 AND 20),
     CONSTRAINT ck_settings_logout     CHECK (auto_logout_minutes BETWEEN 0 AND 480),
@@ -449,6 +451,7 @@ CREATE TABLE billing_payments (
     payment_method    VARCHAR(30)   NULL,
     reference_no      VARCHAR(50)   NULL,
     payment_status    VARCHAR(20)   NOT NULL,                      -- Paid / Partially Paid / Unpaid
+    credit_terms_days SMALLINT      NULL,                          -- days to pay from the invoice date (0 = due on receipt); NULL = Billing sent none
     recorded_at       DATETIME      NOT NULL,                      -- when Billing recorded it
     UNIQUE KEY uq_billing_ref (source_ref),
     KEY ix_billing_recorded (recorded_at),
@@ -493,6 +496,8 @@ CREATE TABLE revenue_transactions (
     billing_payment_id   INT           NULL,                       -- staging row it came from (traceability)
     invoice_no           VARCHAR(30)   NOT NULL,
     invoice_date         DATE          NOT NULL,
+    credit_terms_days    SMALLINT      NULL,                       -- n/30 = 30; 0 = due on receipt; NULL = no terms recorded
+    due_date             DATE          NULL,                       -- invoice_date + credit_terms_days
     customer_id          INT           NULL,
     customer_name        VARCHAR(120)  NOT NULL,                   -- snapshot at import
     service_id           INT           NULL,
@@ -530,6 +535,7 @@ CREATE TABLE revenue_transactions (
     KEY ix_revenue_payment_date (payment_date),
     KEY ix_revenue_invoice_date (invoice_date),
     KEY ix_revenue_invoice (invoice_no),
+    KEY ix_revenue_due (due_date),
     KEY ix_revenue_customer (customer_name),
     KEY ix_revenue_status (payment_status),
     KEY ix_revenue_review (is_deleted, is_verified, is_duplicate),
@@ -550,6 +556,8 @@ CREATE TABLE revenue_transactions (
     CONSTRAINT ck_revenue_consist   CHECK ((payment_status = 'Paid'           AND balance_after = 0)
                                         OR (payment_status = 'Partially Paid' AND balance_after > 0 AND balance_after < invoice_total)
                                         OR (payment_status = 'Unpaid'         AND amount_paid = 0 AND balance_after = invoice_total)),
+    CONSTRAINT ck_revenue_terms     CHECK (credit_terms_days IS NULL OR credit_terms_days BETWEEN 0 AND 365),
+    CONSTRAINT ck_revenue_due       CHECK (due_date IS NULL OR due_date >= invoice_date),
     CONSTRAINT ck_revenue_paydate   CHECK (amount_paid = 0 OR payment_date IS NOT NULL),
     CONSTRAINT ck_revenue_verified  CHECK (is_verified = 0 OR verified_at IS NOT NULL),
     CONSTRAINT fk_revenue_rejecter FOREIGN KEY (rejected_by) REFERENCES users (id),
@@ -576,7 +584,8 @@ CREATE TABLE expense_transactions (
     supplier_name          VARCHAR(150)  NULL,                     -- supplier or payee snapshot
     expense_category_id    INT           NOT NULL,
     expense_date           DATE          NOT NULL,
-    due_date               DATE          NULL,
+    credit_terms_days      SMALLINT      NULL,                     -- n/30 = 30; 0 = due on receipt; NULL = no terms recorded
+    due_date               DATE          NULL,                     -- expense_date + credit_terms_days, or typed / sent by Inventory
     quantity               DECIMAL(12,2) NOT NULL DEFAULT 1.00,
     unit_price             DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     total_amount           DECIMAL(12,2) NOT NULL,
@@ -617,6 +626,7 @@ CREATE TABLE expense_transactions (
     CONSTRAINT ck_expense_source    CHECK (source IN ('Inventory', 'Operating')),
     CONSTRAINT ck_expense_sourceref CHECK (source = 'Operating' OR source_ref IS NOT NULL),
     CONSTRAINT ck_expense_amounts   CHECK (quantity > 0 AND unit_price >= 0 AND total_amount >= 0),
+    CONSTRAINT ck_expense_terms     CHECK (credit_terms_days IS NULL OR credit_terms_days BETWEEN 0 AND 365),
     CONSTRAINT ck_expense_due       CHECK (due_date IS NULL OR due_date >= expense_date),
     CONSTRAINT ck_expense_verified  CHECK (is_verified = 0 OR verified_at IS NOT NULL),
     CONSTRAINT fk_expense_rejecter FOREIGN KEY (rejected_by) REFERENCES users (id),
@@ -996,6 +1006,8 @@ CREATE TABLE document_sequences (
 
 -- Receivables: per invoice, total billed minus everything paid so far (Pending and Approved; Rejected records
 -- are left out, so a rejected payment doesn't lower what the customer owes).
+-- Credit terms and due date: those of the invoice's newest record that has them (an invoice has one record per
+-- payment). overdue_balance: the balance once the due date has passed. Terms never change a report total.
 CREATE VIEW v_invoice_balances AS
 SELECT r.invoice_no,
        MIN(r.invoice_date)                    AS invoice_date,
@@ -1007,7 +1019,11 @@ SELECT r.invoice_no,
        SUM(r.amount_paid)                     AS total_paid,
        MAX(r.invoice_total) - SUM(r.amount_paid) AS balance,
        MAX(r.payment_date)                    AS last_payment_date,
-       COUNT(*)                               AS transaction_count
+       COUNT(*)                               AS transaction_count,
+       CAST(SUBSTRING_INDEX(GROUP_CONCAT(r.credit_terms_days ORDER BY r.id DESC), ',', 1) AS SIGNED) AS credit_terms_days,
+       CAST(SUBSTRING_INDEX(GROUP_CONCAT(r.due_date ORDER BY r.id DESC), ',', 1) AS DATE)            AS due_date,
+       CASE WHEN CAST(SUBSTRING_INDEX(GROUP_CONCAT(r.due_date ORDER BY r.id DESC), ',', 1) AS DATE) < CURDATE()
+            THEN MAX(r.invoice_total) - SUM(r.amount_paid) ELSE 0 END                                AS overdue_balance
 FROM revenue_transactions r
 WHERE r.is_deleted = 0
   AND r.is_duplicate = 0

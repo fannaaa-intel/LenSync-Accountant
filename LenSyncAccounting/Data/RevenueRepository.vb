@@ -89,7 +89,8 @@ Public NotInheritable Class RevenueRepository
         "       COALESCE(r.payment_date, r.invoice_date) AS tx_date, r.payment_date, COALESCE(pm.name, '') AS method, " &
         "       COALESCE(b.invoice_total, r.invoice_total) AS inv_total, COALESCE(b.total_paid, r.amount_paid) AS inv_paid, " &
         "       COALESCE(b.balance, r.balance_after) AS inv_balance, r.amount_paid, r.is_verified, r.is_duplicate, r.is_deleted, " &
-        "       r.is_rejected, COALESCE(r.rejection_reason, '') AS rejection_reason, COALESCE(r.source_ref, '') AS source_ref " &
+        "       r.is_rejected, COALESCE(r.rejection_reason, '') AS rejection_reason, COALESCE(r.source_ref, '') AS source_ref, " &
+        "       COALESCE(b.credit_terms_days, r.credit_terms_days) AS inv_terms, COALESCE(b.due_date, r.due_date) AS inv_due " &
         "FROM revenue_transactions r " &
         "LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id " &
         "LEFT JOIN v_invoice_balances b ON b.invoice_no = r.invoice_no "
@@ -158,6 +159,8 @@ Public NotInheritable Class RevenueRepository
                         .TransactionDate = Convert.ToDateTime(r("tx_date")).Date,
                         .PaymentDate = If(IsDBNull(r("payment_date")), CType(Nothing, Date?), Convert.ToDateTime(r("payment_date")).Date),
                         .MethodName = Convert.ToString(r("method")),
+                        .TermsDays = NullableInt(r("inv_terms")),
+                        .DueDate = NullableDate(r("inv_due")),
                         .InvoiceTotal = Convert.ToDecimal(r("inv_total")),
                         .InvoicePaid = paid,
                         .InvoiceBalance = balance,
@@ -209,11 +212,12 @@ Public NotInheritable Class RevenueRepository
 
         ' Outstanding: the same query as the dashboard's Receivables tile (all open invoices, any date).
         Using cmd As New MySqlCommand(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS amount FROM v_invoice_balances WHERE balance > 0", conn)
+            "SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS amount, COALESCE(SUM(overdue_balance), 0) AS overdue FROM v_invoice_balances WHERE balance > 0", conn)
             Using r = cmd.ExecuteReader()
                 r.Read()
                 s.OpenInvoices = Convert.ToInt32(r("n"))
                 s.Outstanding = Convert.ToDecimal(r("amount"))
+                s.OverdueReceivables = Convert.ToDecimal(r("overdue"))
             End Using
         End Using
 
@@ -292,6 +296,7 @@ Public NotInheritable Class RevenueRepository
             "       COALESCE(iu.full_name, '') AS imported_by_name, COALESCE(o.transaction_no, '') AS duplicate_of_no, " &
             "       COALESCE(b.invoice_total, r.invoice_total) AS inv_total, COALESCE(b.total_paid, r.amount_paid) AS inv_paid, " &
             "       COALESCE(b.balance, r.balance_after) AS inv_balance, " &
+            "       COALESCE(b.credit_terms_days, r.credit_terms_days) AS inv_terms, COALESCE(b.due_date, r.due_date) AS inv_due, " &
             "       (SELECT ap.period_name FROM accounting_periods ap WHERE ap.status = 'Closed' " &
             "          AND COALESCE(r.payment_date, r.invoice_date) BETWEEN ap.start_date AND ap.end_date LIMIT 1) AS closed_period " &
             "FROM revenue_transactions r " &
@@ -319,6 +324,8 @@ Public NotInheritable Class RevenueRepository
                         .SourceRef = Str(r("source_ref")),
                         .InvoiceNo = Str(r("invoice_no")),
                         .InvoiceDate = Convert.ToDateTime(r("invoice_date")).Date,
+                        .TermsDays = NullableInt(r("inv_terms")),
+                        .DueDate = NullableDate(r("inv_due")),
                         .CustomerName = Str(r("customer_name")),
                         .CustomerContact = Str(r("customer_contact")),
                         .CustomerEmail = Str(r("customer_email")),
@@ -365,6 +372,10 @@ Public NotInheritable Class RevenueRepository
 
     Private Shared Function Str(v As Object) As String
         Return If(v Is Nothing OrElse IsDBNull(v), "", Convert.ToString(v))
+    End Function
+
+    Private Shared Function NullableInt(v As Object) As Integer?
+        Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, Integer?), Convert.ToInt32(v))
     End Function
 
     Private Shared Function NullableDate(v As Object) As Date?

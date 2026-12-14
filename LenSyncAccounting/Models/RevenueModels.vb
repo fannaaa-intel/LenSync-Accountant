@@ -57,6 +57,9 @@ Public Class RevenueRow
     Public Property TransactionDate As Date
     Public Property PaymentDate As Date?
     Public Property MethodName As String = ""
+    ''' <summary>The invoice's credit terms and due date (Nothing = none recorded).</summary>
+    Public Property TermsDays As Integer?
+    Public Property DueDate As Date?
     Public Property InvoiceTotal As Decimal
     Public Property InvoicePaid As Decimal
     Public Property InvoiceBalance As Decimal
@@ -72,6 +75,12 @@ Public Class RevenueRow
     Public Property IsDeleted As Boolean
     ''' <summary>Billing reference (e.g. BP-10117): tells apart two rows of the same invoice.</summary>
     Public Property SourceRef As String = ""
+
+    Public ReadOnly Property IsOverdue As Boolean
+        Get
+            Return Not IsDeleted AndAlso CreditTerms.IsOverdue(DueDate, InvoiceBalance)
+        End Get
+    End Property
 
     ''' <summary>"Wedding Photography · Wedding Basic Package" or just the service.</summary>
     Public ReadOnly Property ServicePackage As String
@@ -144,6 +153,8 @@ Public Class RevenueSummary
     Public Property PaymentsCount As Integer
     ''' <summary>All open invoices from v_invoice_balances (any date, approved or not): the dashboard's Receivables.</summary>
     Public Property Outstanding As Decimal
+    ''' <summary>The part of it whose due date has passed.</summary>
+    Public Property OverdueReceivables As Decimal
     Public Property OpenInvoices As Integer
     ''' <summary>Approved payments (cash basis) or approved invoices (accrual basis) in the range.</summary>
     Public Property Transactions As Integer
@@ -193,6 +204,9 @@ Public Class RevenueDetail
     Public Property SourceRef As String = ""
     Public Property InvoiceNo As String = ""
     Public Property InvoiceDate As Date
+    ''' <summary>The invoice's credit terms and due date (Nothing = none recorded).</summary>
+    Public Property TermsDays As Integer?
+    Public Property DueDate As Date?
     Public Property CustomerName As String = ""
     Public Property CustomerContact As String = ""
     Public Property CustomerEmail As String = ""
@@ -266,6 +280,8 @@ Public Class BillingPayment
     Public Property PaymentMethod As String = ""
     Public Property ReferenceNo As String = ""
     Public Property PaymentStatus As String = ""
+    ''' <summary>Days to pay, counted from InvoiceDate (0 = due on receipt). Nothing when Billing sent no usable terms.</summary>
+    Public Property CreditTermsDays As Integer?
     Public Property RecordedAt As DateTime
 End Class
 

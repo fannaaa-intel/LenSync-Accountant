@@ -180,6 +180,7 @@
     <!-- Models -->
     <Compile Include="Models\ActionRefusedException.vb" />
     <Compile Include="Models\AuthResults.vb" />
+    <Compile Include="Models\CreditTerms.vb" />
     <Compile Include="Models\DashboardData.vb" />
     <Compile Include="Models\ExpenseModels.vb" />
     <Compile Include="Models\FixedAssetModels.vb" />

@@ -76,7 +76,7 @@ Public Class ucSettings
 
     Public Shared Function SectionNote(s As SettingsSection) As String
         Select Case s
-            Case SettingsSection.General : Return "The studio's name, logo and contact details, date and time formats, and the fiscal year."
+            Case SettingsSection.General : Return "The studio's name, logo and contact details, date and time formats, credit terms and the fiscal year."
             Case SettingsSection.Categories : Return "The revenue and expense categories used on records and reports."
             Case SettingsSection.AccountingPeriods : Return "Close a month so its records can't change, or reopen it."
             Case SettingsSection.UserAccess : Return "Password rules, sign-in lockout and reset codes."

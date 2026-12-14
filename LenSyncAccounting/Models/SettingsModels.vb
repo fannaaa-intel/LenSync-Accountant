@@ -102,8 +102,12 @@ Public NotInheritable Class SettingsRules
         If Not IsValidTin(s.Tin) Then Return "Enter the TIN as digits with optional dashes (for example 123-456-789-000), or leave it empty."
         If Not DateFormats.Contains(s.DateFormat) Then Return "Choose a date format."
         If Not TimeFormats.Contains(s.TimeFormat) Then Return "Choose a time format."
+        If Not CreditTerms.IsValid(s.DefaultCreditTermsDays) Then Return DefaultTermsProblem
         Return FiscalYearProblem(s)
     End Function
+
+    Public Shared ReadOnly DefaultTermsProblem As String =
+        $"Enter the default credit terms as whole days from 0 to {CreditTerms.MaxDays} (0 = due on receipt)."
 
     ''' <summary>Empty, or 9 to 14 digits with optional dashes / spaces (BIR TIN with branch code).</summary>
     Public Shared Function IsValidTin(tin As String) As Boolean

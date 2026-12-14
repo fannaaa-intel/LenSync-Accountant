@@ -553,14 +553,18 @@ closed-period triggers refuse updates to those rows).
       _(tests and manual steps for 11.2: `docs/TESTS_PHASE11_2.md`; the user manual is updated in 11.9)_
 
 ### 11.3 Credit terms
-- [ ] Migration 007: terms on expenses; terms and due date on revenue and the Billing staging table; default terms (30)
-      in `studio_settings`; due date and overdue in `v_invoice_balances`. Older records stay without terms (1)
-- [ ] Default credit terms can be edited in Settings (1)
-- [ ] Import from Billing: use its terms, otherwise the default; due date = invoice date + terms (1)
-- [ ] Add / edit operating expense: type the days, LenSync fills in the due date (1)
-- [ ] "n/30" and the due date in the details, grids and exports (1)
-- [ ] Overdue receivables on the dashboard, like overdue payables (1)
-- [ ] Test: report totals are the same before and after the migration (1)
+- [x] Migration 007: terms on expenses; terms and due date on revenue; terms on the Billing staging table; default terms (30)
+      in `studio_settings`; due date and overdue in `v_invoice_balances` (1)
+      _(`database/migrations/2026-12-14/007_credit_terms.sql`. User's change for 11.3: older records get the default terms and
+      an empty due date is filled in; closed months are left alone. **Not run on the live database yet**)_
+- [x] Default credit terms can be edited in Settings (1) _(Settings > General > Credit terms)_
+- [x] Import from Billing: use its terms, otherwise the default; due date = invoice date + terms (1)
+      _(expected field: `credit_terms_days`, see `IntegrationService.BillingTermsField`)_
+- [x] Add / edit operating expense: type the days, LenSync fills in the due date (1)
+- [x] "n/30" and the due date in the details, grids and exports (1)
+- [x] Overdue receivables on the dashboard, like overdue payables (1)
+- [x] Test: report totals are the same before and after the migration (1)
+      _(evidence and manual steps: `docs/TESTS_PHASE11_3.md`)_
 
 ### 11.4 Receivables and Payables screens
 - [ ] Income renamed Receivables and Expenses renamed Payables: sidebar, titles, captions, Back buttons, export names (2)

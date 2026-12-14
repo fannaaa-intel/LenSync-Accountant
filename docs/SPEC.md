@@ -427,7 +427,9 @@ Amount Total expense amount
 
 Expense Date Date the expense was incurred
 
-Due Date Payment deadline, if applicable
+Credit Terms Days to pay, shown as n/30; optional (client revision 4)
+
+Due Date Expense date + credit terms, filled in by LenSync; typed only when there are no terms
 
 Payment Method Cash, bank transfer, e-wallet, etc.
 

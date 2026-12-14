@@ -195,7 +195,7 @@ Public Class frmRevenueDetails
         End Using
         Const one As TextFormatFlags = TextFormatFlags.NoPrefix Or TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
         Dim items As Tuple(Of String, String, Color)() = {
-            Tuple.Create("Invoice", d.InvoiceNo & "  ·  " & d.InvoiceDate.ToString("MMM d, yyyy", Formatters.Culture), UiTheme.TextPrimary),
+            Tuple.Create("Invoice" & If(d.DueDate.HasValue, $"  ·  {CreditTerms.Text(d.TermsDays)}, due {DateText(d.DueDate)}", ""), d.InvoiceNo & "  ·  " & d.InvoiceDate.ToString("MMM d, yyyy", Formatters.Culture), UiTheme.TextPrimary),
             Tuple.Create("Total", Formatters.Peso(d.InvoiceTotal), UiTheme.TextPrimary),
             Tuple.Create("Paid", Formatters.Peso(d.InvoicePaid), UiTheme.Success),
             Tuple.Create("Balance", Formatters.Peso(d.InvoiceBalance), If(d.InvoiceBalance > 0D, UiTheme.Danger, UiTheme.TextMuted))}
@@ -344,10 +344,13 @@ Public Class frmRevenueDetails
             New DetailField("Contact no.", OrDash(d.CustomerContact)),
             New DetailField("Email", OrDash(d.CustomerEmail))}
 
+        Dim overdue As Boolean = CreditTerms.IsOverdue(d.DueDate, d.InvoiceBalance) AndAlso Not d.IsDeleted
         Dim invoice As New List(Of DetailField) From {
             DetailField.Heading("Invoice"),
             New DetailField("Invoice no.", d.InvoiceNo),
             New DetailField("Invoice date", DateText(d.InvoiceDate)),
+            New DetailField("Credit terms", CreditTerms.LongText(d.TermsDays)),
+            New DetailField("Due date", DateText(d.DueDate) & If(overdue, " (overdue)", ""), If(overdue, UiTheme.Danger, Nothing)),
             New DetailField("Service", d.ServiceName),
             New DetailField("Package", OrDash(d.PackageName)),
             New DetailField("Category", d.CategoryName),

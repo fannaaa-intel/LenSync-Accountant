@@ -272,6 +272,43 @@ Public Class ThemedGrid
     End Function
 
     ''' <summary>
+    ''' Hides the optional columns, one by one in the order given, until the minimum widths of the rest fit the grid,
+    ''' and shows them again when there is room. A column hidden this way is still exported (Tag "export").
+    ''' unwanted: columns the screen doesn't use right now (always hidden, not exported).
+    ''' </summary>
+    Public Sub FitColumns(unwanted As ICollection(Of String), ParamArray optionalColumns As String())
+        Dim need As Integer = Columns.Cast(Of DataGridViewColumn)().Where(Function(c) Not unwanted.Contains(c.Name)).Sum(Function(c) c.MinimumWidth)
+        Dim dropped As New HashSet(Of String)
+        For Each col In optionalColumns
+            If need <= ClientSize.Width Then Exit For
+            If unwanted.Contains(col) Then Continue For
+            dropped.Add(col)
+            need -= Columns(col).MinimumWidth
+        Next
+        For Each c As DataGridViewColumn In Columns
+            If Not unwanted.Contains(c.Name) AndAlso Not optionalColumns.Contains(c.Name) Then Continue For
+            c.Tag = If(dropped.Contains(c.Name), "export", Nothing)
+            Dim show As Boolean = Not unwanted.Contains(c.Name) AndAlso Not dropped.Contains(c.Name)
+            If c.Visible <> show Then c.Visible = show
+        Next
+
+        ' Share the width out here: every column gets its minimum plus its part of what is left. (With the original
+        ' weights the grid's own Fill can end up some pixels wider than the window when there is little to spare.)
+        Dim shown As List(Of DataGridViewColumn) = Columns.Cast(Of DataGridViewColumn)().Where(Function(c) c.Visible).ToList()
+        Dim spare As Single = Math.Max(0, ClientSize.Width - shown.Sum(Function(c) c.MinimumWidth))
+        For Each c In Columns.Cast(Of DataGridViewColumn)().Where(Function(x) Not _weights.ContainsKey(x.Name))
+            _weights(c.Name) = c.FillWeight
+        Next
+        Dim totalWeight As Single = shown.Sum(Function(c) _weights(c.Name))
+        For Each c In shown
+            c.FillWeight = c.MinimumWidth + spare * _weights(c.Name) / totalWeight
+        Next
+    End Sub
+
+    ''' <summary>FitColumns: the weights the columns were added with.</summary>
+    Private ReadOnly _weights As New Dictionary(Of String, Single)
+
+    ''' <summary>
     ''' Paints a cell as a rounded badge (soft fill, colored text), keeping the row's background and
     ''' selection. Call from CellPainting, then set e.Handled = True.
     ''' </summary>

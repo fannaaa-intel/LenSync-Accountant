@@ -35,6 +35,8 @@ Public Class StudioSettings
     Public Property TaxType As String = ""
     Public Property TaxRate As Decimal
     Public Property CapitalisationThreshold As Decimal = 10000D
+    ''' <summary>Credit terms for income that Billing sends without terms (Settings > General).</summary>
+    Public Property DefaultCreditTermsDays As Integer = CreditTerms.DefaultDays
 
     ' User and access
     Public Property PasswordMinLength As Integer = 8

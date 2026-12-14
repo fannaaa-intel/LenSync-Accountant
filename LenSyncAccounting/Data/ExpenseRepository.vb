@@ -131,7 +131,7 @@ Public NotInheritable Class ExpenseRepository
     ' Adjustment counts: Posted entries not reversed by a posted reversal, and Draft entries.
     Private Const RowsSelect As String =
         "SELECT e.id, e.transaction_no, e.source, COALESCE(e.source_ref, '') AS source_ref, COALESCE(e.reference_no, '') AS reference_no, " &
-        "       e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, ec.name AS category_name, e.expense_date, e.due_date, " &
+        "       e.expense_name, COALESCE(e.supplier_name, '') AS supplier_name, ec.name AS category_name, e.expense_date, e.credit_terms_days, e.due_date, " &
         "       e.quantity, e.unit_price, e.total_amount, b.amount_paid, b.pending_amount, b.balance, COALESCE(pm.name, '') AS method, " &
         "       b.payment_status, b.recorded_status, b.unverified_payments, COALESCE(fa.asset_no, '') AS asset_no, ec.can_capitalise, " &
         "       e.is_verified, e.is_rejected, COALESCE(e.rejection_reason, '') AS rejection_reason, e.created_by, " &
@@ -208,6 +208,7 @@ Public NotInheritable Class ExpenseRepository
                         .SupplierName = Convert.ToString(r("supplier_name")),
                         .CategoryName = Convert.ToString(r("category_name")),
                         .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                        .TermsDays = NullableInt(r("credit_terms_days")),
                         .DueDate = NullableDate(r("due_date")),
                         .Quantity = Convert.ToDecimal(r("quantity")),
                         .UnitPrice = Convert.ToDecimal(r("unit_price")),
@@ -397,6 +398,7 @@ Public NotInheritable Class ExpenseRepository
                         .AccountName = Str(r("account_name")),
                         .AccountType = Str(r("account_type")),
                         .ExpenseDate = Convert.ToDateTime(r("expense_date")).Date,
+                        .TermsDays = NullableInt(r("credit_terms_days")),
                         .DueDate = NullableDate(r("due_date")),
                         .Quantity = Convert.ToDecimal(r("quantity")),
                         .UnitPrice = Convert.ToDecimal(r("unit_price")),
@@ -948,7 +950,10 @@ Public NotInheritable Class ExpenseRepository
         If input.PaymentStatus <> ExpenseRules.StatusUnpaid AndAlso Not input.MethodId.HasValue Then
             Return "Choose how it was paid (payment method)."
         End If
-        If input.DueDate.HasValue AndAlso input.DueDate.Value.Date < input.ExpenseDate.Date Then
+        If input.TermsDays.HasValue AndAlso Not CreditTerms.IsValid(input.TermsDays.Value) Then
+            Return TermsProblem
+        End If
+        If Not input.TermsDays.HasValue AndAlso input.DueDate.HasValue AndAlso input.DueDate.Value.Date < input.ExpenseDate.Date Then
             Return "The due date can't be before the expense date."
         End If
         If input.ExpenseDate.Date > Date.Today.AddDays(1) Then Return "The expense date can't be in the future."
@@ -964,6 +969,15 @@ Public NotInheritable Class ExpenseRepository
             If why IsNot Nothing Then Return why
         End If
         Return Nothing
+    End Function
+
+    Public Shared ReadOnly TermsProblem As String =
+        $"Type the credit terms as whole days from 0 to {CreditTerms.MaxDays} (0 = due on receipt), or leave them empty."
+
+    ''' <summary>Date + terms; the typed due date (or none) when there are no terms.</summary>
+    Private Shared Function DueDateFor(input As OperatingExpenseInput) As Date?
+        If input.TermsDays.HasValue Then Return CreditTerms.DueDate(input.ExpenseDate, input.TermsDays.Value)
+        Return If(input.DueDate.HasValue, input.DueDate.Value.Date, CType(Nothing, Date?))
     End Function
 
     Private Shared Function PaidAmount(input As OperatingExpenseInput) As Decimal
@@ -1020,12 +1034,13 @@ Public NotInheritable Class ExpenseRepository
                     Dim no As String = IntegrationService.NextNumber(conn, tx, "EXP")
                     If Not String.IsNullOrEmpty(input.NewAttachmentPath) Then stored = AttachmentService.Store(input.NewAttachmentPath, no)
                     Dim paid As Decimal = PaidAmount(input)
+                    Dim due As Date? = DueDateFor(input)
                     Dim newId As Integer
                     Using cmd As New MySqlCommand(
                         "INSERT INTO expense_transactions (transaction_no, source, reference_no, expense_name, description, supplier_name, " &
-                        " expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, " &
+                        " expense_category_id, expense_date, credit_terms_days, due_date, quantity, unit_price, total_amount, " &
                         " attachment_path, is_verified, created_by, created_at) " &
-                        "VALUES (@no, 'Operating', @ref, @name, @desc, @payee, @cat, @date, @due, 1, @amt, @amt, @att, 0, @u, NOW())",
+                        "VALUES (@no, 'Operating', @ref, @name, @desc, @payee, @cat, @date, @terms, @due, 1, @amt, @amt, @att, 0, @u, NOW())",
                         conn, tx)
                         cmd.Parameters.AddWithValue("@no", no)
                         cmd.Parameters.AddWithValue("@ref", NullIfEmpty(input.ReferenceNo))
@@ -1034,7 +1049,8 @@ Public NotInheritable Class ExpenseRepository
                         cmd.Parameters.AddWithValue("@payee", NullIfEmpty(input.Payee))
                         cmd.Parameters.AddWithValue("@cat", cat.Id)
                         cmd.Parameters.AddWithValue("@date", d)
-                        cmd.Parameters.AddWithValue("@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@terms", If(input.TermsDays.HasValue, CObj(input.TermsDays.Value), DBNull.Value))
+                        cmd.Parameters.AddWithValue("@due", If(due.HasValue, CObj(due.Value), DBNull.Value))
                         cmd.Parameters.AddWithValue("@amt", input.Amount)
                         cmd.Parameters.AddWithValue("@att", If(stored Is Nothing, DBNull.Value, CObj(stored)))
                         cmd.Parameters.AddWithValue("@u", Session.CurrentUser.Id)
@@ -1042,7 +1058,7 @@ Public NotInheritable Class ExpenseRepository
                         newId = CInt(cmd.LastInsertedId)
                     End Using
                     AuditService.Log(conn, tx, AuditService.Actions.Add, Table, newId, Nothing,
-                                     Snapshot(no, input, cat.Name, method, paid, stored),
+                                     Snapshot(no, input, due, cat.Name, method, paid, stored),
                                      $"Added operating expense {no}: {input.ExpenseName.Trim()}, {cat.Name}, {Formatters.Peso(input.Amount)} ({input.PaymentStatus}).")
                     ' What was paid when the bill was entered is its first payment (pending, like the bill).
                     If paid > 0D Then
@@ -1092,6 +1108,11 @@ Public NotInheritable Class ExpenseRepository
                     End If
 
                     Dim old As Dictionary(Of String, Object) = LoadSnapshot(conn, tx, s.Id)
+                    ' Same date and terms as before: the due date stays as it is (records from before Phase 11.3 got the
+                    ' default terms but kept the due date they already had). Otherwise it is date + terms again.
+                    Dim due As Date? = DueDateFor(input)
+                    If input.TermsDays.HasValue AndAlso SameValue(old("credit_terms_days"), input.TermsDays.Value) AndAlso
+                       SameValue(old("expense_date"), newDate) AndAlso old("due_date") IsNot Nothing Then due = CDate(old("due_date"))
                     Dim cat As ExpenseCategoryItem = CheckCategory(conn, tx, input.CategoryId, CInt(old("category_id")))
                     Dim method As String = MethodName(conn, tx, input.MethodId)
                     Dim attachment As String = CStr(old("attachment"))
@@ -1145,17 +1166,18 @@ Public NotInheritable Class ExpenseRepository
 
                     Execute(conn, tx,
                             "UPDATE expense_transactions SET reference_no = @ref, expense_name = @name, description = @desc, supplier_name = @payee, " &
-                            "expense_category_id = @cat, expense_date = @date, due_date = @due, quantity = 1, unit_price = @amt, total_amount = @amt, " &
+                            "expense_category_id = @cat, expense_date = @date, credit_terms_days = @terms, due_date = @due, quantity = 1, unit_price = @amt, total_amount = @amt, " &
                             "attachment_path = @att, updated_by = @u, " &
                             "is_rejected = 0, rejected_by = NULL, rejected_at = NULL, rejection_reason = NULL " &
                             "WHERE id = @id",
                             "@ref", NullIfEmpty(input.ReferenceNo), "@name", input.ExpenseName.Trim(), "@desc", NullIfEmpty(input.Description),
                             "@payee", NullIfEmpty(input.Payee), "@cat", cat.Id, "@date", newDate,
-                            "@due", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), DBNull.Value),
+                            "@terms", If(input.TermsDays.HasValue, CObj(input.TermsDays.Value), DBNull.Value),
+                            "@due", If(due.HasValue, CObj(due.Value), DBNull.Value),
                             "@amt", input.Amount, "@att", If(String.IsNullOrEmpty(attachment), DBNull.Value, CObj(attachment)),
                             "@u", Session.CurrentUser.Id, "@id", s.Id)
 
-                    Dim now As Dictionary(Of String, Object) = Snapshot(s.TransactionNo, input, cat.Name, method, paid, attachment)
+                    Dim now As Dictionary(Of String, Object) = Snapshot(s.TransactionNo, input, due, cat.Name, method, paid, attachment)
                     Dim oldChanged As New Dictionary(Of String, Object)
                     Dim newChanged As New Dictionary(Of String, Object)
                     For Each key In now.Keys
@@ -1212,14 +1234,15 @@ Public NotInheritable Class ExpenseRepository
     End Sub
 
     ''' <summary>The values audit_log records for an operating expense (same keys as LoadSnapshot).</summary>
-    Private Shared Function Snapshot(no As String, input As OperatingExpenseInput, categoryName As String, methodName As String,
+    Private Shared Function Snapshot(no As String, input As OperatingExpenseInput, due As Date?, categoryName As String, methodName As String,
                                      paid As Decimal, attachment As String) As Dictionary(Of String, Object)
         Return AuditService.Values(
             "transaction_no", no,
             "expense_name", input.ExpenseName.Trim(),
             "category", categoryName,
             "expense_date", input.ExpenseDate.Date,
-            "due_date", If(input.DueDate.HasValue, CObj(input.DueDate.Value.Date), Nothing),
+            "credit_terms_days", If(input.TermsDays.HasValue, CObj(input.TermsDays.Value), Nothing),
+            "due_date", If(due.HasValue, CObj(due.Value), Nothing),
             "total_amount", input.Amount,
             "amount_paid", paid,
             "payment_status", input.PaymentStatus,
@@ -1245,6 +1268,7 @@ Public NotInheritable Class ExpenseRepository
                     "expense_name", Str(r("expense_name")),
                     "category", Str(r("category_name")),
                     "expense_date", Convert.ToDateTime(r("expense_date")).Date,
+                    "credit_terms_days", If(IsDBNull(r("credit_terms_days")), Nothing, CObj(Convert.ToInt32(r("credit_terms_days")))),
                     "due_date", If(IsDBNull(r("due_date")), Nothing, CObj(Convert.ToDateTime(r("due_date")).Date)),
                     "total_amount", Convert.ToDecimal(r("total_amount")),
                     "amount_paid", Convert.ToDecimal(r("paid_total")),

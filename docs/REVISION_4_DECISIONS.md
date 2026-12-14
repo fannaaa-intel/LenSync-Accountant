@@ -49,7 +49,8 @@ Item numbers are the client's own: S1–S3, then 1–17.
 - **Due date = transaction date + terms.** For revenue, the transaction date is the invoice date.
 - **Revenue:** Billing sends the terms. If it sends none, LenSync uses the default from Settings (30 days).
 - **Expenses:** the person adding an operating expense types the days, and LenSync fills in the due date.
-- Older records stay without terms.
+- Older records get the default terms. A due date is filled in only where there was none, and records in closed months
+  stay as they are. _(Changed by the user for Phase 11.3; the first answer was "older records stay without terms".)_
 - Terms affect only due dates and overdue amounts, never report totals.
 
 ## 2. Receivables and Payables screens
@@ -150,6 +151,7 @@ Not covered by the client's answers; the proposed answers were accepted on 2026-
 - **B.** A rejected import stays Rejected and out of the totals. The admin can approve it later.
 - **C.** A rejected bill payment is final. It stays as a record and stops counting, so the correct payment can be recorded.
 - **D.** An Inventory purchase keeps the due date Inventory sends. If there is none, it has no terms.
+  (New imports. Purchases already in LenSync got the default terms in migration 007, like every older record.)
 
 ## Still open
 

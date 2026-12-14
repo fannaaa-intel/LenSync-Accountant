@@ -205,6 +205,7 @@ Public NotInheritable Class DashboardRepository
         Const sql As String =
             "SELECT (SELECT COUNT(*) FROM v_invoice_balances WHERE balance > 0) AS open_invoices, " &
             "       (SELECT COALESCE(SUM(balance), 0) FROM v_invoice_balances WHERE balance > 0) AS receivables, " &
+            "       (SELECT COALESCE(SUM(overdue_balance), 0) FROM v_invoice_balances WHERE balance > 0) AS overdue_receivables, " &
             "       (SELECT COALESCE(SUM(open_bills), 0) FROM v_supplier_payables) AS open_bills, " &
             "       (SELECT COALESCE(SUM(balance), 0) FROM v_supplier_payables) AS payables, " &
             "       (SELECT COALESCE(SUM(overdue_balance), 0) FROM v_supplier_payables) AS overdue, " &
@@ -221,6 +222,7 @@ Public NotInheritable Class DashboardRepository
                 If r.Read() Then
                     a.InvoicesWithBalance = Convert.ToInt32(r("open_invoices"))
                     a.ReceivableBalance = Convert.ToDecimal(r("receivables"))
+                    a.OverdueReceivables = Convert.ToDecimal(r("overdue_receivables"))
                     a.UnpaidSupplierBills = Convert.ToInt32(r("open_bills"))
                     a.PayableBalance = Convert.ToDecimal(r("payables"))
                     a.OverduePayables = Convert.ToDecimal(r("overdue"))

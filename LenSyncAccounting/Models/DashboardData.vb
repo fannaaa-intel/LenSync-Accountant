@@ -145,6 +145,7 @@ End Class
 Public Class AttentionCounts
     Public Property InvoicesWithBalance As Integer
     Public Property ReceivableBalance As Decimal
+    Public Property OverdueReceivables As Decimal
     Public Property UnpaidSupplierBills As Integer
     Public Property PayableBalance As Decimal
     Public Property OverduePayables As Decimal

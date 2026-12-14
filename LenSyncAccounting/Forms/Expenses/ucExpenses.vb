@@ -454,21 +454,25 @@ Public Class ucExpenses
         g.AccessibleName = "Expense records"
         ' Minimum widths fit the header (plus its sort arrow) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate"). Per tab they add up to at most 1164, the grid's width at
-        ' 1366 × 768 even with the page scroll bar showing; spare width goes to supplier and description.
+        ' 1366 × 768 even with the page scroll bar showing; spare width goes to supplier and description. When they
+        ' don't fit, Method and one more give way (ApplySourceColumns); tooltips, details and exports keep them.
         g.AddColumn("colNo", "Transaction ID", 100, 122)
         g.AddColumn("colSource", "Source", 88, 96)
         g.AddColumn("colRef", "Reference", 92, 92)
         g.AddColumn("colSupplier", "Supplier / Payee", 210, 100)
-        g.AddColumn("colItem", "Description", 260, 112)
+        g.AddColumn("colItem", "Description", 260, 108)
         g.AddColumn("colCategory", "Category", 150, 100)
         g.AddColumn("colDate", "Date", 100, 112, GetType(Date), "MMM d, yyyy")
         g.AddColumn("colQty", "Qty × Price", 110, 104)
-        g.AddColumn("colDue", "Due Date", 96, 96, GetType(Date), "MMM d, yyyy")
+        g.AddColumn("colTerms", "Terms", 80, 80)
+        g.AddColumn("colDue", "Due Date", 112, 112, GetType(Date), "MMM d, yyyy")
         g.AddColumn("colTotal", "Total", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         g.AddColumn("colMethod", "Method", 90, 84)
         g.AddColumn("colStatus", "Status", 104, 110)
         g.AddColumn("colReview", "Review", 116, 124)
         g.Columns("colDate").ToolTipText = "Purchase date (Inventory) or expense date (Operating)"
+        g.Columns("colTerms").ToolTipText = "Credit terms: n/30 = 30 days to pay from the date of the bill"
+        g.Columns("colDue").ToolTipText = "When it must be paid (red = overdue)"
         g.Columns("colTotal").ToolTipText = "Total amount of the bill"
         g.Columns("colStatus").ToolTipText = "Payment status (the cell tooltip shows what is still owed)"
         AddHandler g.CellFormatting, AddressOf GridCellFormatting
@@ -513,13 +517,10 @@ Public Class ucExpenses
         ShowRowMenu(dgvExpenses.PointToScreen(New Point(r.X + UiHelper.Dpi(24), r.Bottom)))
     End Sub
 
-    ''' <summary>Columns and headers for the tab: All shows Source; Inventory shows Qty × Price; Operating shows Due Date.</summary>
+    ''' <summary>Columns and headers for the tab: All shows Source; Inventory shows Qty × Price. Every tab shows Terms and Due Date.</summary>
     Private Sub ApplySourceColumns()
         Dim tab As ExpenseSource = SourceTab
         Dim g As ThemedGrid = dgvExpenses
-        g.Columns("colSource").Visible = tab = ExpenseSource.All
-        g.Columns("colQty").Visible = tab = ExpenseSource.Inventory
-        g.Columns("colDue").Visible = tab = ExpenseSource.Operating
         Select Case tab
             Case ExpenseSource.Inventory
                 g.Columns("colSupplier").HeaderText = "Supplier"
@@ -532,10 +533,20 @@ Public Class ucExpenses
                 g.Columns("colRef").HeaderText = "Receipt No."
                 g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(100)
             Case Else
-                g.Columns("colSupplier").HeaderText = "Supplier / Payee"
+                g.Columns("colSupplier").HeaderText = "Paid To"
                 g.Columns("colItem").HeaderText = "Description"
                 g.Columns("colRef").HeaderText = "Reference"
-                g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(124)
+                g.Columns("colSupplier").MinimumWidth = UiHelper.Dpi(100)
+        End Select
+        FitGridColumns()
+    End Sub
+
+    ''' <summary>Shows the tab's columns; on a narrow window Method gives way first, then Reference / Qty × Price.</summary>
+    Private Sub FitGridColumns()
+        Select Case SourceTab
+            Case ExpenseSource.Inventory : dgvExpenses.FitColumns({"colSource"}, "colMethod", "colQty", "colRef")
+            Case ExpenseSource.Operating : dgvExpenses.FitColumns({"colSource", "colQty"}, "colMethod", "colRef")
+            Case Else : dgvExpenses.FitColumns({"colQty"}, "colMethod", "colRef")
         End Select
     End Sub
 
@@ -735,6 +746,7 @@ Public Class ucExpenses
         Dim gridTop As Integer = below + Dpi(14)
         Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
         dgvExpenses.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
+        FitGridColumns()
         card.Invalidate()
     End Sub
 
@@ -870,8 +882,9 @@ Public Class ucExpenses
                 If e.Value Is Nothing OrElse IsDBNull(e.Value) Then
                     e.Value = "—"
                     e.FormattingApplied = True
-                ElseIf r.Balance > 0D AndAlso r.DueDate.HasValue AndAlso r.DueDate.Value < Date.Today AndAlso Not r.IsDeleted Then
+                ElseIf CreditTerms.IsOverdue(r.DueDate, r.Balance) AndAlso Not r.IsDeleted Then
                     e.CellStyle.ForeColor = UiTheme.Danger
+                    e.CellStyle.SelectionForeColor = UiTheme.Danger
                 End If
         End Select
     End Sub
@@ -1058,19 +1071,20 @@ Public Class ucExpenses
             Dim qty As String = If(r.IsOperating, "—",
                                    r.Quantity.ToString("#,##0.##", Formatters.Culture) & " × " & Formatters.Peso(r.UnitPrice))
             row.CreateCells(dgvExpenses, r.TransactionNo, r.Source, r.ReferenceNo, r.SupplierName, r.ExpenseName, r.CategoryName,
-                            r.ExpenseDate, qty, If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), r.TotalAmount, r.MethodName,
+                            r.ExpenseDate, qty, CreditTerms.Text(r.TermsDays), If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing), r.TotalAmount, r.MethodName,
                             r.StatusText, r.ReviewText)
             row.Tag = r
-            row.Cells(11).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid (approved) {Formatters.Peso(r.AmountPaid)}" &
+            row.Cells(12).ToolTipText = $"Total {Formatters.Peso(r.TotalAmount)} · paid (approved) {Formatters.Peso(r.AmountPaid)}" &
                                         If(r.PendingAmount > 0D, $" · pending {Formatters.Peso(r.PendingAmount)}", "") &
                                         $" · still owed {Formatters.Peso(r.Balance)}" &
                                         If(r.DueDate.HasValue, " · due " & r.DueDate.Value.ToString("MMM d, yyyy", Formatters.Culture), "") &
                                         If(r.IsVerified, "", " · status as recorded: the bill isn't approved yet") &
-                                        If(r.IsCapitalised, " · capitalised as " & r.AssetNo, "")
+                                        If(r.IsCapitalised, " · capitalised as " & r.AssetNo, "") &
+                                        If(r.MethodName.Length > 0, " · " & r.MethodName, "")
             If r.PostedAdjustments > 0 OrElse r.DraftAdjustments > 0 Then
-                row.Cells(12).ToolTipText = If(r.DraftAdjustments > 0, "An adjustment waits to be posted", "Adjusted by a posted journal entry")
+                row.Cells(13).ToolTipText = If(r.DraftAdjustments > 0, "An adjustment waits to be posted", "Adjusted by a posted journal entry")
             End If
-            If r.IsRejected Then row.Cells(12).ToolTipText = "Rejected: " & r.RejectionReason
+            If r.IsRejected Then row.Cells(13).ToolTipText = "Rejected: " & r.RejectionReason
             list.Add(row)
         Next
         dgvExpenses.Rows.AddRange(list.ToArray())

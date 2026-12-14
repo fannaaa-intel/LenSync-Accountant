@@ -5,7 +5,8 @@ Imports MySql.Data.MySqlClient
 ''' Add Operating Expense (Admin and Staff) and Edit (the administrator: any that isn't
 ''' approved yet; staff: only one they added, while it is Pending or Rejected).
 ''' Fields from SPEC.md: Expense ID (EXP- number, assigned when saved), name, category, description, amount,
-''' expense date, due date (optional), payment method, payment status, receipt / reference no. and a receipt
+''' expense date, credit terms in days (optional, shown as n/30), due date (date + terms, read-only; typed only when
+''' the terms are blank), payment method, payment status, receipt / reference no. and a receipt
 ''' attachment (JPG, PNG or PDF up to 10 MB, copied into the attachments folder). Plus "Paid to" and the amount
 ''' paid for Partially Paid. Buttons: Cancel, Clear (Reset when editing), Save Expense.
 ''' New expenses start pending, like imports: they count in the totals once the administrator approves them.
@@ -32,12 +33,14 @@ Public Class frmAddOperatingExpense
     Private _busy As Boolean
     Private _loadError As String
     Private _savedNo As String
+    Private _typedDue As Date?                   ' due date picked while there are no terms
 
     Private ReadOnly lblHeaderCaption As New Label()
     Private ReadOnly lblHeaderTitle As New Label()
     Private ReadOnly lblHeaderSub As New Label()
     Private ReadOnly txtId As New RoundedTextBox()
     Private ReadOnly dtpDate As New RoundedDatePicker()
+    Private ReadOnly txtTerms As New RoundedTextBox()
     Private ReadOnly dtpDue As New RoundedDatePicker()
     Private ReadOnly txtName As New RoundedTextBox()
     Private ReadOnly cboCategory As New RoundedDropDown()
@@ -87,12 +90,21 @@ Public Class frmAddOperatingExpense
 
         txtId.ReadOnly = True
         txtId.TabStop = False
+        If Not IsEdit Then tips.SetToolTip(txtId.InnerTextBox, "The next number; it is assigned when the expense is saved.")
         txtId.Text = "Loading…"
         dtpDate.SetDate(Date.Today)
         dtpDue.AllowEmpty = True
         dtpDue.EmptyText = "No due date"
         dtpDue.SetDate(Date.Today, empty:=True)
-        tips.SetToolTip(dtpDue, "Optional: when it has to be paid. Click the X or press Delete to remove it.")
+        tips.SetToolTip(dtpDue, "Expense date + credit terms. Without terms, pick the date here (optional; the X or Delete removes it).")
+        txtTerms.MaxLength = 6
+        txtTerms.PlaceholderText = "e.g. 30"
+        tips.SetToolTip(txtTerms.InnerTextBox, "Days to pay: 30 means n/30, 0 means due on receipt. Leave it empty when there are no terms.")
+        AddHandler txtTerms.TextChanged, Sub(s, e) UpdateDueDate()
+        AddHandler txtTerms.InnerTextBox.Enter, Sub(s, e) ShowTerms(editing:=True)
+        AddHandler txtTerms.InnerTextBox.Leave, Sub(s, e) ShowTerms(editing:=False)
+        AddHandler dtpDate.ValuePicked, Sub(s, e) UpdateDueDate()
+        AddHandler dtpDue.ValuePicked, Sub(s, e) _typedDue = If(dtpDue.IsEmpty, CType(Nothing, Date?), dtpDue.Value)
         txtName.MaxLength = ExpenseRules.MaxNameLength
         txtName.PlaceholderText = "e.g. Electric bill - November"
         cboCategory.Items = {"Loading…"}
@@ -117,7 +129,7 @@ Public Class frmAddOperatingExpense
         AddHandler txtAmount.TextChanged, Sub(s, e) OnAmountChanged()
         AddHandler txtAmount.Leave, Sub(s, e) TidyAmount(txtAmount)
         AddHandler txtPaid.Leave, Sub(s, e) TidyAmount(txtPaid)
-        For Each c As Control In New Control() {txtName, txtAmount, txtPaid, txtRef, txtPayee}
+        For Each c As Control In New Control() {txtName, txtTerms, txtAmount, txtPaid, txtRef, txtPayee}
             AddHandler c.TextChanged, Sub(s, e) CType(s, RoundedTextBox).HasError = False
         Next
 
@@ -147,6 +159,7 @@ Public Class frmAddOperatingExpense
         Controls.AddRange(New Control() {lblHeaderCaption, lblHeaderTitle, lblHeaderSub})
         AddField("Expense ID", txtId)
         AddField("Expense Date *", dtpDate)
+        AddField("Credit Terms (days)", txtTerms)
         AddField("Due Date", dtpDue)
         AddField("Expense Name *", txtName)
         AddField("Expense Category *", cboCategory)
@@ -160,7 +173,7 @@ Public Class frmAddOperatingExpense
         AddField("Receipt Attachment", pnlReceipt)
         Controls.AddRange(New Control() {ntcNotice, btnCancel, btnClear, btnSave})
 
-        Dim order As Control() = {dtpDate, dtpDue, txtName, cboCategory, txtAmount, cboStatus, cboMethod, txtPaid, txtRef, txtPayee,
+        Dim order As Control() = {dtpDate, txtTerms, dtpDue, txtName, cboCategory, txtAmount, cboStatus, cboMethod, txtPaid, txtRef, txtPayee,
                                   txtDescription, btnAttach, btnRemove, btnOpen, btnCancel, btnClear, btnSave}
         For i As Integer = 0 To order.Length - 1
             order(i).TabIndex = i
@@ -242,7 +255,10 @@ Public Class frmAddOperatingExpense
         y = lblHeaderSub.Bottom + Dpi(18)
 
         Dim b As Integer
-        b = Place(txtId, x1, y, col, fh) : Place(dtpDate, x2, y, col, fh) : Place(dtpDue, x3, y, col3W, fh)
+        Dim quarter As Integer = (inner - gap * 3) \ 4
+        Dim step4 As Integer = quarter + gap
+        b = Place(txtId, pad, y, quarter, fh) : Place(dtpDate, pad + step4, y, quarter, fh)
+        Place(txtTerms, pad + step4 * 2, y, quarter, fh) : Place(dtpDue, pad + step4 * 3, y, inner - step4 * 3, fh)
         y = b + Dpi(RowGap96)
         b = Place(txtName, x1, y, col * 2 + gap, fh) : Place(cboCategory, x3, y, col3W, fh)
         y = b + Dpi(RowGap96)
@@ -378,7 +394,9 @@ Public Class frmAddOperatingExpense
         lblHeaderTitle.Text = "Edit " & d.TransactionNo
         txtId.Text = d.TransactionNo
         dtpDate.SetDate(d.ExpenseDate)
-        dtpDue.SetDate(If(d.DueDate, d.ExpenseDate), empty:=Not d.DueDate.HasValue)
+        _typedDue = If(d.TermsDays.HasValue, CType(Nothing, Date?), d.DueDate)
+        txtTerms.Text = TermsInput(d.TermsDays)
+        UpdateDueDate()
         txtName.Text = d.ExpenseName
         cboCategory.SelectedIndex = 1 + _categories.FindIndex(Function(c) c.Id = d.CategoryId)
         txtAmount.Text = Formatters.AmountInput(d.TotalAmount)
@@ -446,7 +464,39 @@ Public Class frmAddOperatingExpense
         End If
         labels(cboMethod).Text = If(unpaid, "Payment Method", "Payment Method *")
         labels(txtPaid).Text = If(status = ExpenseRules.StatusPartial, "Amount Paid *", "Amount Paid")
-        labels(dtpDue).Text = If(unpaid OrElse status = ExpenseRules.StatusPartial, "Due Date (when it must be paid)", "Due Date")
+    End Sub
+
+    ''' <summary>"n/30" ("n/0" = due on receipt), or "" when there are no terms.</summary>
+    Private Shared Function TermsInput(days As Integer?) As String
+        Return If(days.HasValue, "n/" & days.Value.ToString(Globalization.CultureInfo.InvariantCulture), "")
+    End Function
+
+    ''' <summary>While the box has the focus it shows the plain number ("30"); otherwise "n/30".</summary>
+    Private Sub ShowTerms(editing As Boolean)
+        Dim days As Integer? = Nothing
+        If Not CreditTerms.TryParse(txtTerms.Text, days) OrElse Not days.HasValue Then Return
+        txtTerms.Text = If(editing, days.Value.ToString(Globalization.CultureInfo.InvariantCulture), TermsInput(days))
+        If editing Then txtTerms.InnerTextBox.SelectAll()
+    End Sub
+
+    ''' <summary>
+    ''' Terms: due date = expense date + terms, read-only. No terms: the user picks it (or none). An edited record
+    ''' whose date and terms are unchanged keeps its saved due date, as ExpenseRepository.UpdateOperating does.
+    ''' </summary>
+    Private Sub UpdateDueDate()
+        Dim days As Integer? = Nothing
+        Dim valid As Boolean = CreditTerms.TryParse(txtTerms.Text, days)
+        Dim due As Date? = _typedDue
+        If Not valid Then
+            due = Nothing
+        ElseIf days.HasValue Then
+            due = CreditTerms.DueDate(dtpDate.Value, days.Value)
+            If _original IsNot Nothing AndAlso _original.DueDate.HasValue AndAlso Nullable.Equals(_original.TermsDays, days) AndAlso
+               _original.ExpenseDate = dtpDate.Value Then due = _original.DueDate
+        End If
+        dtpDue.Enabled = valid AndAlso Not days.HasValue
+        dtpDue.AllowEmpty = dtpDue.Enabled
+        dtpDue.SetDate(If(due, dtpDate.Value), empty:=Not due.HasValue)
     End Sub
 
     Private Sub OnAmountChanged()
@@ -521,9 +571,11 @@ Public Class frmAddOperatingExpense
             If _original IsNot Nothing Then ShowOriginal()
             Return
         End If
-        txtId.Text = If(_options Is Nothing, "—", _options.NextNumber & "  (assigned when saved)")
+        txtId.Text = If(_options Is Nothing, "—", _options.NextNumber & "  (next no.)")
         dtpDate.SetDate(Date.Today)
-        dtpDue.SetDate(Date.Today, empty:=True)
+        _typedDue = Nothing
+        txtTerms.Clear()
+        UpdateDueDate()
         txtName.Clear()
         cboCategory.SelectedIndex = 0
         txtAmount.Clear()
@@ -536,7 +588,7 @@ Public Class frmAddOperatingExpense
         txtDescription.Clear()
         _attachPath = ""
         _removeAttachment = False
-        For Each t In New RoundedTextBox() {txtName, txtAmount, txtPaid, txtRef, txtPayee}
+        For Each t In New RoundedTextBox() {txtName, txtTerms, txtAmount, txtPaid, txtRef, txtPayee}
             t.HasError = False
         Next
         HideNotice()
@@ -547,7 +599,7 @@ Public Class frmAddOperatingExpense
     Private Function IsDirty() As Boolean
         If _options Is Nothing Then Return False
         If IsEdit Then Return True   ' cheap: confirm on Cancel only for Add with typed data
-        Return txtName.Text.Trim().Length > 0 OrElse txtAmount.Text.Trim().Length > 0 OrElse txtRef.Text.Trim().Length > 0 OrElse
+        Return txtName.Text.Trim().Length > 0 OrElse txtTerms.Text.Trim().Length > 0 OrElse txtAmount.Text.Trim().Length > 0 OrElse txtRef.Text.Trim().Length > 0 OrElse
                txtDescription.Text.Trim().Length > 0 OrElse _attachPath.Length > 0
     End Function
 
@@ -566,6 +618,8 @@ Public Class frmAddOperatingExpense
     ''' <summary>The input from the fields, or Nothing (with the problem shown) when a field can't be read.</summary>
     Private Function ReadInput() As OperatingExpenseInput
         Dim amount As Decimal, paid As Decimal
+        Dim terms As Integer? = Nothing
+        If Not CreditTerms.TryParse(txtTerms.Text, terms) Then Return Problem(txtTerms, ExpenseRepository.TermsProblem)
         If Not Formatters.TryParseAmount(txtAmount.Text, amount) OrElse amount <= 0D Then
             Return Problem(txtAmount, "Type the amount, for example 1,500.00.")
         End If
@@ -576,6 +630,7 @@ Public Class frmAddOperatingExpense
         Dim methodIndex As Integer = cboMethod.SelectedIndex - 1
         Dim input As New OperatingExpenseInput With {
             .ExpenseDate = dtpDate.Value,
+            .TermsDays = terms,
             .DueDate = If(dtpDue.IsEmpty, CType(Nothing, Date?), dtpDue.Value),
             .ExpenseName = txtName.Text.Trim(),
             .CategoryId = If(catIndex >= 0 AndAlso catIndex < _categories.Count, _categories(catIndex).Id, 0),

@@ -15,7 +15,7 @@ Public Class ucSettingsNotifications
 
     Public Sub New()
         Dim card As SettingsCard = AddCard("Dashboard alerts", "Shown in the dashboard's ""Needs attention"" tile for everyone who logs in.")
-        card.AddToggle(tglBalances, "Invoices from the Billing System with a balance still to collect.")
+        card.AddToggle(tglBalances, "Invoices from the Billing System with a balance still to collect (in red when any is overdue).")
         card.AddToggle(tglPayables, "Supplier bills not fully paid (overdue ones in red).")
         card.AddToggle(tglUnverified, "Imported income, expenses and bill payments the administrator hasn't approved yet: they don't count in reports until approved.")
         card.AddToggle(tglDuplicates, "Imports flagged as likely duplicates.")

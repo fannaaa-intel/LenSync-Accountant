@@ -424,19 +424,23 @@ Public Class ucRevenue
         ' Minimum widths fit the header (with its sort-glyph space) or the longest fixed value ("₱99,999.00",
         ' "Partially Paid", "Likely duplicate") and add up to 1164: the grid's width at 1366 × 768 even with
         ' the page scroll bar showing. Fixed-content columns have weights near their minimums, so extra
-        ' width (1920) goes to Customer and Service / Package. At 1366 the names get the room and
-        ' "Bank Transfer" ellipsizes; the cell tooltip shows any cut-off text.
+        ' width (1920) goes to Customer and Service / Package. At 1366 Method and Paid give their room to the
+        ' credit terms and due date (FitColumns): they are in the tooltips, the details and every export.
         g.AddColumn("colNo", "Transaction ID", 104, 122)
         g.AddColumn("colInvoice", "Invoice No.", 92, 96)
-        g.AddColumn("colCustomer", "Customer", 240, 104)
-        g.AddColumn("colService", "Service / Package", 300, 112)
+        g.AddColumn("colCustomer", "Customer", 240, 100)
+        g.AddColumn("colService", "Service / Package", 300, 106)
         g.AddColumn("colDate", "Payment Date", 104, 118, GetType(Date), "MMM d, yyyy")
         g.AddColumn("colMethod", "Method", 98, 84)
+        g.AddColumn("colTerms", "Terms", 80, 80)
+        g.AddColumn("colDue", "Due Date", 112, 112, GetType(Date), "MMM d, yyyy")
         g.AddColumn("colTotal", "Total", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         g.AddColumn("colPaid", "Paid", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         g.AddColumn("colBalance", "Balance", 96, 98, GetType(Decimal), Formatters.PesoFormat, rightAlign:=True)
         g.AddColumn("colStatus", "Status", 104, 110)
         g.AddColumn("colReview", "Review", 116, 124)
+        g.Columns("colTerms").ToolTipText = "Credit terms: n/30 = 30 days to pay from the invoice date"
+        g.Columns("colDue").ToolTipText = "Invoice date + terms (red = overdue)"
         g.Columns("colTotal").ToolTipText = "Invoice total"
         g.Columns("colPaid").ToolTipText = "Paid on the invoice so far (flagged and resolved rows left out)"
         g.Columns("colBalance").ToolTipText = "Still owed on the invoice"
@@ -705,6 +709,7 @@ Public Class ucRevenue
             Dim gridTop As Integer = below + Dpi(14)
             Dim gridBottom As Integer = card.Height - pad - FooterHeight - Dpi(10)
             dgvRevenue.Bounds = New Rectangle(pad, gridTop, inner, Math.Max(Dpi(120), gridBottom - gridTop))
+            dgvRevenue.FitColumns(New String() {}, "colMethod", "colPaid")
         End If
         card.Invalidate()
     End Sub
@@ -852,6 +857,14 @@ Public Class ucRevenue
                 If String.IsNullOrEmpty(TryCast(e.Value, String)) Then
                     e.Value = "—"
                     e.FormattingApplied = True
+                End If
+            Case "colDue"
+                If e.Value Is Nothing OrElse IsDBNull(e.Value) Then
+                    e.Value = "—"
+                    e.FormattingApplied = True
+                ElseIf r.IsOverdue Then
+                    e.CellStyle.ForeColor = UiTheme.Danger
+                    e.CellStyle.SelectionForeColor = UiTheme.Danger
                 End If
             Case "colBalance"
                 If r.InvoiceBalance <= 0D AndAlso Not r.IsDeleted Then e.CellStyle.ForeColor = UiTheme.TextMuted
@@ -1015,8 +1028,12 @@ Public Class ucRevenue
         Dim unverified As Integer = s.UnverifiedInRange
         bandSummary.SetValues(SegRevenue, Formatters.Peso(s.TotalRevenue), "Approved", UiTheme.Success,
                               If(s.JournalAdjustments <> 0D, "incl. " & Formatters.Peso(s.JournalAdjustments) & " adj.", RangeText()))
-        bandSummary.SetValues(SegOutstanding, Formatters.Peso(s.Outstanding),
-                              Formatters.Count(s.OpenInvoices, "open invoice", "open invoices"), UiTheme.DarkGold, "all dates")
+        Dim openInvoices As String = Formatters.Count(s.OpenInvoices, "open invoice", "open invoices")
+        If s.OverdueReceivables > 0D Then
+            bandSummary.SetValues(SegOutstanding, Formatters.Peso(s.Outstanding), Formatters.Peso(s.OverdueReceivables) & " overdue", UiTheme.DarkGold, openInvoices)
+        Else
+            bandSummary.SetValues(SegOutstanding, Formatters.Peso(s.Outstanding), openInvoices, UiTheme.DarkGold, "all dates")
+        End If
         bandSummary.SetValues(SegPayments, s.Transactions.ToString("#,##0", Formatters.Culture), "Approved", UiTheme.Success,
                               If(cash, "payments received", "invoices issued"))
         bandSummary.SetValues(SegReview, unverified.ToString("#,##0", Formatters.Culture),
@@ -1051,8 +1068,11 @@ Public Class ucRevenue
             Dim row As DataGridViewRow = DirectCast(dgvRevenue.RowTemplate.Clone(), DataGridViewRow)   ' keeps the row height
             row.CreateCells(dgvRevenue, r.TransactionNo, r.InvoiceNo, r.CustomerName, r.ServicePackage,
                             If(r.PaymentDate.HasValue, CObj(r.PaymentDate.Value), Nothing), r.MethodName,
+                            CreditTerms.Text(r.TermsDays), If(r.DueDate.HasValue, CObj(r.DueDate.Value), Nothing),
                             r.InvoiceTotal, r.InvoicePaid, r.InvoiceBalance, r.Status, r.ReviewText)
-            If r.IsRejected Then row.Cells(10).ToolTipText = "Rejected: " & r.RejectionReason
+            If r.IsOverdue Then row.Cells(6).ToolTipText = "Overdue: " & Formatters.Peso(r.InvoiceBalance) & " still owed"
+            row.Cells(9).ToolTipText = $"Paid so far {Formatters.Peso(r.InvoicePaid)}" & If(r.MethodName.Length > 0, " · this payment by " & r.MethodName, "")
+            If r.IsRejected Then row.Cells(12).ToolTipText = "Rejected: " & r.RejectionReason
             row.Tag = r
             If Not r.PaymentDate.HasValue Then
                 row.Cells(4).ToolTipText = $"Nothing paid in this transaction (invoice dated {r.TransactionDate.ToString("MMM d, yyyy", Formatters.Culture)})"
@@ -1289,7 +1309,8 @@ Public Class ucRevenue
         t.AddSummary("Revenue (approved)", Formatters.Peso(s.TotalRevenue) &
                      If(s.JournalAdjustments <> 0D, " (incl. " & Formatters.Peso(s.JournalAdjustments) & " journal adjustments)", ""))
         t.AddSummary("Outstanding (all open invoices, any date)",
-                     Formatters.Peso(s.Outstanding) & ", " & Formatters.Count(s.OpenInvoices, "open invoice", "open invoices"))
+                     Formatters.Peso(s.Outstanding) & ", " & Formatters.Count(s.OpenInvoices, "open invoice", "open invoices") &
+                     If(s.OverdueReceivables > 0D, ", " & Formatters.Peso(s.OverdueReceivables) & " overdue", ""))
         t.AddSummary("Payments (approved)", s.Transactions.ToString("#,##0", Formatters.Culture) &
                      If(_data.AccountingMethod = AccountingMethod.Accrual, " invoices issued", " payments received"))
         t.AddSummary("Pending (not in totals yet)", s.UnverifiedInRange.ToString("#,##0", Formatters.Culture))

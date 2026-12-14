@@ -13,10 +13,13 @@ Imports MySql.Data.MySqlClient
 '''   * flags likely duplicates: same invoice, amount and payment date as an earlier row, different source ref;
 '''   * stores empty package / reference / method values as NULL;
 '''   * each row and its audit_log "Import" row commit together; one summary audit row per Refresh.
+'''   * credit terms: the ones Billing sends (credit_terms_days, see ReadBillingPayments); without them, the ones the
+'''     invoice already has here, else Settings > General > Default credit terms. Due date = invoice date + terms.
 ''' New rows start pending: they reach the totals only after the administrator approves them.
 '''
 ''' Refresh from Inventory (Phase 5) works the same way on inventory_purchases → expense_transactions
 ''' (source 'Inventory'): skips known source refs, skips closed periods, creates missing suppliers, matches
+''' A purchase keeps the due date Inventory sends, and its terms are the days up to it; without one it has no terms.
 ''' category and payment method by name (unknown category → "Other Operating Expenses"), and flags likely
 ''' duplicates: same supplier, total amount and purchase date as an earlier purchase, different source ref.
 ''' GetInventoryPurchase reads one purchase back for "View purchase record".
@@ -67,16 +70,23 @@ Public NotInheritable Class IntegrationService
 
 #Region "Source (the part to replace when the real Billing System is connected)"
 
-    ''' <summary>Every transaction the Billing System has recorded, oldest first.</summary>
+    ''' <summary>
+    ''' EXPECTED FROM BILLING: the field that carries an invoice's credit terms. A whole number of days counted from
+    ''' invoice_date, 0 to 365: 30 = n/30, 0 = due on receipt. Every payment of an invoice carries the same number.
+    ''' NULL, a missing field or a number outside that range = Billing sent no terms, and LenSync uses its own.
+    ''' If the real Billing System names it differently, change only this constant.
+    ''' </summary>
+    Private Const BillingTermsField As String = "credit_terms_days"
+
+    ''' <summary>Every transaction the Billing System has recorded, oldest first. SELECT *: the terms field is optional.</summary>
     Private Shared Function ReadBillingPayments(conn As MySqlConnection) As List(Of BillingPayment)
         Const sql As String =
-            "SELECT id, source_ref, invoice_no, invoice_date, customer_name, customer_contact, customer_email, " &
-            "       service_name, package_name, invoice_total, amount_paid, balance_after, payment_date, " &
-            "       payment_method, reference_no, payment_status, recorded_at " &
-            "FROM billing_payments ORDER BY recorded_at, id"
+            "SELECT * FROM billing_payments ORDER BY recorded_at, id"
         Dim list As New List(Of BillingPayment)
         Using cmd As New MySqlCommand(sql, conn)
             Using r = cmd.ExecuteReader()
+                Dim termsAt As Integer = Enumerable.Range(0, r.FieldCount).
+                    Where(Function(i) String.Equals(r.GetName(i), BillingTermsField, StringComparison.OrdinalIgnoreCase)).DefaultIfEmpty(-1).First()
                 While r.Read()
                     list.Add(New BillingPayment With {
                         .StagingId = Convert.ToInt32(r("id")),
@@ -95,11 +105,18 @@ Public NotInheritable Class IntegrationService
                         .PaymentMethod = Text(r("payment_method")),
                         .ReferenceNo = Text(r("reference_no")),
                         .PaymentStatus = Text(r("payment_status")),
+                        .CreditTermsDays = BillingTerms(If(termsAt < 0, Nothing, r(termsAt))),
                         .RecordedAt = Convert.ToDateTime(r("recorded_at"))})
                 End While
             End Using
         End Using
         Return list
+    End Function
+
+    ''' <summary>The terms Billing sent, or Nothing when there are none or they aren't 0 to 365 whole days.</summary>
+    Private Shared Function BillingTerms(value As Object) As Integer?
+        Dim days As Integer? = Nothing
+        Return If(CreditTerms.TryParse(Text(value), days), days, Nothing)
     End Function
 
     ''' <summary>Trimmed text; NULL becomes "".</summary>
@@ -142,16 +159,18 @@ Public NotInheritable Class IntegrationService
                 Dim methodId As Integer? = lookups.Method(p.PaymentMethod)
                 Dim categoryId As Integer = If(package?.CategoryId, If(service?.CategoryId, lookups.FallbackCategoryId))
                 Dim dup As Tuple(Of Integer, String) = FindLikelyDuplicate(conn, tx, p)
+                Dim terms As Integer = If(p.CreditTermsDays, If(InvoiceTerms(conn, tx, p.InvoiceNo), lookups.DefaultTermsDays))
+                Dim due As Date = CreditTerms.DueDate(p.InvoiceDate, terms)
                 Dim no As String = NextNumber(conn, tx, "REV")
                 Dim dupNote As String = If(dup Is Nothing, Nothing, "Same invoice, amount and payment date as " & dup.Item2)
 
                 Const insertSql As String =
                     "INSERT INTO revenue_transactions " &
-                    " (transaction_no, source_system, source_ref, billing_payment_id, invoice_no, invoice_date, customer_id, customer_name, " &
+                    " (transaction_no, source_system, source_ref, billing_payment_id, invoice_no, invoice_date, credit_terms_days, due_date, customer_id, customer_name, " &
                     "  service_id, package_id, service_name, package_name, revenue_category_id, invoice_total, amount_paid, balance_after, " &
                     "  payment_date, payment_method_id, reference_no, payment_status, is_verified, is_duplicate, duplicate_of_id, duplicate_note, " &
                     "  imported_by, imported_at) " &
-                    "VALUES (@no, @src, @ref, @bpid, @inv, @invdate, @cust, @custname, @svc, @pkg, @svcname, @pkgname, @cat, @total, @paid, " &
+                    "VALUES (@no, @src, @ref, @bpid, @inv, @invdate, @terms, @due, @cust, @custname, @svc, @pkg, @svcname, @pkgname, @cat, @total, @paid, " &
                     "        @bal, @paydate, @pm, @refno, @status, 0, @dup, @dupof, @dupnote, @by, NOW())"
                 Dim newId As Long
                 Using cmd As New MySqlCommand(insertSql, conn, tx)
@@ -161,6 +180,8 @@ Public NotInheritable Class IntegrationService
                     cmd.Parameters.AddWithValue("@bpid", DbValue(p.StagingId))
                     cmd.Parameters.AddWithValue("@inv", p.InvoiceNo)
                     cmd.Parameters.AddWithValue("@invdate", p.InvoiceDate)
+                    cmd.Parameters.AddWithValue("@terms", terms)
+                    cmd.Parameters.AddWithValue("@due", due)
                     cmd.Parameters.AddWithValue("@cust", customerId)
                     cmd.Parameters.AddWithValue("@custname", p.CustomerName)
                     cmd.Parameters.AddWithValue("@svc", DbValue(service?.Id))
@@ -190,6 +211,7 @@ Public NotInheritable Class IntegrationService
                                  AuditService.Values("transaction_no", no, "source_ref", p.SourceRef, "invoice_no", p.InvoiceNo,
                                                      "customer_name", p.CustomerName, "customer_id", customerId, "customer_created", newCustomer,
                                                      "amount_paid", p.AmountPaid, "payment_date", If(p.PaymentDate.HasValue, CObj(p.PaymentDate.Value), Nothing),
+                                                     "credit_terms_days", terms, "due_date", due,
                                                      "is_verified", False, "is_duplicate", dup IsNot Nothing,
                                                      "duplicate_of", If(dup Is Nothing, Nothing, dup.Item2)),
                                  description)
@@ -217,6 +239,20 @@ Public NotInheritable Class IntegrationService
         Using cmd As New MySqlCommand("SELECT fn_period_is_closed(@d)", conn, tx)
             cmd.Parameters.AddWithValue("@d", d)
             Return Convert.ToInt32(cmd.ExecuteScalar()) = 1
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' Terms the invoice already has from an earlier payment, so changing the default in Settings doesn't move the
+    ''' due date of an invoice that is already here. Nothing for a new invoice.
+    ''' </summary>
+    Private Shared Function InvoiceTerms(conn As MySqlConnection, tx As MySqlTransaction, invoiceNo As String) As Integer?
+        Using cmd As New MySqlCommand(
+            "SELECT credit_terms_days FROM revenue_transactions WHERE invoice_no = @inv AND credit_terms_days IS NOT NULL " &
+            "AND is_deleted = 0 ORDER BY id DESC LIMIT 1", conn, tx)
+            cmd.Parameters.AddWithValue("@inv", invoiceNo)
+            Dim v As Object = cmd.ExecuteScalar()
+            Return If(v Is Nothing OrElse IsDBNull(v), CType(Nothing, Integer?), Convert.ToInt32(v))
         End Using
     End Function
 
@@ -315,6 +351,8 @@ Public NotInheritable Class IntegrationService
         Private ReadOnly _packages As New Dictionary(Of String, LookupItem)(StringComparer.OrdinalIgnoreCase)
         Private ReadOnly _methods As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
         Public FallbackCategoryId As Integer
+        ''' <summary>Settings > General > Default credit terms.</summary>
+        Public DefaultTermsDays As Integer = CreditTerms.DefaultDays
 
         Public Function Service(name As String) As LookupItem
             Dim item As LookupItem = Nothing
@@ -354,6 +392,10 @@ Public NotInheritable Class IntegrationService
                         l._methods(Convert.ToString(r("name"))) = Convert.ToInt32(r("id"))
                     End While
                 End Using
+            End Using
+            Using cmd As New MySqlCommand("SELECT default_credit_terms_days FROM studio_settings WHERE id = 1", conn)
+                Dim days As Object = cmd.ExecuteScalar()
+                If days IsNot Nothing AndAlso Not IsDBNull(days) Then l.DefaultTermsDays = Convert.ToInt32(days)
             End Using
             ' Income that matches no service or package goes to "Other Income" (or the first category).
             Using cmd As New MySqlCommand(
@@ -486,9 +528,9 @@ Public NotInheritable Class IntegrationService
                 Const insertSql As String =
                     "INSERT INTO expense_transactions " &
                     " (transaction_no, source, source_ref, inventory_purchase_id, reference_no, expense_name, supplier_id, supplier_name, " &
-                    "  expense_category_id, expense_date, due_date, quantity, unit_price, total_amount, " &
+                    "  expense_category_id, expense_date, credit_terms_days, due_date, quantity, unit_price, total_amount, " &
                     "  is_verified, is_duplicate, duplicate_of_id, duplicate_note, notes, created_by, created_at) " &
-                    "VALUES (@no, @src, @ref, @ipid, @refno, @name, @sup, @supname, @cat, @date, @due, @qty, @unit, @total, " &
+                    "VALUES (@no, @src, @ref, @ipid, @refno, @name, @sup, @supname, @cat, @date, @terms, @due, @qty, @unit, @total, " &
                     "        0, @dup, @dupof, @dupnote, @notes, @by, NOW())"
                 Dim newId As Long
                 Using cmd As New MySqlCommand(insertSql, conn, tx)
@@ -502,6 +544,7 @@ Public NotInheritable Class IntegrationService
                     cmd.Parameters.AddWithValue("@supname", NullIfEmpty(p.SupplierName))
                     cmd.Parameters.AddWithValue("@cat", categoryId)
                     cmd.Parameters.AddWithValue("@date", p.PurchaseDate)
+                    cmd.Parameters.AddWithValue("@terms", DbValue(CreditTerms.FromDueDate(p.PurchaseDate, p.DueDate)))
                     cmd.Parameters.AddWithValue("@due", DbValue(p.DueDate))
                     cmd.Parameters.AddWithValue("@qty", p.Quantity)
                     cmd.Parameters.AddWithValue("@unit", p.UnitPrice)
@@ -532,7 +575,8 @@ Public NotInheritable Class IntegrationService
                                                      "supplier_name", p.SupplierName, "supplier_created", newSupplier,
                                                      "category", If(knownCategory, p.CategoryName, FallbackExpenseCategory),
                                                      "total_amount", p.TotalAmount, "amount_paid", p.AmountPaid,
-                                                     "purchase_date", p.PurchaseDate, "is_verified", False,
+                                                     "purchase_date", p.PurchaseDate,
+                                                     "due_date", If(p.DueDate.HasValue, CObj(p.DueDate.Value), Nothing), "is_verified", False,
                                                      "is_duplicate", dup IsNot Nothing, "duplicate_of", If(dup Is Nothing, Nothing, dup.Item2)),
                                  description)
                 tx.Commit()

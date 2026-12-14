@@ -1,11 +1,11 @@
 # LenSync database files
 
-**Latest version: 2026-12-14, migration 006.** The newest date folder is always the latest.
+**Latest version: 2026-12-14, migration 007.** The newest date folder is always the latest.
 
 ```
 database/
 ├─ full_install/
-│  └─ 2026-12-14/           for a NEW laptop: the whole database, includes migrations 001–006
+│  └─ 2026-12-14/           for a NEW laptop: the whole database, includes migrations 001–007
 │     ├─ schema.sql         import 1st
 │     └─ seed.sql           import 2nd
 └─ migrations/              for a laptop that ALREADY has LenSync data
@@ -17,7 +17,8 @@ database/
    │  └─ 004_settings_periods_backup.sql
    └─ 2026-12-14/
       ├─ 005_approval_workflow.sql
-      └─ 006_salaries_and_auto_logout.sql
+      ├─ 006_salaries_and_auto_logout.sql
+      └─ 007_credit_terms.sql
 ```
 
 ## Which files do I import?
@@ -61,7 +62,9 @@ SELECT
  (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
    AND table_name = 'expense_transactions' AND column_name = 'is_rejected')   AS migration_005,
  (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
-   AND table_name = 'studio_settings' AND column_name = 'auto_logout_minutes' AND column_default = '0') AS migration_006;
+   AND table_name = 'studio_settings' AND column_name = 'auto_logout_minutes' AND column_default = '0') AS migration_006,
+ (SELECT COUNT(*) FROM information_schema.columns  WHERE table_schema = 'lensync_accounting_db'
+   AND table_name = 'revenue_transactions' AND column_name = 'credit_terms_days') AS migration_007;
 ```
 
 ## Moving your real data to another laptop

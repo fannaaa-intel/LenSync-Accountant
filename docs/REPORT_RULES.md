@@ -61,6 +61,11 @@ normal. Paid, balance and payment status are **computed, never typed** (view `v_
   deleted or duplicate, with balance > 0. Before Phase 7.5 Pending bills were included too; now only
   approved things count, like everywhere else.
 
+**Credit terms and due dates (Phase 11.3).** Due date = invoice / expense date + `credit_terms_days` (n/30 = 30; 0 = due
+on receipt). **Overdue** = the balance still owed once the due date has passed: `overdue_balance` in `v_invoice_balances`
+(receivables) and `v_supplier_payables` (payables). Due today isn't overdue, and neither is a record without a due date.
+An invoice follows its newest record that has terms. Terms never change a report total.
+
 Where payments come from:
 
 - **Inventory purchases:** the import turns Inventory's `amount_paid` into the bill's first payment

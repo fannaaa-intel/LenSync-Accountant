@@ -17,7 +17,7 @@ Public NotInheritable Class SettingsRepository
     Private Const SelectSql As String =
         "SELECT s.studio_name, s.business_description, s.owner_name, s.address, s.contact_no, s.email, s.tin, s.logo, s.logo_file_name, " &
         "       s.currency_code, s.currency_symbol, s.date_format, s.time_format, s.setup_completed, " &
-        "       s.accounting_method, s.fiscal_year_start_month, s.fiscal_year_start_day, s.tax_enabled, s.tax_type, s.tax_rate, s.capitalisation_threshold, " &
+        "       s.accounting_method, s.fiscal_year_start_month, s.fiscal_year_start_day, s.tax_enabled, s.tax_type, s.tax_rate, s.capitalisation_threshold, s.default_credit_terms_days, " &
         "       s.password_min_length, s.password_require_uppercase, s.password_require_number, s.password_require_symbol, " &
         "       s.max_failed_logins, s.otp_expiry_minutes, " &
         "       s.notify_customer_balances, s.notify_supplier_payables, s.notify_unverified, s.notify_duplicates, " &
@@ -63,6 +63,7 @@ Public NotInheritable Class SettingsRepository
                         .TaxType = Text(r, "tax_type"),
                         .TaxRate = Convert.ToDecimal(r("tax_rate")),
                         .CapitalisationThreshold = Convert.ToDecimal(r("capitalisation_threshold")),
+                        .DefaultCreditTermsDays = Convert.ToInt32(r("default_credit_terms_days")),
                         .PasswordMinLength = Convert.ToInt32(r("password_min_length")),
                         .PasswordRequireUppercase = Convert.ToBoolean(r("password_require_uppercase")),
                         .PasswordRequireNumber = Convert.ToBoolean(r("password_require_number")),
@@ -156,7 +157,7 @@ Public NotInheritable Class SettingsRepository
 
     ''' <summary>
     ''' Settings > General. logoChanged: True when the administrator picked a new logo (s.LogoBytes) or removed it
-    ''' (s.LogoBytes = Nothing). Includes the fiscal year start. Also marks the first-run setup as completed. Returns the number of fields changed.
+    ''' (s.LogoBytes = Nothing). Includes the fiscal year start and the default credit terms. Also marks the first-run setup as completed. Returns the number of fields changed.
     ''' </summary>
     Public Shared Function SaveGeneral(s As StudioSettings, logoChanged As Boolean) As Integer
         SettingsGuard.RequireAdmin("change the studio details")
@@ -174,6 +175,7 @@ Public NotInheritable Class SettingsRepository
             New SettingValue("time_format", s.TimeFormat),
             New SettingValue("fiscal_year_start_month", s.FiscalYearStartMonth),
             New SettingValue("fiscal_year_start_day", s.FiscalYearStartDay),
+            New SettingValue("default_credit_terms_days", s.DefaultCreditTermsDays),
             New SettingValue("setup_completed", True) With {.Silent = True}}
         If logoChanged Then
             Dim bytes As Byte() = If(s.LogoBytes IsNot Nothing AndAlso s.LogoBytes.Length > 0, s.LogoBytes, Nothing)

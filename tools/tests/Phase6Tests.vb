@@ -97,8 +97,8 @@ Module Phase6Tests
         Check("the Income grid has verified rows to export", grid.Rows.Count > 1 AndAlso rev.CurrentFilter.Review = RevenueReview.Approved)
 
         Dim table As ExportTable = rev.BuildExportTable()
-        Check("table: one row per grid row, visible columns only", table.Rows.Count = grid.Rows.Count AndAlso
-              table.Columns.Count = grid.Columns.Cast(Of DataGridViewColumn)().Count(Function(c) c.Visible))
+        Check("table: one row per grid row; visible columns, plus those hidden only for lack of room", table.Rows.Count = grid.Rows.Count AndAlso
+              table.Columns.Count = grid.Columns.Cast(Of DataGridViewColumn)().Count(Function(c) c.Visible OrElse CStr(c.Tag) = "export"))
         Check("filter lines name the period, tab, filters and sort",
               table.FilterLines.Any(Function(l) l.StartsWith("Period: ")) AndAlso table.FilterLines.Any(Function(l) l.Contains("Review = Approved")) AndAlso
               table.FilterLines.Any(Function(l) l.StartsWith("Sorted by Total, largest first")), String.Join(" | ", table.FilterLines))

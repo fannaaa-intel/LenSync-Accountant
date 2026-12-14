@@ -9,6 +9,7 @@ Imports MySql.Data.MySqlClient
 ' Phase 11 checks (client revision 4) against the TEST database; run.ps1 rebuilds it from schema.sql + seed.sql first.
 ' 11.1 Approval workflow and permissions (docs/REVISION_4_DECISIONS.md, S2 and S3). Approved = is_verified = 1.
 ' 11.2 Settings and small removals (items 3, 6, 7, 8, 9, 13, 14, 15, 17).
+' 11.3 Credit terms (item 1).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -33,6 +34,7 @@ Module Phase11Tests
             _method = FinancialService.Basis(_settings.AccountingMethod)
             Approval(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
             SmallRemovals(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
+            Terms(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -40,6 +42,183 @@ Module Phase11Tests
         Console.WriteLine($"{_passed} passed, {_failed} failed")
         Environment.Exit(_failed)
     End Sub
+
+    ''' <summary>Phase 11.3.</summary>
+    Private Sub Terms(admin As User, staff1 As User)
+        Section("11.3 Reading and showing terms (1)")
+        Dim n As Integer? = Nothing
+        Check("30, n/30 and N / 30 are 30 days; 0 is due on receipt; empty is no terms",
+              {"30", "n/30", "N / 30"}.All(Function(x) CreditTerms.TryParse(x, n) AndAlso n.Equals(30)) AndAlso
+              CreditTerms.TryParse("0", n) AndAlso n.Equals(0) AndAlso CreditTerms.TryParse(" ", n) AndAlso Not n.HasValue)
+        Check("-1, 366, 2.5, n/ and words are refused", {"-1", "366", "2.5", "n/", "soon"}.All(Function(x) Not CreditTerms.TryParse(x, n)))
+        Check("shown as n/30, On receipt and —", CreditTerms.Text(30) = "n/30" AndAlso CreditTerms.Text(0) = "On receipt" AndAlso CreditTerms.Text(Nothing) = "—")
+        Check("due today isn't overdue, yesterday is, and a paid one never is", Not CreditTerms.IsOverdue(Date.Today, 1D) AndAlso
+              CreditTerms.IsOverdue(Date.Today.AddDays(-1), 1D) AndAlso Not CreditTerms.IsOverdue(Date.Today.AddDays(-1), 0D))
+
+        Section("11.3 Default credit terms in Settings")
+        LogIn(admin)
+        Dim s As StudioSettings = SettingsRepository.GetAll()
+        Check("the default is 30", s.DefaultCreditTermsDays = 30)
+        s.DefaultCreditTermsDays = 366
+        Check("366 days is refused", ExpectRefused(Sub() SettingsRepository.SaveGeneral(s, False)) IsNot Nothing)
+        Dim gen As New ucSettingsGeneral()
+        WithScreen(gen, Function() Not gen.Loaded,
+            Sub()
+                Dim box As RoundedTextBox = CType(Member(gen, "txtTerms"), RoundedTextBox)
+                Check("General shows 30", box.Text = "30")
+                box.Text = "abc"
+                GetType(ucSettingsGeneral).GetMethod("Save", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(gen, Nothing)
+                Check("text that isn't a number is refused and marked", box.HasError AndAlso Scalar(Of Integer)("SELECT default_credit_terms_days FROM studio_settings") = 30)
+            End Sub)
+        s.DefaultCreditTermsDays = 20
+        SettingsRepository.SaveGeneral(s, False)
+        Check("saved as 20, with the old and new value in the audit trail", SettingsRepository.GetAll().DefaultCreditTermsDays = 20 AndAlso
+              Scalar(Of String)("SELECT CONCAT(old_values, new_values) FROM audit_log ORDER BY id DESC LIMIT 1").Contains("default_credit_terms_days"))
+        LogIn(staff1)
+        Check("staff can't change it", ExpectRefused(Sub() SettingsRepository.SaveGeneral(s, False)) IsNot Nothing)
+
+        Section("11.3 Import from Billing")
+        LogIn(admin)
+        IntegrationService.RefreshFromBilling()
+        Dim before As PeriodTotals = Dash().Current
+        Dim overdueBefore As Decimal = Dash().Attention.OverdueReceivables
+        Bill("T1", "INV-T1", 45, "7")
+        Bill("T2", "INV-T2", 45, "NULL")
+        Bill("T3", "INV-T3", 0, "0")
+        Bill("T4", "INV-T4", 0, "999")
+        IntegrationService.RefreshFromBilling()
+        Check("Billing sent 7: n/7, due 7 days after the invoice date", TermsOf("INV-T1") = "7|7", TermsOf("INV-T1"))
+        Check("Billing sent none: the default from Settings (n/20)", TermsOf("INV-T2") = "20|20", TermsOf("INV-T2"))
+        Check("Billing sent 0: due on receipt, on the invoice date", TermsOf("INV-T3") = "0|0", TermsOf("INV-T3"))
+        Check("Billing sent 999 (not valid): imported with the default", TermsOf("INV-T4") = "20|20", TermsOf("INV-T4"))
+        Dim late As Decimal = Dash().Attention.OverdueReceivables
+        Check($"both 45-day-old invoices are overdue on the dashboard (+{late - overdueBefore:#,##0.00}); the two from today aren't", late - overdueBefore = 2000D)
+        Check("no revenue or expense total moved", Dash().Current.Revenue = before.Revenue AndAlso Dash().Current.Expenses = before.Expenses)
+        s.DefaultCreditTermsDays = 10
+        SettingsRepository.SaveGeneral(s, False)
+        Bill("T5", "INV-T2", 45, "NULL", 400D)
+        IntegrationService.RefreshFromBilling()
+        Check("the default changed to 10: a later payment of an invoice already here keeps its n/20",
+              Scalar(Of Integer)("SELECT COUNT(*) FROM revenue_transactions WHERE invoice_no = 'INV-T2' AND credit_terms_days = 20") = 2)
+        Check("…and only its unpaid 600.00 is overdue", Dash().Attention.OverdueReceivables - overdueBefore = 1600D)
+        Bill("T6", "INV-T1", 45, "90", 100D)
+        IntegrationService.RefreshFromBilling()
+        Check("Billing sends longer terms with a later payment: the invoice follows the newest (n/90, no longer overdue)",
+              Scalar(Of Integer)("SELECT credit_terms_days FROM v_invoice_balances WHERE invoice_no = 'INV-T1'") = 90 AndAlso Dash().Attention.OverdueReceivables - overdueBefore = 600D)
+        Exec("CREATE TABLE zz_terms AS SELECT id, credit_terms_days FROM billing_payments")
+        Exec("ALTER TABLE billing_payments DROP COLUMN credit_terms_days")
+        Exec(BillSql("T7", "INV-T7", 0, Nothing, 0D))
+        Dim r7 As BillingImportResult = IntegrationService.RefreshFromBilling()
+        Exec("ALTER TABLE billing_payments ADD COLUMN credit_terms_days SMALLINT NULL AFTER payment_status")
+        Exec("UPDATE billing_payments b JOIN zz_terms z ON z.id = b.id SET b.credit_terms_days = z.credit_terms_days")
+        Exec("DROP TABLE zz_terms")
+        Check("a Billing System without the field at all: still imports, with the default (n/10)", r7.Imported = 1 AndAlso TermsOf("INV-T7") = "10|10", r7.Summary)
+        Check("the database refuses terms over 365 and a due date before the invoice",
+              DbRefuses("UPDATE revenue_transactions SET credit_terms_days = 366 WHERE invoice_no = 'INV-T7'") AndAlso
+              DbRefuses("UPDATE revenue_transactions SET due_date = invoice_date - INTERVAL 1 DAY WHERE invoice_no = 'INV-T7'"))
+
+        Section("11.3 Import from Inventory")
+        IntegrationService.RefreshFromInventory()
+        Check("a purchase keeps the due date Inventory sent, with the days up to it as terms; none sent = no terms",
+              Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions e JOIN inventory_purchases p ON p.source_ref = e.source_ref AND e.source = 'Inventory' " &
+                                 "WHERE NOT (e.due_date <=> p.due_date) OR NOT (e.credit_terms_days <=> DATEDIFF(p.due_date, p.purchase_date))") = 0 AndAlso
+              Scalar(Of Integer)("SELECT COUNT(*) FROM expense_transactions WHERE source = 'Inventory' AND credit_terms_days IS NOT NULL") > 0)
+
+        Section("11.3 Add and edit an operating expense")
+        LogIn(staff1)
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(c) c.Name = "Other Operating Expenses").Id
+        Dim input As OperatingExpenseInput = Expense("P11 terms", 300D, cat, Nothing)
+        input.TermsDays = 15
+        input.DueDate = Date.Today.AddDays(99)
+        Dim id As Integer = ExpenseRepository.AddOperating(input).Item1
+        Dim d As ExpenseDetail = ExpenseRepository.GetDetail(id)
+        Check("n/15: due date = date + 15, whatever due date was passed", d.TermsDays.Equals(15) AndAlso d.DueDate.Value = Date.Today.AddDays(15))
+        input.ExpenseDate = Date.Today.AddDays(-1)
+        ExpenseRepository.UpdateOperating(id, input)
+        Check("a new expense date moves the due date", ExpenseRepository.GetDetail(id).DueDate.Value = Date.Today.AddDays(14))
+        Dim audit As String = Scalar(Of String)($"SELECT CONCAT(old_values, new_values) FROM audit_log WHERE table_name = 'expense_transactions' AND record_id = {id} ORDER BY id DESC LIMIT 1")
+        Check("the audit trail has the old and new due date, and only what changed", audit.Contains("due_date") AndAlso Not audit.Contains("credit_terms_days"), audit)
+        input.TermsDays = Nothing
+        input.DueDate = Date.Today.AddDays(3)
+        ExpenseRepository.UpdateOperating(id, input)
+        d = ExpenseRepository.GetDetail(id)
+        Check("no terms: the typed due date is kept", Not d.TermsDays.HasValue AndAlso d.DueDate.Value = Date.Today.AddDays(3))
+        input.TermsDays = 400
+        Check("400 days is refused", ExpectRefused(Sub() ExpenseRepository.UpdateOperating(id, input)) IsNot Nothing)
+        Exec($"UPDATE expense_transactions SET credit_terms_days = 30 WHERE id = {id}")
+        input.TermsDays = 30
+        input.ExpenseName = "P11 terms renamed"
+        ExpenseRepository.UpdateOperating(id, input)
+        Check("a record from before 11.3 (n/30, other due date) keeps its due date when only the name changes", ExpenseRepository.GetDetail(id).DueDate.Value = Date.Today.AddDays(3))
+
+        For Each edit In {False, True}
+            Dim editing As Boolean = edit
+            Dim loaded As Boolean = False
+            Using dlg As New frmAddOperatingExpense(If(editing, id, CType(Nothing, Integer?))) With {.StartPosition = FormStartPosition.Manual, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
+                AddHandler dlg.DataLoaded, Sub() loaded = True
+                dlg.Show()
+                PumpUntil(Function() loaded)
+                Dim box As RoundedTextBox = CType(Member(dlg, "txtTerms"), RoundedTextBox)
+                Dim due As RoundedDatePicker = CType(Member(dlg, "dtpDue"), RoundedDatePicker)
+                Dim start As Date = CType(Member(dlg, "dtpDate"), RoundedDatePicker).Value
+                If editing Then
+                    Check("Edit form: shows n/30 and the saved due date", box.Text = "n/30" AndAlso due.Value = Date.Today.AddDays(3) AndAlso Not due.Enabled, box.Text & " " & due.Value)
+                Else
+                    Check("Add form: terms start empty and the due date can be picked", box.Text = "" AndAlso due.Enabled AndAlso due.IsEmpty)
+                End If
+                box.Text = "7"
+                Check("…type 7: the due date fills in and is read-only", Not due.Enabled AndAlso Not due.IsEmpty AndAlso due.Value = start.AddDays(7))
+                box.Text = "x"
+                Check("…text that isn't a number: no due date", due.IsEmpty AndAlso Not due.Enabled)
+                box.Text = ""
+                Check("…cleared: the due date can be picked again", due.Enabled AndAlso due.IsEmpty)
+            End Using
+        Next
+
+        Section("11.3 Lists and exports")
+        LogIn(admin)
+        Dim rev As New ucRevenue(Nothing, "Test")
+        WithScreen(rev, Function() rev.Data Is Nothing,
+            Sub()
+                Dim g As ThemedGrid = CType(Member(rev, "dgvRevenue"), ThemedGrid)
+                Dim t As ExportTable = rev.BuildExportTable()
+                Check("Income at 1366: Terms and Due Date fit without a sideways scroll bar", g.Columns("colTerms").Visible AndAlso g.Columns("colDue").Visible AndAlso
+                      g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) <= g.ClientSize.Width, g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) & " of " & g.ClientSize.Width)
+                Check("…the export has them, and Method and Paid as well", {"Terms", "Due Date", "Method", "Paid"}.All(Function(h) t.ColumnIndex(h) >= 0))
+                Check("…and the summary names the overdue amount", rev.Data.Summary.OverdueReceivables = Dash().Attention.OverdueReceivables AndAlso rev.Data.Summary.OverdueReceivables > 0D)
+            End Sub)
+        Dim exp As New ucExpenses(Nothing, "Test")
+        WithScreen(exp, Function() exp.Data Is Nothing,
+            Sub()
+                Dim g As ThemedGrid = CType(Member(exp, "dgvExpenses"), ThemedGrid)
+                For tab As Integer = 0 To 2
+                    CType(Member(exp, "swSource"), Object).SelectedIndex = tab
+                    PumpUntil(Function() Not exp.IsLoading)
+                    Dim t As ExportTable = exp.BuildExportTable()
+                    Check($"Expenses tab {tab + 1} at 1366: Terms and Due Date fit; the export has every column of the tab", g.Columns("colTerms").Visible AndAlso g.Columns("colDue").Visible AndAlso
+                          g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) <= g.ClientSize.Width AndAlso
+                          {"Terms", "Due Date", "Method"}.All(Function(h) t.ColumnIndex(h) >= 0) AndAlso t.ColumnIndex("Qty × Price") >= 0 = (tab = 1),
+                          g.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) & " of " & g.ClientSize.Width & ": " & String.Join(", ", t.Columns.Select(Function(c) c.Header)))
+                Next
+            End Sub)
+    End Sub
+
+    ''' <summary>"terms|days from invoice date to due date" of an invoice's newest income record.</summary>
+    Private Function TermsOf(invoiceNo As String) As String
+        Return Scalar(Of String)($"SELECT CONCAT(credit_terms_days, '|', DATEDIFF(due_date, invoice_date)) FROM revenue_transactions WHERE invoice_no = '{invoiceNo}' ORDER BY id DESC LIMIT 1")
+    End Function
+
+    ''' <summary>A ₱1,000.00 Billing row, daysAgo old (terms: SQL text; Nothing = leave the field out).</summary>
+    Private Sub Bill(ref As String, invoiceNo As String, daysAgo As Integer, terms As String, Optional paid As Decimal = 0D)
+        Exec(BillSql(ref, invoiceNo, daysAgo, terms, paid))
+    End Sub
+
+    Private Function BillSql(ref As String, invoiceNo As String, daysAgo As Integer, terms As String, paid As Decimal) As String
+        Return "INSERT INTO billing_payments (source_ref, invoice_no, invoice_date, customer_name, service_name, invoice_total, amount_paid, balance_after, " &
+               "payment_date, payment_method, payment_status, recorded_at" & If(terms Is Nothing, "", ", credit_terms_days") & ") VALUES (" &
+               $"'{ref}', '{invoiceNo}', CURDATE() - INTERVAL {daysAgo} DAY, 'Terms Test', 'Portrait Photography', 1000, {paid}, {1000D - paid}, " &
+               If(paid > 0D, "CURDATE(), 'Cash', 'Partially Paid'", "NULL, NULL, 'Unpaid'") & ", NOW()" & If(terms Is Nothing, "", ", " & terms) & ")"
+    End Function
 
     ''' <summary>Phase 11.2.</summary>
     Private Sub SmallRemovals(admin As User, staff1 As User)

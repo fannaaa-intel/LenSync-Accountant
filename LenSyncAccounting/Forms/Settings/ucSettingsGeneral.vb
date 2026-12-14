@@ -3,7 +3,8 @@ Imports System.IO
 
 ''' <summary>
 ''' Settings > General: the studio's own details (shown on the login screen, header, reports and printouts), its
-''' logo (PNG / JPG up to 1 MB, stored in studio_settings.logo), the date / time formats and the fiscal year start.
+''' logo (PNG / JPG up to 1 MB, stored in studio_settings.logo), the date / time formats, the default credit
+''' terms and the fiscal year start.
 ''' </summary>
 Public Class ucSettingsGeneral
     Inherits SettingsPanelBase
@@ -22,6 +23,7 @@ Public Class ucSettingsGeneral
     Private ReadOnly btnUpload As RoundedButton = NewButton("Upload logo…", RoundedButtonStyle.Secondary, Icons.Upload)
     Private ReadOnly btnRemoveLogo As RoundedButton = NewButton("Remove", RoundedButtonStyle.Secondary)
     Private ReadOnly lblLogoInfo As Label
+    Private ReadOnly txtTerms As RoundedTextBox = NewBox("30", 3)
     Private ReadOnly cboFyMonth As RoundedDropDown = NewDropDown(CultureInfo.InvariantCulture.DateTimeFormat.MonthNames.Take(12).ToArray())
     Private ReadOnly cboFyDay As RoundedDropDown = NewDropDown(Enumerable.Range(1, 31).Select(Function(d) d.ToString(CultureInfo.InvariantCulture)).ToArray())
     Private ReadOnly btnSave As RoundedButton = NewButton("Save changes", RoundedButtonStyle.Primary)
@@ -56,6 +58,11 @@ Public Class ucSettingsGeneral
         lblPreview = formats.AddHint("")
         AddHandler cboDate.SelectedIndexChanged, Sub(s, e) UpdatePreview()
         AddHandler cboTime.SelectedIndexChanged, Sub(s, e) UpdatePreview()
+
+        Dim terms As SettingsCard = AddCard("Credit terms", "How long customers have to pay an invoice.")
+        terms.AddField("Default credit terms (days)", txtTerms)
+        terms.AddHint("Used for income that arrives from the Billing System without its own terms: 30 means n/30, 0 means due on receipt. " &
+                      "Changing it affects new invoices only.")
 
         Dim fiscal As SettingsCard = AddCard("Fiscal year", "When the studio's year starts.")
         fiscal.AddField("Fiscal Year Starts (Month)", cboFyMonth)
@@ -94,6 +101,7 @@ Public Class ucSettingsGeneral
         txtTin.Text = s.Tin
         cboDate.SelectedIndex = Math.Max(0, Array.IndexOf(SettingsRules.DateFormats, s.DateFormat))
         cboTime.SelectedIndex = Math.Max(0, Array.IndexOf(SettingsRules.TimeFormats, s.TimeFormat))
+        txtTerms.Text = s.DefaultCreditTermsDays.ToString(CultureInfo.InvariantCulture)
         cboFyMonth.SelectedIndex = s.FiscalYearStartMonth - 1
         LimitFiscalDay()
         cboFyDay.SelectedIndex = Math.Min(s.FiscalYearStartDay, cboFyDay.Items.Length) - 1
@@ -174,15 +182,18 @@ Public Class ucSettingsGeneral
         s.TimeFormat = SettingsRules.TimeFormats(Math.Max(0, cboTime.SelectedIndex))
         s.FiscalYearStartMonth = cboFyMonth.SelectedIndex + 1
         s.FiscalYearStartDay = cboFyDay.SelectedIndex + 1
+        Dim days As Integer? = Nothing
+        s.DefaultCreditTermsDays = If(CreditTerms.TryParse(txtTerms.Text, days) AndAlso days.HasValue, days.Value, -1)   ' -1: GeneralProblem says what to type
         s.LogoBytes = _logoBytes
         s.LogoFileName = _logoName
-        For Each t In {txtName, txtContact, txtEmail, txtTin}
+        For Each t In {txtName, txtContact, txtEmail, txtTin, txtTerms}
             t.HasError = False
         Next
         Dim problem As String = SettingsRules.GeneralProblem(s)
         If problem IsNot Nothing Then
             Dim box As RoundedTextBox = If(problem.Contains("studio's name") OrElse problem.Contains("studio name"), txtName,
                                         If(problem.Contains("contact"), txtContact, If(problem.Contains("TIN"), txtTin, If(problem.Contains("email"), txtEmail, Nothing))))
+            If problem = SettingsRules.DefaultTermsProblem Then box = txtTerms
             If box IsNot Nothing Then
                 box.HasError = True
                 box.Focus()

@@ -592,7 +592,9 @@ Public Class ucDashboard
 
         Dim a As AttentionCounts = d.Attention
         kpiReceivables.SetValues(Formatters.Peso(a.ReceivableBalance),
-                                 Formatters.Count(a.InvoicesWithBalance, "open invoice", "open invoices"), UiTheme.DarkGold, "to collect")
+                                 Formatters.Count(a.InvoicesWithBalance, "open invoice", "open invoices"), UiTheme.DarkGold,
+                                 If(a.OverdueReceivables > 0, Formatters.Peso(a.OverdueReceivables) & " overdue", "none overdue"),
+                                 noteColor:=If(a.OverdueReceivables > 0, CType(UiTheme.Danger, Color?), Nothing))
         kpiPayables.SetValues(Formatters.Peso(a.PayableBalance),
                               Formatters.Count(a.UnpaidSupplierBills, "unpaid bill", "unpaid bills"), UiTheme.TextPrimary,
                                                          If(a.OverduePayables > 0, Formatters.Peso(a.OverduePayables) & " overdue", "none overdue"),
@@ -686,10 +688,11 @@ Public Class ucDashboard
             Return
         End If
         SetCountRow(rowBalances, "Balances due", Icons.Document, a.InvoicesWithBalance,
-                    If(a.InvoicesWithBalance > 0, Formatters.Peso(a.ReceivableBalance) & " to collect", "Every invoice is paid"))
+                    If(a.InvoicesWithBalance > 0, OwedText(a.ReceivableBalance, a.OverdueReceivables, "to collect"), "Every invoice is paid"),
+                    If(a.OverdueReceivables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
         SetCountRow(rowBills, "Unpaid supplier bills", Icons.Bell, a.UnpaidSupplierBills,
                     If(a.UnpaidSupplierBills > 0,
-                                             Formatters.Peso(a.PayableBalance) & " owed",
+                                             OwedText(a.PayableBalance, a.OverduePayables, "owed"),
                                             "Nothing owed"),
                     If(a.OverduePayables > 0, ActionRow.RowTone.Danger, ActionRow.RowTone.Warning))
         Dim rejected As Integer = a.MyRejectedExpenses + a.MyRejectedPayments
@@ -714,6 +717,12 @@ Public Class ucDashboard
             rowDepreciation.SetContent("Depreciation", Icons.Equipment, "Up to date", "0", ActionRow.RowTone.Done)
         End If
     End Sub
+
+    ''' <summary>"₱4,500.00 overdue of ₱41,000.00", or "₱41,000.00 to collect" when nothing is past its due date.</summary>
+    Private Shared Function OwedText(total As Decimal, overdue As Decimal, word As String) As String
+        If overdue <= 0D Then Return Formatters.Peso(total) & " " & word
+        Return Formatters.Peso(overdue) & " overdue of " & Formatters.Peso(total)
+    End Function
 
     Private Shared Sub SetCountRow(row As ActionRow, title As String, glyph As String, count As Integer, detail As String,
                                    Optional tone As ActionRow.RowTone = ActionRow.RowTone.Warning)

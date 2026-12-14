@@ -398,10 +398,12 @@ Public Class frmExpenseDetails
             New DetailField("Ledger account", d.AccountName & " (" & d.AccountType & ")", wrap:=True)}
         If d.Description.Length > 0 Then expense.Add(New DetailField("Description", d.Description, wrap:=True))
 
+        Dim overdue As Boolean = CreditTerms.IsOverdue(d.DueDate, d.Balance) AndAlso Not d.IsDeleted
         Dim payment As New List(Of DetailField) From {
             DetailField.Heading("Amount and payment"),
             New DetailField(If(d.IsOperating, "Expense date", "Purchase date"), DateText(d.ExpenseDate)),
-            New DetailField("Due date", DateText(d.DueDate), If(d.DueDate.HasValue AndAlso d.DueDate.Value < Date.Today AndAlso d.Balance > 0D, UiTheme.Danger, Nothing))}
+            New DetailField("Credit terms", CreditTerms.LongText(d.TermsDays)),
+            New DetailField("Due date", DateText(d.DueDate) & If(overdue, " (overdue)", ""), If(overdue, UiTheme.Danger, Nothing))}
         If Not d.IsOperating Then
             payment.Add(New DetailField("Quantity", Num(d.Quantity)))
             payment.Add(New DetailField("Unit price", Formatters.Peso(d.UnitPrice)))

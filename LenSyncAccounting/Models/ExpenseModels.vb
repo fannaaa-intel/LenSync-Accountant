@@ -60,6 +60,8 @@ Public Class ExpenseRow
     Public Property SupplierName As String = ""
     Public Property CategoryName As String = ""
     Public Property ExpenseDate As Date
+    ''' <summary>Credit terms in days (0 = due on receipt, Nothing = none recorded).</summary>
+    Public Property TermsDays As Integer?
     Public Property DueDate As Date?
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
@@ -306,6 +308,8 @@ Public Class ExpenseDetail
     Public Property AccountName As String = ""
     Public Property AccountType As String = ""
     Public Property ExpenseDate As Date
+    ''' <summary>Credit terms in days (0 = due on receipt, Nothing = none recorded).</summary>
+    Public Property TermsDays As Integer?
     Public Property DueDate As Date?
     Public Property Quantity As Decimal
     Public Property UnitPrice As Decimal
@@ -447,6 +451,9 @@ Public Class OperatingExpenseInput
     Public Property AmountPaid As Decimal
     Public Property PaymentStatus As String = ""
     Public Property MethodId As Integer?
+    ''' <summary>Credit terms in days, 0 to 365 (0 = due on receipt). When given, the due date is ExpenseDate + terms and DueDate is ignored.</summary>
+    Public Property TermsDays As Integer?
+    ''' <summary>Typed due date: only used when there are no terms.</summary>
     Public Property DueDate As Date?
     Public Property ReferenceNo As String = ""
     Public Property Payee As String = ""
