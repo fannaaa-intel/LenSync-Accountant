@@ -14,7 +14,7 @@ Public Class ucSettingsNotifications
     Private _settings As StudioSettings
 
     Public Sub New()
-        Dim card As SettingsCard = AddCard("Dashboard alerts", "Shown in the dashboard's ""Needs attention"" tile for everyone who logs in.")
+        Dim card As SettingsCard = AddCard("Dashboard alerts", "Shown in the ""Needs attention"" tile of the administrator's dashboard. Staff have their own dashboard, with their approved and rejected items.")
         card.AddToggle(tglBalances, "Invoices from the Billing System with a balance still to collect (in red when any is overdue).")
         card.AddToggle(tglPayables, "Supplier bills not fully paid (overdue ones in red).")
         card.AddToggle(tglUnverified, "Imported income, expenses and bill payments the administrator hasn't approved yet: they don't count in reports until approved.")

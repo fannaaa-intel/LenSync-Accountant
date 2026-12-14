@@ -2,10 +2,10 @@
 Imports System.Drawing.Drawing2D
 
 ''' <summary>
-''' A clickable row for "Needs attention" and "Quick actions": icon chip, title, muted detail, and on the
+''' A clickable row for "Needs attention" and the staff notifications: icon chip, title, muted detail, and on the
 ''' right either a count badge or a chevron. A real Button (Tab / Enter / Space).
 ''' Tone: Normal = navy chip; Warning = light gold chip with dark gold icon; Danger = soft red chip (overdue);
-''' Done = muted (count 0).
+''' Success = soft green chip (approved); Done = muted (count 0).
 ''' </summary>
 <ToolboxItem(True), DesignerCategory("Code")>
 Public Class ActionRow
@@ -15,6 +15,7 @@ Public Class ActionRow
         Normal
         Warning
         Danger
+        Success
         Done
     End Enum
 
@@ -76,6 +77,7 @@ Public Class ActionRow
         Select Case _tone
             Case RowTone.Warning : chipFill = UiTheme.LightGold : iconColor = UiTheme.DarkGold
             Case RowTone.Danger : chipFill = UiTheme.DangerSoft : iconColor = UiTheme.Danger
+            Case RowTone.Success : chipFill = UiTheme.SuccessSoft : iconColor = UiTheme.Success
             Case RowTone.Done : chipFill = UiTheme.PageBackground : iconColor = UiTheme.TextMuted
         End Select
         Using path = UiHelper.RoundedRect(chipRect, UiHelper.Dpi(8.0F))

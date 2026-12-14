@@ -357,7 +357,7 @@ Module Phase7Tests
         ' ---------------------------------------------------------------------------------------------
         Section("12. Screen: filters, Generate off the UI thread, statement grid")
         Dim studio As String = Scalar(Of String)("SELECT studio_name FROM studio_settings WHERE id = 1")
-        Dim screen As New ucFinancialReports(NavContexts.GenerateReport, studio)
+        Dim screen As New ucFinancialReports(Nothing, studio)
         Dim host As Form = MakeHost(screen)
         WaitFor(Function() screen.SettingsLoaded, "settings")
         Check("opens as admin with this month filled in", screen.IsAllowed AndAlso screen.PeriodType = ReportPeriodType.Monthly AndAlso

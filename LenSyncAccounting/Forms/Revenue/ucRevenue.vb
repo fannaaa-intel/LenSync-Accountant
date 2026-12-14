@@ -145,7 +145,6 @@ Public Class ucRevenue
     Private _refreshing As Boolean
     Private _busy As Boolean
     Private _autoRefreshPending As Boolean
-    Private _autoRefreshAsked As Boolean   ' the pending refresh was asked for (dashboard link), so report the result
     Private _suppressFilterEvents As Boolean
     Private _customFrom As Date = Date.Today
     Private _customTo As Date = Date.Today
@@ -603,7 +602,7 @@ Public Class ucRevenue
         Next
     End Sub
 
-    ''' <summary>Sets the filters for where the screen was opened from (dashboard tile, row or quick action).</summary>
+    ''' <summary>Sets the filters for where the screen was opened from (dashboard tile or row).</summary>
     Private Sub ApplyContext()
         Dim c As String = _context
         _suppressFilterEvents = True
@@ -623,9 +622,6 @@ Public Class ucRevenue
         ElseIf NavContexts.Is(c, NavContexts.RevenueTile) Then
             Dim p As DashboardPeriod? = NavContexts.PeriodOf(c)
             If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)   ' Today / Week / Month / Year line up with the presets
-        ElseIf NavContexts.Is(c, NavContexts.RefreshFromBilling) Then
-            _autoRefreshPending = True
-            _autoRefreshAsked = True
         End If
         _suppressFilterEvents = False
     End Sub
@@ -1105,8 +1101,7 @@ Public Class ucRevenue
 
         If _autoRefreshPending AndAlso failure Is Nothing Then
             _autoRefreshPending = False
-            RunRefresh(manual:=_autoRefreshAsked)
-            _autoRefreshAsked = False
+            RunRefresh(manual:=False)
         End If
     End Sub
 

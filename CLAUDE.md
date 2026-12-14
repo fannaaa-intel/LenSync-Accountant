@@ -88,6 +88,9 @@ keep this theme's colors if they differ, and report the differences.
 
 **Dashboard: Option B, "Bento Grid"** (chosen design; full spec in docs/PHASES.md Phase 3).
 Slim 88 px navy icon sidebar + a 4-column grid of rounded tiles with a big navy Net Income tile.
+Since Phase 11.7 there are two layouts in `ucDashboard`: the administrator's (above, with the period switch, Top 3 services
+and Needs attention; no Quick actions) and the staff one (`StaffDashboardGrid`: today's approved totals with pending under
+them, today's charts, My recent transactions, Notifications; net income is neither shown nor loaded).
 
 ## Roles (from the spec note — this overrides mockup image9)
 | Screen | Administrator (Owner) | Staff |

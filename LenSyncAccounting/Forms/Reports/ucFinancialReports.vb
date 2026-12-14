@@ -228,8 +228,6 @@ Public Class ucFinancialReports
             cardFilters.Enabled = False
             cardReport.Enabled = False
             btnHistory.Visible = False
-        ElseIf NavContexts.Is(_context, NavContexts.GenerateReport) Then
-            ShowNotice(MessageKind.Info, "Choose the report and period, then press Generate. Only approved transactions and posted journal entries are counted.")
         Else
             _openDates = NavContexts.ReportDatesOf(_context)
             If _openDates IsNot Nothing Then

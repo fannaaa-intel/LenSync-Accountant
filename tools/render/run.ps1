@@ -42,8 +42,8 @@ if ($LASTEXITCODE -ne 0) { throw 'harness compile failed' }
 $jobs = @(
     @('admin_1366_dashboard',        'admin',  1366, 697,  'dashboard:Month'),
     @('admin_1920_dashboard',        'admin',  1920, 1001, 'dashboard:Month'),
-    @('staff_1366_dashboard',        'staff1', 1366, 697,  'dashboard:Month'),
-    @('staff_1920_dashboard',        'staff1', 1920, 1001, 'dashboard:Month'),
+    @('staff_1366_dashboard',        'staff1', 1366, 697,  'dashboard:Today'),
+    @('staff_1920_dashboard',        'staff1', 1920, 1001, 'dashboard:Today'),
     @('admin_1366_income',           'admin',  1366, 697,  'income'),
     @('admin_1920_income',           'admin',  1920, 1001, 'income'),
     @('staff_1366_income',           'staff1', 1366, 697,  'income'),
@@ -108,7 +108,7 @@ $jobs = @(
     @('admin_dlg_report_history',    'admin',  1366, 697,  'reports:history'),
     # Phase 7.5: payments against bills, fixed assets and depreciation
     @('admin_1366_dashboard_scroll', 'admin',  1366, 697,  'dashboard:Month:scroll'),
-    @('staff_1366_dashboard_scroll', 'staff1', 1366, 697,  'dashboard:Month:scroll'),
+    @('staff_1366_dashboard_scroll', 'staff1', 1366, 697,  'dashboard:Today:scroll'),
     @('admin_1366_assets',           'admin',  1366, 697,  'assets:asset=FA-000001'),
     @('admin_1920_assets',           'admin',  1920, 1001, 'assets:asset=FA-000001'),
     @('admin_1366_assets_export',    'admin',  1366, 697,  'assets:menu'),

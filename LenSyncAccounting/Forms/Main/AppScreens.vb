@@ -26,18 +26,16 @@ Public NotInheritable Class NavContexts
     Public Const BalancesDue As String = "Needs attention: receivables due"
     Public Const ImportsToVerify As String = "Needs attention: waiting for approval"
     Public Const LikelyDuplicates As String = "Needs attention: likely duplicates"
-    Public Const RefreshFromBilling As String = "Quick action: Refresh from Billing"
     Public Const ExpensesTile As String = "Total Expenses tile"
     Public Const PayablesTile As String = "Payables tile"
     Public Const UnpaidSupplierBills As String = "Needs attention: payables due"
-    Public Const AddOperatingExpense As String = "Quick action: Add operating expense"
-    Public Const RefreshFromInventory As String = "Quick action: Refresh from Inventory"
     Public Const JournalsToPost As String = "Needs attention: journal entries to post"
     Public Const PaymentsToVerify As String = "Needs attention: payments waiting for approval"
-    Public Const MyRejectedExpenses As String = "Needs attention: my rejected expenses"
-    Public Const MyRejectedPayments As String = "Needs attention: my rejected payments"
+    ' Staff dashboard
+    Public Const MyPendingExpenses As String = "My expenses waiting for approval"
+    Public Const MyRejectedExpenses As String = "Notifications: my rejected expense"
+    Public Const MyRejectedPayments As String = "Notifications: my rejected payment"
     Public Const DepreciationDue As String = "Needs attention: depreciation not posted"
-    Public Const GenerateReport As String = "Quick action: Generate report"
 
     ''' <summary>Opens Financial Reports on Revenue vs Expenses for given dates: use RevenueVsExpensesFor.</summary>
     Public Const RevenueVsExpenses As String = "Revenue vs Expenses"

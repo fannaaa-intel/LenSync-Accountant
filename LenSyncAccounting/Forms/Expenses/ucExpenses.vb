@@ -133,8 +133,6 @@ Public Class ucExpenses
     Private _refreshing As Boolean
     Private _busy As Boolean
     Private _autoRefreshPending As Boolean
-    Private _autoRefreshAsked As Boolean   ' the pending refresh was asked for (dashboard link), so report the result
-    Private _autoAddPending As Boolean
     Private _suppressFilterEvents As Boolean
     Private _customFrom As Date = Date.Today
     Private _customTo As Date = Date.Today
@@ -661,13 +659,13 @@ Public Class ucExpenses
         Next
     End Sub
 
-    ''' <summary>Sets the filters for where the screen was opened from (dashboard tile, row or quick action).</summary>
+    ''' <summary>Sets the filters for where the screen was opened from (dashboard tile or row).</summary>
     Private Sub ApplyContext()
         Dim c As String = _context
         _suppressFilterEvents = True
         ' Outstanding is the default; links about records (a period's expenses, approvals, rejections) need All transactions.
         If {NavContexts.ImportsToVerify, NavContexts.LikelyDuplicates, NavContexts.PaymentsToVerify, NavContexts.MyRejectedExpenses,
-            NavContexts.MyRejectedPayments, NavContexts.ExpensesTile}.Any(Function(x) NavContexts.Is(c, x)) Then View = ListView.AllTransactions
+            NavContexts.MyRejectedPayments, NavContexts.MyPendingExpenses, NavContexts.ExpensesTile}.Any(Function(x) NavContexts.Is(c, x)) Then View = ListView.AllTransactions
         If NavContexts.Is(c, NavContexts.ImportsToVerify) Then
             cboReview.SelectedIndex = CInt(ExpenseReview.Pending)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
@@ -684,6 +682,11 @@ Public Class ucExpenses
             ShowNotice(MessageKind.Info, "Showing bills with a Pending payment, from all dates. " &
                                          If(_isAdmin, "Open Payments (right-click), check each payment against its receipt and approve or reject it.",
                                             "The administrator checks and approves them."))
+        ElseIf NavContexts.Is(c, NavContexts.MyPendingExpenses) Then
+            SourceTab = ExpenseSource.Operating
+            cboReview.SelectedIndex = CInt(ExpenseReview.Pending)
+            cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
+            ShowNotice(MessageKind.Info, "Showing everyone's Pending operating expenses, from all dates. You can Edit your own until the administrator approves them.")
         ElseIf NavContexts.Is(c, NavContexts.MyRejectedExpenses) Then
             cboReview.SelectedIndex = CInt(ExpenseReview.Rejected)
             cboDate.SelectedIndex = CInt(ucRevenue.DatePreset.AllDates)
@@ -696,11 +699,6 @@ Public Class ucExpenses
         ElseIf NavContexts.Is(c, NavContexts.ExpensesTile) Then
             Dim p As DashboardPeriod? = NavContexts.PeriodOf(c)
             If p.HasValue Then cboDate.SelectedIndex = CInt(p.Value)
-        ElseIf NavContexts.Is(c, NavContexts.AddOperatingExpense) Then
-            _autoAddPending = True
-        ElseIf NavContexts.Is(c, NavContexts.RefreshFromInventory) Then
-            _autoRefreshPending = True
-            _autoRefreshAsked = True
         End If
         _suppressFilterEvents = False
     End Sub
@@ -1101,14 +1099,9 @@ Public Class ucExpenses
         RaiseEvent DataLoaded(Me, EventArgs.Empty)
 
         If failure Is Nothing Then
-            If _autoAddPending Then
-                _autoAddPending = False
-                BeginInvoke(New Action(AddressOf AddExpense))
-            End If
             If _autoRefreshPending Then
                 _autoRefreshPending = False
-                RunRefresh(manual:=_autoRefreshAsked)
-                _autoRefreshAsked = False
+                RunRefresh(manual:=False)
             End If
         End If
     End Sub

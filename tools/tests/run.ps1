@@ -66,7 +66,7 @@ $total = 0
 foreach ($suite in $Only) {
     [IO.File]::WriteAllText((Join-Path $bin "$suite.exe.config"), $testConfig, (New-Object Text.UTF8Encoding $false))
     & $vbc /nologo /target:exe /optionstrict- /out:"$bin\$suite.exe" /r:"$bin\LenSyncAccounting.exe" /r:"$bin\MySql.Data.dll" `
-        /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Configuration.dll /r:System.Runtime.Serialization.dll `
+        /r:System.Data.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Windows.Forms.DataVisualization.dll /r:System.Configuration.dll /r:System.Runtime.Serialization.dll `
         /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
         /r:"$bin\ClosedXML.dll" /r:"$bin\DocumentFormat.OpenXml.dll" /r:"$bin\DocumentFormat.OpenXml.Framework.dll" `
         /r:"$bin\PdfSharp.dll" /r:"$bin\PdfSharp.Shared.dll" /r:"$bin\BCrypt-Net-Next.dll" /r:"$netstandard" `

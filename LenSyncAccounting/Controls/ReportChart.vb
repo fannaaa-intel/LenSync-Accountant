@@ -3,8 +3,8 @@ Imports System.IO
 Imports System.Windows.Forms.DataVisualization.Charting
 
 ''' <summary>
-''' The Revenue vs Expenses chart: one navy and one gold column per day, week, month or year
-''' (IncomeStatement.ChartBuckets). Same look as the dashboard's trend chart. ToPng gives exports the same picture.
+''' The Revenue vs Expenses chart: one navy and one gold column per day, week, month or year. Used by the report
+''' (IncomeStatement.ChartBuckets) and both dashboards (last 6 months, today). ToPng gives exports the same picture.
 ''' </summary>
 <ToolboxItem(False), DesignerCategory("Code")>
 Public Class ReportChart
@@ -54,11 +54,28 @@ Public Class ReportChart
     End Sub
 
     Public Sub ShowReport(st As IncomeStatement)
-        _buckets = If(st Is Nothing, New List(Of ReportBucket), st.ChartBuckets())
+        ShowBuckets(If(st Is Nothing, New List(Of ReportBucket), st.ChartBuckets()))
+    End Sub
+
+    Public Sub ShowBuckets(buckets As List(Of ReportBucket))
+        _buckets = buckets
         Dim revenue As Series = Series(RevenueName), expenses As Series = Series(ExpensesName)
         revenue.Points.Clear()
         expenses.Points.Clear()
         ChartAreas("main").AxisX.CustomLabels.Clear()
+        Dim onePair As Boolean = _buckets.Count = 1
+        SetLayoutFor(onePair)
+        If onePair Then
+            Dim b As ReportBucket = _buckets(0)
+            revenue.Points.AddXY(1, b.Revenue)
+            expenses.Points.AddXY(2, b.Expenses)
+            ' Room for the amounts outside the columns (on navy they couldn't be read).
+            ChartAreas("main").AxisY.Maximum = CDbl(Math.Max(1D, Math.Max(b.Revenue, b.Expenses) * 1.4D))
+            ChartAreas("main").AxisY.Minimum = CDbl(Math.Min(0D, Math.Min(b.Revenue, b.Expenses) * 1.4D))
+            ChartAreas("main").AxisX.CustomLabels.Add(0.5R, 1.5R, RevenueName)
+            ChartAreas("main").AxisX.CustomLabels.Add(1.5R, 2.5R, ExpensesName)
+            Return
+        End If
         Dim peak As Decimal = 0D
         ' At most 8 labels along the bottom; the first column always has one.
         Dim stepSize As Integer = Math.Max(1, CInt(Math.Ceiling(_buckets.Count / 8.0R)))
@@ -72,6 +89,32 @@ Public Class ReportChart
             End If
         Next
         ChartAreas("main").AxisY.LabelStyle.Format = If(peak >= 10000D, "₱#,##0,K;-₱#,##0,K;₱0", "₱#,##0")
+    End Sub
+
+    ''' <summary>
+    ''' One day, or any single pair: each column stands apart with its name under it and its exact amount above, so there
+    ''' is no legend or amount scale (it also has to fit a narrow dashboard tile). Otherwise pairs side by side.
+    ''' </summary>
+    Private Sub SetLayoutFor(onePair As Boolean)
+        Dim area As ChartArea = ChartAreas("main")
+        Legends(0).Enabled = Not onePair
+        area.Position = If(onePair, New ElementPosition(0, 0, 100, 100), New ElementPosition(0, 12, 100, 88))
+        area.AxisX.Minimum = If(onePair, 0.4R, Double.NaN)
+        area.AxisX.Maximum = If(onePair, 2.6R, Double.NaN)
+        area.AxisY.Minimum = Double.NaN
+        area.AxisY.Maximum = Double.NaN
+        area.AxisY.LabelStyle.Enabled = Not onePair
+        area.AxisY.MajorGrid.Enabled = Not onePair
+        For Each s As Series In Series
+            s.XValueType = If(onePair, ChartValueType.Double, ChartValueType.String)
+            s("DrawSideBySide") = If(onePair, "False", "True")
+            s("MaxPixelPointWidth") = If(onePair, "72", "44")
+            s.IsValueShownAsLabel = onePair
+            s.SmartLabelStyle.Enabled = Not onePair
+            s.LabelFormat = "₱#,##0.00"
+            s.Font = UiTheme.FontLabel
+            s.LabelForeColor = UiTheme.TextPrimary
+        Next
     End Sub
 
     Private Sub PointToolTip(sender As Object, e As ToolTipEventArgs)

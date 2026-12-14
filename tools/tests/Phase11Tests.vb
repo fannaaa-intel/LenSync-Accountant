@@ -13,6 +13,7 @@ Imports MySql.Data.MySqlClient
 ' 11.4 Receivables and Payables screens (item 2).
 ' 11.5 Cancel confirmation (item 4).
 ' 11.6 Revenue vs Expenses report (item 5).
+' 11.7 Dashboard (S1, items 5, 10, 11, 12).
 ' Everything goes through the real repositories and screens as admin, staff1 or staff2. Exit code = failures.
 Module Phase11Tests
     Private _passed As Integer
@@ -42,6 +43,7 @@ Module Phase11Tests
             CancelQuestion(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
             StaffEdit(UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
             RevenueVsExpenses(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"))
+            DashboardRoles(UserRepository.GetByUsername("admin"), UserRepository.GetByUsername("staff1"), UserRepository.GetByUsername("staff2"))
         Catch ex As Exception
             Fail("unexpected exception", ex.ToString())
         End Try
@@ -250,7 +252,7 @@ Module Phase11Tests
         Check("regenerated: a new Revenue vs Expenses with today's data", again.IsComparison AndAlso again.TotalExpenses = saved.TotalExpenses + 1000D AndAlso again.RegeneratedFromNo = saved.ReportNo)
 
         Section("11.6 The screen")
-        Dim screen As New ucFinancialReports(NavContexts.GenerateReport, "T")
+        Dim screen As New ucFinancialReports(Nothing, "T")
         WithScreen(screen, Function() Not screen.SettingsLoaded,
             Sub()
                 Dim type As RoundedDropDown = CType(Member(screen, "cboType"), RoundedDropDown)
@@ -287,7 +289,7 @@ Module Phase11Tests
         Dim ctx As String = NavContexts.RevenueVsExpensesFor(today.AddDays(-6), today)
         Dim parsed As Tuple(Of Date, Date) = NavContexts.ReportDatesOf(ctx)
         Check($"""{ctx}"" keeps both dates; other contexts have none", parsed.Item1 = today.AddDays(-6) AndAlso parsed.Item2 = today AndAlso
-              {Nothing, "", NavContexts.GenerateReport, NavContexts.RevenueVsExpenses, NavContexts.RevenueVsExpenses & " · x..y"}.All(Function(c) NavContexts.ReportDatesOf(c) Is Nothing))
+              {Nothing, "", NavContexts.ReceivablesTile, NavContexts.RevenueVsExpenses, NavContexts.RevenueVsExpenses & " · x..y"}.All(Function(c) NavContexts.ReportDatesOf(c) Is Nothing))
         Dim reports As Integer = Scalar(Of Integer)("SELECT COUNT(*) FROM report_history")
         Using main As New frmMain() With {.StartPosition = FormStartPosition.Manual, .WindowState = FormWindowState.Normal, .Location = New Point(-6000, -6000), .ShowInTaskbar = False}
             main.Show()
@@ -416,6 +418,143 @@ Module Phase11Tests
         End Using
         Return text
     End Function
+
+    ''' <summary>Phase 11.7.</summary>
+    Private Sub DashboardRoles(admin As User, staff1 As User, staff2 As User)
+        Dim today As Date = Date.Today
+        Dim folder As String = If(Environment.GetEnvironmentVariable("LENSYNC_SAMPLES"), IO.Path.GetTempPath())
+
+        Section("11.7 Admin dashboard")
+        LogIn(admin)
+        Dim services As Integer = Scalar(Of Integer)("SELECT COUNT(DISTINCT service_name) FROM revenue_transactions WHERE is_verified = 1 AND is_deleted = 0 AND is_duplicate = 0 AND amount_paid > 0")
+        Check($"top services: 3 of {services}, the biggest ones", services > 3 AndAlso Dash().TopServices.Count = 3 AndAlso Dash().TopServices.Select(Function(s) s.Amount).SequenceEqual(
+              Column("SELECT SUM(amount_paid) FROM revenue_transactions WHERE is_verified = 1 AND is_deleted = 0 AND is_duplicate = 0 AND amount_paid > 0 GROUP BY service_name ORDER BY 1 DESC LIMIT 3").Select(Function(x) CDec(x))))
+        Dim links As New List(Of Tuple(Of AppScreen, String))
+        Dim d As New ucDashboard()
+        AddHandler d.NavigateRequested, Sub(s, c) links.Add(Tuple.Create(s, c))
+        WithScreen(d, Function() d.Data Is Nothing OrElse d.IsLoading,
+            Sub()
+                Dim titles As List(Of String) = AllControls(d).OfType(Of DashboardTile)().Select(Function(t) t.Title).ToList()
+                Check("tiles: no Quick actions; Top 3 services; the period switch is there", titles.Contains("Top 3 services") AndAlso titles.Contains("Needs attention") AndAlso
+                      Not titles.Contains("Quick actions") AndAlso CType(Member(d, "swPeriod"), Control).Visible, String.Join(", ", titles))
+                Check("no ""Open items"" label after loading", Not AllControls(d).OfType(Of DashboardTile)().Any(Function(t) t.Note = "Open items"))
+                Dim a As AttentionCounts = d.Data.Attention
+                Dim row As ActionRow = CType(Member(d, "rowVerify"), ActionRow)
+                Check($"Waiting for approval: {a.WaitingForApproval}", row.Visible AndAlso CStr(Member(row, "_badge")) = a.WaitingForApproval.ToString() AndAlso a.WaitingForApproval =
+                      Scalar(Of Integer)("SELECT (SELECT COUNT(*) FROM revenue_transactions WHERE is_verified + is_rejected + is_deleted + is_duplicate = 0) + " &
+                                         "(SELECT COUNT(*) FROM expense_transactions WHERE is_verified + is_rejected + is_deleted + is_duplicate = 0) + " &
+                                         "(SELECT COUNT(*) FROM expense_payments p JOIN expense_transactions e ON e.id = p.expense_transaction_id WHERE p.is_verified + p.is_rejected + p.is_voided = 0 " &
+                                         "AND e.is_deleted + e.is_duplicate + e.is_rejected = 0 AND (e.is_verified = 1 OR p.is_initial = 0))"))
+                row.PerformClick()
+                Dim menu As ContextMenuStrip = CType(Member(d, "menuPending"), ContextMenuStrip)
+                Check("…several kinds: it asks which list", links.Count = 0 AndAlso menu.Items.Count = ucDashboard.PendingLists(a).Count AndAlso menu.Items.Count > 1)
+                menu.Items(1).PerformClick()
+                Check("…and opens that one, filtered", links.Last().Item1 = AppScreen.Expenses AndAlso links.Last().Item2 = NavContexts.ImportsToVerify)
+                menu.Close()
+                For Each p As DashboardPeriod In [Enum].GetValues(GetType(DashboardPeriod))
+                    d.SelectedPeriod = p
+                    PumpUntil(Function() Not d.IsLoading AndAlso d.Data.Range.Period = p)
+                    GetType(Control).GetMethod("OnClick", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(Member(d, "chartTrend"), New Object() {EventArgs.Empty})
+                    Dim dates As Tuple(Of Date, Date) = NavContexts.ReportDatesOf(links.Last().Item2)
+                    Check($"chart click, {p}: Revenue vs Expenses for {dates.Item1:MMM d} – {dates.Item2:MMM d}", links.Last().Item1 = AppScreen.Reports AndAlso dates.Item1 = d.Data.Range.Start AndAlso dates.Item2 = today)
+                Next
+                Dim s As StudioSettings = AuthService.GetSettingsOrDefaults()
+                s.NotifyCustomerBalances = False : s.NotifySupplierPayables = False : s.NotifyUnverified = False : s.NotifyDuplicates = False
+                d.ApplyNotifications(s)
+                Check("all alerts off: the tile still says so", CType(Member(d, "tileAttention"), DashboardTile).Note.StartsWith("Alerts are off"))
+            End Sub)
+        Dim one As New AttentionCounts With {.UnverifiedPayments = 2}
+        Check("only payments waiting: straight to the bills with a Pending payment", ucDashboard.PendingLists(one).Single().Item3 = NavContexts.PaymentsToVerify)
+
+        Section("11.7 Staff: a day with nothing")
+        LogIn(staff1)
+        Dim empty As StaffDashboardData = DashboardRepository.LoadStaff(_method, New Date(2001, 1, 1), staff1.Id)
+        Using g As New StaffDashboardGrid(New DashboardTile())
+            g.ShowData(empty)
+            Dim chartText As EmptyState = CType(Member(g, "emptyChart"), EmptyState)
+            Check("no ₱0 bars: a friendly message instead", empty.Revenue = 0D AndAlso empty.TopServices.Count = 0 AndAlso chartText.Text = "Nothing recorded yet today" AndAlso
+                  CType(Member(g, "emptyTop"), EmptyState).Text = "No services yet today")
+            empty.PendingRevenue = 3500D
+            g.ShowData(empty)
+            Check("only pending: says how much waits", chartText.Text = "Nothing approved yet today" AndAlso chartText.Message.Contains("₱3,500.00 revenue"), chartText.Message)
+        End Using
+
+        Section("11.7 Staff: today's overview")
+        Dim cat As Integer = ExpenseRepository.LoadFormOptions().Categories.First(Function(x) x.Name = "Other Operating Expenses").Id
+        Dim cash As LookupOption = ExpenseRepository.LoadFormOptions().Methods.First(Function(x) Not x.RequiresReference)
+        Dim before As StaffDashboardData = DashboardRepository.LoadStaff(_method, today, staff1.Id)
+        Dim waits As Integer = ExpenseRepository.AddOperating(Expense("P11.7 waits", 700D, cat, cash.Id)).Item1
+        Dim ok As Integer = ExpenseRepository.AddOperating(Expense("P11.7 approved", 250D, cat, cash.Id)).Item1
+        Dim bad As Integer = ExpenseRepository.AddOperating(Expense("P11.7 rejected", 90D, cat, cash.Id)).Item1
+        Bill("P117-A", "INV-P117A", 0, Nothing, 600D)
+        Bill("P117-B", "INV-P117B", 0, Nothing, 400D)
+        IntegrationService.RefreshFromBilling()
+        LogIn(staff2)
+        Dim others As Integer = ExpenseRepository.AddOperating(Expense("P11.7 of staff2", 55D, cat, cash.Id)).Item1
+        LogIn(admin)
+        ExpenseRepository.Approve({ok})
+        ExpenseRepository.Reject({bad}, "Wrong amount, receipt says 80")
+        RevenueRepository.Approve({Scalar(Of Integer)("SELECT id FROM revenue_transactions WHERE source_ref = 'P117-A'")})
+        LogIn(staff1)
+        Dim sd As StaffDashboardData = DashboardRepository.LoadStaff(_method, today, staff1.Id)
+        Check($"Revenue Today: approved {sd.Revenue:#,##0.00}, pending {sd.PendingRevenue:#,##0.00} beside it", sd.Revenue = before.Revenue + 600D AndAlso sd.PendingRevenue >= before.PendingRevenue + 400D)
+        Check($"Expenses Today: approved {sd.Expenses:#,##0.00}, pending {sd.PendingExpenses:#,##0.00}; rejected in neither", sd.Expenses = before.Expenses + 250D AndAlso sd.PendingExpenses = before.PendingExpenses + 700D + 55D)
+        Dim totals As PeriodTotals = FinancialService.GetTotals(_method, today, today.AddDays(1))
+        Check("the same totals as the administrator's dashboard and the report", sd.Revenue = totals.Revenue AndAlso sd.Expenses = totals.Expenses)
+        Check("My expenses waiting: mine only", sd.MyPendingExpenses = before.MyPendingExpenses + 1 AndAlso sd.MyPendingAmount = before.MyPendingAmount + 700D)
+        Check("Pending transactions: everyone's, the same count as the administrator's", sd.Waiting.WaitingForApproval = Dash().Attention.WaitingForApproval AndAlso
+              sd.Waiting.UnverifiedExpenses = before.Waiting.UnverifiedExpenses + 2)
+        Check("net income is not part of the staff data", Not GetType(StaffDashboardData).GetProperties().Any(Function(p) p.Name.Contains("Net") OrElse p.PropertyType Is GetType(PeriodTotals)))
+
+        Section("11.7 Staff: my recent transactions and notifications")
+        Dim mine = Function(id As Integer) sd.MyRecent.FirstOrDefault(Function(r) r.Id = id AndAlso Not r.IsBillPayment)
+        Check("Pending, Approved and Rejected, newest first; nothing of staff2's", mine(waits).StatusText = "Pending" AndAlso mine(ok).StatusText = "Approved" AndAlso mine(bad).StatusText = "Rejected" AndAlso
+              sd.MyRecent(0).Id = bad AndAlso mine(others) Is Nothing)
+        Check("no automatic imports", sd.MyRecent.All(Function(r) Scalar(Of String)($"SELECT source FROM expense_transactions WHERE id = {r.Id}") = "Operating" OrElse r.IsBillPayment))
+        Check("hovering the rejected one says why", TransactionList.TipText(mine(bad)).Contains("Rejected: Wrong amount, receipt says 80"))
+        Check("notifications: the approval and the rejection with its reason", sd.Notices.Any(Function(n) n.ExpenseId = ok AndAlso Not n.IsRejected) AndAlso
+              sd.Notices.Any(Function(n) n.ExpenseId = bad AndAlso n.IsRejected AndAlso n.Reason.Contains("receipt says 80")) AndAlso Not sd.Notices.Any(Function(n) n.ExpenseId = waits OrElse n.ExpenseId = others))
+        Check("staff2 sees none of them", Not DashboardRepository.LoadStaff(_method, today, staff2.Id).Notices.Any(Function(n) n.ExpenseId = ok OrElse n.ExpenseId = bad))
+
+        Section("11.7 Staff: the screen")
+        For Each size In {New Size(1278, 661), New Size(1832, 965)}
+            Dim sz As Size = size
+            links.Clear()
+            Dim v As New ucDashboard()
+            AddHandler v.NavigateRequested, Sub(s, c) links.Add(Tuple.Create(s, c))
+            WithScreen(v, Function() v.StaffData Is Nothing OrElse v.IsLoading,
+                Sub()
+                    v.Dock = DockStyle.None      ' a window can't be larger than this PC's screen; a control can
+                    v.Size = sz
+                    PumpUntil(Function() False, 0.3)
+                    Dim page As Control = CType(Member(v, "pnlPage"), Control)
+                    Check($"{sz.Width}×{sz.Height}: fits without scrolling", page.Height <= v.ClientSize.Height AndAlso page.Width <= v.ClientSize.Width, page.Size.ToString())
+                    Dim grid As Control = CType(Member(v, "gridStaff"), Control)
+                    Check("no Net Income, period switch, Receivables or Payables tiles", Not AllControls(v).OfType(Of NetIncomeTile)().Any() AndAlso Not CType(Member(v, "swPeriod"), Control).Visible AndAlso
+                          grid.Controls.OfType(Of KpiTile)().Select(Function(k) k.AccessibleName).SequenceEqual({"Revenue Today", "Expenses Today", "Pending transactions", "My expenses waiting for approval"}))
+                    Dim chart As ReportChart = CType(Member(grid, "chartToday"), ReportChart)
+                    Check("today's chart shows the two approved totals", chart.Visible AndAlso CDec(chart.Series("Revenue").Points(0).YValues(0)) = sd.Revenue AndAlso CDec(chart.Series("Expenses").Points(0).YValues(0)) = sd.Expenses)
+                    GetType(Control).GetMethod("OnClick", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(chart, New Object() {EventArgs.Empty})
+                    Check("…each with its name and amount, no legend to cut off", Not chart.Legends(0).Enabled AndAlso chart.ChartAreas(0).AxisX.CustomLabels.Select(Function(l) l.Text).SequenceEqual({"Revenue", "Expenses"}))
+                    Check("it isn't a link (reports are for the administrator)", links.Count = 0 AndAlso Not chart.Cursor = Cursors.Hand)
+                    Dim rows As List(Of ActionRow) = AllControls(grid).OfType(Of ActionRow)().ToList()
+                    rows.First(Function(r) r.Text.Contains("was rejected")).PerformClick()
+                    Check("a rejected notification opens the rejected list in Payables", links.Last().Item1 = AppScreen.Expenses AndAlso links.Last().Item2 = NavContexts.MyRejectedExpenses)
+                    GetType(Control).GetMethod("OnClick", BindingFlags.Instance Or BindingFlags.NonPublic).Invoke(Member(grid, "kpiMine"), New Object() {EventArgs.Empty})
+                    Check("My expenses waiting opens Pending operating expenses", links.Last().Item2 = NavContexts.MyPendingExpenses)
+                    Using bmp As New Bitmap(sz.Width, sz.Height)
+                        v.DrawToBitmap(bmp, New Rectangle(Point.Empty, sz))
+                        bmp.Save(IO.Path.Combine(folder, $"staff_dashboard_{sz.Width}.png"), Drawing.Imaging.ImageFormat.Png)
+                    End Using
+                End Sub)
+        Next
+        Using list As New ucExpenses(NavContexts.MyPendingExpenses, "T")
+            Check("…with the filters set: Operating, Pending, all dates", list.View = ucExpenses.ListView.AllTransactions AndAlso list.SourceTab = ExpenseSource.Operating AndAlso
+                  CType(Member(list, "cboReview"), RoundedDropDown).SelectedIndex = CInt(ExpenseReview.Pending))
+        End Using
+        Dim gone As String() = {"GenerateReport", "AddOperatingExpense", "RefreshFromBilling", "RefreshFromInventory"}
+        Check("the quick action constants are gone", Not GetType(NavContexts).GetFields().Any(Function(f) gone.Contains(f.Name)))
+    End Sub
 
     ''' <summary>S3: Edit, opened as Payables opens it, for staff.</summary>
     Private Sub StaffEdit(staff1 As User, staff2 As User)
@@ -1005,10 +1144,8 @@ Module Phase11Tests
         Dim sd As ExpenseDetail = ExpenseRepository.GetDetail(seeded)
         Check($"{sd.TransactionNo} is Rejected, with who, when and why", sd.ReviewText = "Rejected" AndAlso sd.RejectedBy.Length > 0 AndAlso
               sd.RejectedAt.HasValue AndAlso sd.RejectionReason.StartsWith("No receipt"), sd.RejectionReason)
-        Dim a1 As AttentionCounts = Dash(staff1.Id).Attention
-        Check("staff1's dashboard lists it with the reason", a1.MyRejectedExpenses = 1 AndAlso a1.MyLatestRejection.Contains(sd.TransactionNo) AndAlso
-              a1.MyLatestRejection.Contains("No receipt"), a1.MyLatestRejection)
-        Check("staff2's dashboard doesn't", Dash(staff2.Id).Attention.MyRejectedExpenses = 0)
+        Check("staff1's dashboard lists it with the reason", Notices(staff1).Any(Function(n) n.IsRejected AndAlso n.RefNo = sd.TransactionNo AndAlso n.Reason.Contains("No receipt")))
+        Check("staff2's dashboard doesn't", Not Notices(staff2).Any(Function(n) n.RefNo = sd.TransactionNo))
 
         Section("2. Only the administrator approves and rejects")
         LogIn(staff1)
@@ -1124,13 +1261,13 @@ Module Phase11Tests
         ExpenseRepository.RejectPayments({payId}, "Receipt says 800")
         Dim bd As ExpenseDetail = ExpenseRepository.GetDetail(bill)
         Check("rejected: 1,000.00 can be recorded again, payables unchanged", bd.OpenAmount = 1000D AndAlso bd.PendingAmount = 0D AndAlso bd.Balance = 1000D AndAlso Dash().Attention.PayableBalance = owed)
-        Dim a2 As AttentionCounts = Dash(staff1.Id).Attention
-        Check("staff1's dashboard shows the rejected payment and why", a2.MyRejectedPayments = 1 AndAlso a2.MyLatestRejection.Contains(payNo) AndAlso a2.MyLatestRejection.Contains("800"), a2.MyLatestRejection)
+        Check("staff1's dashboard shows the rejected payment and why", Notices(staff1).Any(Function(n) n.IsRejected AndAlso n.IsBillPayment AndAlso n.RefNo = payNo AndAlso n.Reason.Contains("800")))
         Check("approving a rejected payment is refused", ExpenseRepository.ApprovePayments({payId}).Refused.Count = 1)
         Check("…by the database too", DbRefuses($"UPDATE expense_payments SET is_rejected = 0, is_verified = 1, verified_at = NOW() WHERE id = {payId}"))
         LogIn(staff1)
         Dim pay2 As String = ExpenseRepository.RecordPayment(New ExpensePaymentInput With {.ExpenseId = bill, .PaymentDate = Date.Today, .Amount = 800D, .MethodId = cash})
-        Check("recording the right payment clears the dashboard row", Dash(staff1.Id).Attention.MyRejectedPayments = 0)
+        Check("the right payment, recorded again, shows as Pending in staff1's list", DashboardRepository.LoadStaff(_method, Date.Today, staff1.Id).MyRecent.
+              Any(Function(r) r.TransactionNo = pay2 AndAlso r.IsBillPayment AndAlso r.StatusText = "Pending"))
         LogIn(admin)
         ExpenseRepository.ApprovePayments({Scalar(Of Integer)($"SELECT id FROM expense_payments WHERE payment_no = '{pay2}'")})
         Check("approved: 200.00 still owed", ExpenseRepository.GetDetail(bill).Balance = 200D)
@@ -1194,10 +1331,14 @@ Module Phase11Tests
                                                        .FiscalStartMonth = _settings.FiscalYearStartMonth, .FiscalStartDay = _settings.FiscalYearStartDay}
     End Function
 
-    Private Function Dash(Optional userId As Integer? = Nothing) As DashboardData
+    Private Function Notices(u As User) As List(Of DecisionNotice)
+        Return DashboardRepository.LoadStaff(_method, Date.Today, u.Id).Notices
+    End Function
+
+    Private Function Dash() As DashboardData
         Return DashboardRepository.Load(New DashboardRepository.Options With {
             .Period = DashboardPeriod.Year, .Today = Date.Today, .Method = _method, .FiscalStartMonth = _settings.FiscalYearStartMonth,
-            .FiscalStartDay = _settings.FiscalYearStartDay, .IncludeAdminItems = Session.IsAdmin, .UserId = userId})
+            .FiscalStartDay = _settings.FiscalYearStartDay, .IncludeAdminItems = Session.IsAdmin})
     End Function
 
     ''' <summary>What must not move when something is Pending or Rejected: the year's totals, receivables and payables.</summary>

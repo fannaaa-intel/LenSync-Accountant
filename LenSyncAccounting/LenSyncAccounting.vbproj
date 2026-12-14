@@ -146,6 +146,12 @@
     <Compile Include="Controls\NetIncomeTile.vb">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\EmptyState.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Forms\Main\StaffDashboardGrid.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Controls\ReportChart.vb">
       <SubType>Component</SubType>
     </Compile>

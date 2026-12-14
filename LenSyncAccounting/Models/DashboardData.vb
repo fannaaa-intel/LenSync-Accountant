@@ -127,9 +127,13 @@ Public Class ServiceRevenue
     Public Property Transactions As Integer
 End Class
 
-''' <summary>A row in the Recent transactions tile (revenue payment or expense).</summary>
+''' <summary>A row in the Recent transactions tile (revenue payment, expense, or a payment on a bill).</summary>
 Public Class RecentTransaction
+    ''' <summary>revenue_transactions.id or expense_transactions.id (for a bill payment: the bill's).</summary>
+    Public Property Id As Integer
     Public Property IsRevenue As Boolean
+    ''' <summary>A payment recorded on a bill (staff's own list only).</summary>
+    Public Property IsBillPayment As Boolean
     Public Property TransactionNo As String = ""
     Public Property Name As String = ""
     Public Property Party As String = ""
@@ -139,6 +143,16 @@ Public Class RecentTransaction
     ''' <summary>Approved by the administrator (is_verified).</summary>
     Public Property IsVerified As Boolean
     Public Property IsRejected As Boolean
+    Public Property IsDuplicate As Boolean
+    ''' <summary>Why the administrator sent it back ("" unless rejected).</summary>
+    Public Property RejectionReason As String = ""
+
+    ''' <summary>Pending / Approved / Rejected / Likely duplicate.</summary>
+    Public ReadOnly Property StatusText As String
+        Get
+            Return ExpenseRules.ReviewText(IsVerified, IsRejected, IsDuplicate, False)
+        End Get
+    End Property
 End Class
 
 ''' <summary>Open work shown in "Needs attention" (not limited to the selected period).</summary>
@@ -155,20 +169,60 @@ Public Class AttentionCounts
     Public Property DuplicateExpenses As Integer
     ''' <summary>Draft journal entries. Only filled for administrators.</summary>
     Public Property DraftJournalEntries As Integer
+
+    ''' <summary>Pending income, expenses and bill payments: what "Waiting for approval" counts.</summary>
+    Public ReadOnly Property WaitingForApproval As Integer
+        Get
+            Return UnverifiedRevenue + UnverifiedExpenses + UnverifiedPayments
+        End Get
+    End Property
+
     ''' <summary>Payments waiting for their own check (the payment that came with a Pending bill is decided with the bill).</summary>
     Public Property UnverifiedPayments As Integer
-    ''' <summary>Rejected operating expenses the logged-in user added: to correct and save again.</summary>
-    Public Property MyRejectedExpenses As Integer
-    ''' <summary>Rejected payments the logged-in user recorded, with nothing recorded on that bill since.</summary>
-    Public Property MyRejectedPayments As Integer
-    ''' <summary>"EXP-000055: No receipt attached" for the newest of them ("" when none).</summary>
-    Public Property MyLatestRejection As String = ""
     ''' <summary>Last full month when depreciation is due but no run covers it (administrators only), else Nothing.</summary>
     Public Property DepreciationDueMonth As Date?
     Public Property DepreciationDueAmount As Decimal
 End Class
 
-''' <summary>Everything one dashboard load returns.</summary>
+''' <summary>The administrator approved or rejected something this user added.</summary>
+Public Class DecisionNotice
+    ''' <summary>The expense, or the bill a payment belongs to (expense_transactions.id).</summary>
+    Public Property ExpenseId As Integer
+    Public Property IsBillPayment As Boolean
+    ''' <summary>"EXP-000055" or "PAY-000051".</summary>
+    Public Property RefNo As String = ""
+    Public Property Name As String = ""
+    Public Property Amount As Decimal
+    Public Property IsRejected As Boolean
+    Public Property Reason As String = ""
+    Public Property DecidedAt As DateTime
+End Class
+
+''' <summary>
+''' What the staff dashboard shows: today, and this person's own records. No net income on purpose (revision 4, S1).
+''' Pending amounts are separate and never part of a total.
+''' </summary>
+Public Class StaffDashboardData
+    Public Property Today As Date
+    ''' <summary>Approved today (report rules).</summary>
+    Public Property Revenue As Decimal
+    Public Property Expenses As Decimal
+    ''' <summary>Dated today and waiting for the administrator.</summary>
+    Public Property PendingRevenue As Decimal
+    Public Property PendingExpenses As Decimal
+    ''' <summary>Everything waiting for approval, all dates (the Unverified... counts are filled).</summary>
+    Public Property Waiting As New AttentionCounts()
+    ''' <summary>Operating expenses this user added that are Pending, all dates.</summary>
+    Public Property MyPendingExpenses As Integer
+    Public Property MyPendingAmount As Decimal
+    ''' <summary>Payments this user recorded on bills that are Pending, all dates.</summary>
+    Public Property MyPendingPayments As Integer
+    Public Property TopServices As New List(Of ServiceRevenue)
+    Public Property MyRecent As New List(Of RecentTransaction)
+    Public Property Notices As New List(Of DecisionNotice)
+End Class
+
+''' <summary>Everything one dashboard load returns (administrator).</summary>
 Public Class DashboardData
     Public Property Range As PeriodRange
     Public Property AccountingMethod As String = "Cash"

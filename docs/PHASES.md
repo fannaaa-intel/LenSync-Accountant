@@ -600,16 +600,18 @@ closed-period triggers refuse updates to those rows).
 
 ### 11.7 Dashboard
 - [ ] New staff dashboard mockup added to `docs/mockups/` (S1)
-- [ ] Staff layout: Today's Overview, My Recent Transactions with status, Notifications, two Today charts (S1)
-- [ ] Revenue Today = approved total, with the pending amount under it (S1)
-- [ ] "My expenses waiting for approval" in place of "My Journal Entries" (S1)
-- [ ] Net Income neither shown to staff nor loaded for them (S1)
-- [ ] Admin: clicking the revenue and expenses chart opens the Revenue vs Expenses report without saving it;
+      _(none was provided; the layout was built from decision S1 and the theme. Open only if the client sends one)_
+- [x] Staff layout: Today's Overview, My Recent Transactions with status, Notifications, two Today charts (S1)
+- [x] Revenue Today = approved total, with the pending amount under it (S1)
+- [x] "My expenses waiting for approval" in place of "My Journal Entries" (S1)
+- [x] Net Income neither shown to staff nor loaded for them (S1)
+- [x] Admin: clicking the revenue and expenses chart opens the Revenue vs Expenses report without saving it;
       Week opens as Custom dates; not a link for staff (5)
-- [ ] "Open items" label removed, also after loading; the "Alerts are off" message stays (10)
-- [ ] Top 3 services (11)
-- [ ] Quick actions removed; Needs attention takes the space (12)
-- [ ] Update "Dashboard: Option B" in CLAUDE.md (S1)
+- [x] "Open items" label removed, also after loading; the "Alerts are off" message stays (10)
+- [x] Top 3 services (11)
+- [x] Quick actions removed; Needs attention takes the space (12)
+- [x] Update "Dashboard: Option B" in CLAUDE.md (S1)
+      _(evidence and manual steps: `docs/TESTS_PHASE11_7.md`; the user manual is updated in 11.9)_
 
 ### 11.8 Backup and restore
 - [ ] A backup is one `.lensync` file with the database, the attachments and the manifest (16)

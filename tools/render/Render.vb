@@ -204,6 +204,8 @@ Module Render
                               Console.WriteLine($"  {dd.Range.Period} rev={dd.Current.Revenue} exp={dd.Current.Expenses} net={dd.Current.NetIncome} AR={dd.Attention.ReceivableBalance} unverified={dd.Attention.UnverifiedRevenue} dups={dd.Attention.DuplicateRevenue}")
                               Console.WriteLine("  top: " & String.Join(" | ", dd.TopServices.Select(Function(t) $"{t.Name} {t.Amount}")))
                           End If
+                          Dim sd = d.StaffData
+                          If sd IsNot Nothing Then Console.WriteLine($"  staff today rev={sd.Revenue} (+{sd.PendingRevenue}) exp={sd.Expenses} (+{sd.PendingExpenses}) waiting={sd.Waiting.WaitingForApproval} mine={sd.MyPendingExpenses} recent={sd.MyRecent.Count} notices={sd.Notices.Count}")
                           CaptureStage()
                       End Sub)
             Case "income", "details"
@@ -249,7 +251,7 @@ Module Render
                               End Sub)
                     End Sub
             Case "reports"
-                _main.Navigate(AppScreen.Reports, NavContexts.GenerateReport)
+                _main.Navigate(AppScreen.Reports)
                 Dim rp As ucFinancialReports = TryCast(_main.CurrentView, ucFinancialReports)
                 If rp Is Nothing Then Fail("Financial Reports did not open")
                 AddHandler rp.DataLoaded, AddressOf ReportsLoaded
