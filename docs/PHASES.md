@@ -538,7 +538,7 @@ closed-period triggers refuse updates to those rows).
 ### 11.2 Settings and small removals
 - [x] Migration 006: rename account 6040 and its category to "Salaries"; set auto-logout to 0 (3, 13)
       _(`database/migrations/2026-12-14/006_salaries_and_auto_logout.sql`; transactions store the category id, so no
-      closed-month row is touched. **Not yet run on the live `lensync_accounting_db`**)_
+      closed-month row is touched. run on the live `lensync_accounting_db` on 2026-12-14)_
 - [x] "Salaries" shown on every screen, new report and journal entry line (3)
 - [x] New Settings sections **Categories** and **Accounting periods**; then remove Accounting (7)
 - [x] Fiscal year moved to General, equipment threshold to Fixed Assets; Cash/Accrual and tax hidden (7)
