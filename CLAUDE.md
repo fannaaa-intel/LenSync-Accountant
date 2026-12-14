@@ -42,7 +42,8 @@ LenSyncAccounting/
 │  ├─ full_install/yyyy-mm-dd/   one folder only, dated by the latest change (new laptops)
 │  │  ├─ schema.sql          full CREATE script (re-runnable: DROP IF EXISTS, erases data)
 │  │  └─ seed.sql            default admin, categories, sample data
-│  └─ migrations/yyyy-mm-dd/ NNN_description.sql for changes after Phase 1 (existing databases)
+│  ├─ update_to_latest.sql   all migrations in one re-runnable file (existing databases); add every new migration to it
+│  └─ migrations/yyyy-mm-dd/ NNN_description.sql for changes after Phase 1 (embedded for restores)
 ├─ LenSyncAccounting.sln
 └─ LenSyncAccounting/    the VB.NET project
    ├─ Forms/

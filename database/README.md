@@ -8,7 +8,8 @@ database/
 │  └─ 2026-12-14/           for a NEW laptop: the whole database, includes migrations 001–007
 │     ├─ schema.sql         import 1st
 │     └─ seed.sql           import 2nd
-└─ migrations/              for a laptop that ALREADY has LenSync data
+├─ update_to_latest.sql     for a laptop that ALREADY has LenSync data: migrations 001–007 in one file
+└─ migrations/              the same changes one by one (used by LenSync's restore; no need to import them)
    ├─ 2026-12-07/
    │  └─ 001_report_history_snapshot.sql
    ├─ 2026-12-08/
@@ -26,7 +27,7 @@ database/
 | This laptop has | Import | Existing data |
 |---|---|---|
 | No `lensync_accounting_db` yet | Newest `full_install` folder: `schema.sql`, then `seed.sql`. **No migrations.** | – |
-| `lensync_accounting_db`, but an older version | Only the migrations it doesn't have yet, in number order | Kept |
+| `lensync_accounting_db`, but an older version (or you aren't sure) | **`update_to_latest.sql`, one file.** It adds only what is missing and can be run again safely | Kept |
 | `lensync_accounting_db`, and you want to start over | Newest `full_install` folder, as above | **Erased** |
 
 **Warning:** `schema.sql` and `seed.sql` erase all LenSync data on that laptop. Never use them to update a database
@@ -47,7 +48,8 @@ C:\xampp\mysql\bin\mysql.exe -uroot --default-character-set=utf8mb4 -e "source d
 ## Which migrations does this laptop have?
 
 Open `lensync_accounting_db` in phpMyAdmin, click **SQL**, and run this. 1 = already there, 0 = missing.
-Import the missing ones in number order, and never import one that shows 1. Back up first.
+If any shows 0, back up and import `update_to_latest.sql`. Don't import a single migration that shows 1: it stops with
+"#1060 - Duplicate column name" (nothing is changed or lost, the database simply has it already).
 
 ```sql
 SELECT
@@ -80,4 +82,5 @@ migrations it needs run by themselves.
    `full_install` folder; older versions are in git.
 3. Embed the migration in `LenSyncAccounting.vbproj` and add it to `Services/SchemaMigrations.vb`, so restoring an older
    backup runs it. Keep its `USE lensync_accounting_db;` on its own line and don't name the database anywhere else.
-4. Update this file: the latest version, the folder list and the check above.
+4. Add the same change to `update_to_latest.sql`, written so it can run twice (`IF NOT EXISTS`, `CREATE OR REPLACE`).
+5. Update this file: the latest version, the folder list and the check above.
