@@ -828,13 +828,15 @@ Public Class frmLogin
                                   Fade(UiTheme.TextOnNavyMuted, p), flags)
         End Sub
 
-        ''' <summary>Studio logo (when there is one), name and address in a frosted card.</summary>
+        ''' <summary>Studio logo (or the LenSync logo), name and address in a frosted card.</summary>
         Private Sub DrawStudioCard(g As Graphics, r As Rectangle, p As Single)
             DrawGlass(g, r, UiHelper.Dpi(16.0F), p)
             Dim inner As Integer = UiHelper.Dpi(14)
             Dim logoS As Integer = r.Height - inner * 2
             Dim textX As Integer = r.X + inner + UiHelper.Dpi(4)
-            If _logo IsNot Nothing Then
+            ' The studio's uploaded logo wins; without one the card shows the LenSync brand mark.
+            Dim img As Image = If(_logo, AppInfo.Logo)
+            If img IsNot Nothing Then
                 Dim logoRect As New Rectangle(r.X + inner, r.Y + inner, logoS, logoS)
                 Using path As GraphicsPath = UiHelper.RoundedRect(New RectangleF(logoRect.X, logoRect.Y, logoS, logoS), UiHelper.Dpi(10.0F))
                     Using b As New SolidBrush(Fade(UiTheme.White, p))
@@ -842,9 +844,12 @@ Public Class frmLogin
                     End Using
                 End Using
                 Dim fit As Integer = logoS - UiHelper.Dpi(8)
-                Dim scale As Single = Math.Min(fit / CSng(_logo.Width), fit / CSng(_logo.Height))
-                Dim lw As Integer = CInt(_logo.Width * scale), lh As Integer = CInt(_logo.Height * scale)
-                g.DrawImage(_logo, New Rectangle(logoRect.X + (logoS - lw) \ 2, logoRect.Y + (logoS - lh) \ 2, lw, lh))
+                Dim scale As Single = Math.Min(fit / CSng(img.Width), fit / CSng(img.Height))
+                Dim lw As Integer = CInt(img.Width * scale), lh As Integer = CInt(img.Height * scale)
+                Dim mode As InterpolationMode = g.InterpolationMode
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic
+                g.DrawImage(img, New Rectangle(logoRect.X + (logoS - lw) \ 2, logoRect.Y + (logoS - lh) \ 2, lw, lh))
+                g.InterpolationMode = mode
                 textX = logoRect.Right + UiHelper.Dpi(14)
             End If
 
