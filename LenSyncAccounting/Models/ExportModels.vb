@@ -272,6 +272,22 @@ Public Class ExportHeader
                 s.Logo.Dispose()
             End Try
         End If
+        If h.LogoPng Is Nothing Then
+            ' No studio logo: exports and printouts carry the LenSync brand mark instead. Read the embedded bytes
+            ' (not the shared AppInfo.Logo image, which the UI thread may be painting while this runs off it).
+            Try
+                Using res = Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("LenSyncAccounting.lensync-logo.png")
+                    If res IsNot Nothing Then
+                        Using ms As New MemoryStream()
+                            res.CopyTo(ms)
+                            h.LogoPng = ms.ToArray()
+                        End Using
+                    End If
+                End Using
+            Catch ex As Exception
+                AppLog.Warn("The LenSync logo could not be added to the export: " & ex.Message)
+            End Try
+        End If
         If Session.IsLoggedIn Then
             Dim u As User = Session.CurrentUser
             h.GeneratedBy = If(String.IsNullOrWhiteSpace(u.FullName), u.Username, u.FullName & " (" & u.Username & ")")
